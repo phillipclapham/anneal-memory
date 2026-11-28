@@ -389,3 +389,62 @@ def test_a_malformed_slice_in_a_key_row_is_refused_not_returned(long_day, chunk,
     with pytest.raises(IdempotencyConflictError) as err:
         prepare_wrap(long_day, tz="UTC", idempotency_key="k1")
     assert err.value.reason == "malformed_row"
+
+
+# 4.0.2: two save-path races that 4.0.1 shipped.
+
+
+def test_a_frozen_episode_deleted_after_prepare_refuses_the_save(store):
+    """The reply was written from the frozen episodes. One of them is erased before the
+    save: the id list still matches, but the reply may carry the erased content, so the
+    save must refuse and leave the wrap open (cancel and prepare again is the way out)."""
+    _record(store, n=3)
+    prep = prepare_wrap(store, tz="UTC")
+    assert prep["status"] == "ready"
+    frozen = store.load_wrap_snapshot()["episode_ids"]
+    assert store.delete(frozen[0]) is True
+    with pytest.raises(ValueError, match="deleted or pruned"):
+        validated_save_continuity(store, "a reply built from the erased episode",
+                                  wrap_token=prep["wrap_token"])
+    assert store.last_wrap_id() == 0  # no wrap was recorded
+    assert store.load_continuity() in (None, "")
+    assert store.load_wrap_snapshot() is not None  # the wrap is still open
+
+
+def test_a_wrap_prepared_again_between_the_two_unlocked_reads_is_refused(store, monkeypatch):
+    """The save reads the memory-file version and the prepare time unlocked, one after
+    the other. A same-token cancel and prepare again landing between them must not become
+    the baseline the locked re-read compares with: the prepare time is read first, so the
+    new wrap has another one by the time the batch reads it."""
+    _record(store)
+    token = "ab" * 16
+    assert prepare_wrap(store, tz="UTC", wrap_token=token)["status"] == "ready"
+    first_started_at = store.get_wrap_started_at()
+    real_version = store._latest_identity_version
+    real_started = store.get_wrap_started_at
+    state = {"replaced": False}
+
+    def replace_once():
+        if not state["replaced"]:
+            state["replaced"] = True
+            monkeypatch.setattr(store, "_latest_identity_version", real_version)
+            monkeypatch.setattr(store, "get_wrap_started_at", real_started)
+            _replace_wrap_under_the_same_token(store.path, token)
+
+    # Whichever of the two reads runs first, the other party acts right after it.
+    def version_then_replace():
+        v = real_version()
+        replace_once()
+        return v
+
+    def started_then_replace():
+        s = real_started()
+        replace_once()
+        return s
+
+    monkeypatch.setattr(store, "_latest_identity_version", version_then_replace)
+    monkeypatch.setattr(store, "get_wrap_started_at", started_then_replace)
+    with pytest.raises(ValueError, match="different wrap"):
+        validated_save_continuity(store, "x" * 500, wrap_token=token)
+    assert store.last_wrap_id() == 0
+    assert first_started_at is not None

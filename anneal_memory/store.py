@@ -8322,6 +8322,23 @@ class Store:
             started = self._get_metadata("wrap_started_at")
         return started if started else None
 
+    def _count_existing_episodes(self, episode_ids: Iterable[str]) -> int:
+        """How many of these distinct ids are still rows in ``episodes``."""
+        ids = list(dict.fromkeys(episode_ids))
+        if not ids:
+            return 0
+        found = 0
+        # Chunked where the SQLite build has no JSON1, so a big day stays under the
+        # variable cap; with JSON1 the whole list is one parameter.
+        step = len(ids) if json_each_available(self._conn) else self._MAX_SQL_VARS_IN_CLAUSE
+        with self._db_boundary("load_wrap_snapshot"):
+            for i in range(0, len(ids), step):
+                frag, params = key_list(self._conn, ids[i:i + step])
+                found += int(self._conn.execute(
+                    f"SELECT COUNT(*) FROM episodes WHERE id IN {frag}", params
+                ).fetchone()[0])
+        return found
+
     def wrap_today(self) -> str | None:
         """The date (``YYYY-MM-DD``) recorded with the wrap in progress, or ``None``
         when no wrap is in progress or it was started without one (4.0's

@@ -781,11 +781,13 @@ def validated_save_continuity(
     # whatever the text says, and the agent should hear that first. These reads are
     # unlocked and only fail the save early: the batch below reads the wrap again under
     # the write lock. The prepare timestamp is read first, so a wrap replaced after that
-    # read has another timestamp in the batch, whatever else of it matches. The newest
-    # memory-file version is read first for the same reason: a wrap prepared again on a
-    # memory file that was saved over in between must not look like this one.
-    head_version = store._latest_identity_version()
+    # read has another timestamp in the batch, whatever else of it matches. The prepare
+    # timestamp is the first of the two reads (4.0.1 read it second): a cancel and a prepare again landing
+    # between them would otherwise become the baseline, and the batch could not see it.
+    # The memory-file version follows, so a wrap prepared again on a memory file that was
+    # saved over after the timestamp read has another timestamp too.
     started_at = store.get_wrap_started_at()
+    head_version = store._latest_identity_version()
     snapshot = store.load_wrap_snapshot()
     if snapshot is None:
         raise ValueError(
@@ -909,6 +911,16 @@ def validated_save_continuity(
                     f"a different wrap than the one this save checked its reply against (the "
                     f"wrap was cancelled, completed or prepared again, or the memory file was saved over). Nothing was "
                     f"saved. Re-run prepare_wrap and save its reply."
+                )
+            # The reply was written from the frozen episodes. The id list matching says
+            # nothing about the rows: one erased or pruned after prepare may still sit in
+            # the reply, so every frozen row must still exist.
+            if store._count_existing_episodes(frozen_ids) != len(set(frozen_ids)):
+                raise ValueError(
+                    "validated_save_continuity: an episode frozen into this wrap was deleted "
+                    "or pruned after prepare_wrap, and the reply may carry its content. "
+                    "Nothing was saved. Cancel the wrap (wrap-cancel --wrap-token <this "
+                    "wrap's token>) and prepare_wrap again."
                 )
             lease_prepared = store._wrap_lease_prepared()
             store._lease_gate("validated_save_continuity", lease_token, lease_prepared)

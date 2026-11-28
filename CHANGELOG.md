@@ -4,11 +4,11 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ## [4.0.2] - 2026-11-28
 
-Two fixes to `validated_save_continuity`, found by the 4.0.1 README review. Both are present in 4.0.1; each was reproduced by a test that fails on 4.0.1. No API changes. The README's save paragraph, which 4.0.1's PyPI page showed overclaiming, is corrected in this release.
+Two fixes to `validated_save_continuity`, found by the 4.0.1 README review. Both bugs are present in 4.0.1; each was reproduced by a test that fails on 4.0.1. No API changes. The README's save paragraph, which 4.0.1's PyPI page showed overclaiming, is corrected in this release.
 
 ### Fixed
 - **A frozen episode deleted or pruned between `prepare_wrap` and the save was not caught.** The locked re-read compared the frozen episode-id list, not whether those rows still exist, so the save committed a reply that could carry erased content. The save now refuses, writes nothing and leaves the wrap open when any frozen episode is gone; cancel the wrap and prepare again.
-- **A same-token cancel and prepare again landing between the save's two unlocked reads became its baseline.** The save read the memory-file version before the prepare time; a replacement between the two reads left the new wrap's timestamp as the baseline, and the locked re-read could not see the change. The prepare time is now read first.
+- **A same-token cancel and prepare again landing between the save's two unlocked reads became its baseline.** The save read the memory-file version and then the prepare time, one after the other; a replacement between the two reads became the baseline, and the locked re-read could not see the change. The save now reads both, and the wrap, in one read transaction.
 
 ## [4.0.1] - 2026-11-28
 

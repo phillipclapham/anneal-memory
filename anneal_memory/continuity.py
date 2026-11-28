@@ -782,15 +782,16 @@ def validated_save_continuity(
     # State (precondition) before payload: a save with no wrap to commit to is doomed
     # whatever the text says, and the agent should hear that first. These reads are
     # unlocked and only fail the save early: the batch below reads the wrap again under
-    # the write lock. The prepare timestamp is read first (4.0.1 read the memory-file
-    # version first): a wrap replaced after that read has another timestamp in the batch,
-    # whatever else of it matches, but a cancel and a prepare again landing between the
-    # two reads would have become the baseline if the version had been read first. A memory
-    # file saved over since prepare is caught by the lease gate's version check; the version
-    # read here is a second guard for a wrap that has no lease record.
-    started_at = store.get_wrap_started_at()
-    head_version = store._latest_identity_version()
-    snapshot = store.load_wrap_snapshot()
+    # the write lock. The prepare time, the newest memory-file version and the wrap are
+    # read in one read transaction, so they are one committed state: a cancel and a
+    # prepare again, or a save over the memory file, lands wholly before the baseline or
+    # wholly after it, and a landing after it is what the batch's re-read compares. (4.0.1
+    # read the first two one after the other, and one landing between them became the
+    # baseline.)
+    with store._db_boundary("load_wrap_snapshot"), store._read_snapshot():
+        started_at = store.get_wrap_started_at()
+        head_version = store._latest_identity_version()
+        snapshot = store.load_wrap_snapshot()
     if snapshot is None:
         raise ValueError(
             "No wrap in progress, nothing to save. If you already saved this step, you are "
@@ -923,7 +924,7 @@ def validated_save_continuity(
                     "or pruned after prepare_wrap, and the reply may carry its content. "
                     "Nothing was saved. Cancel the wrap (wrap-cancel --wrap-token <this "
                     "wrap's token>" + (
-                        f" --session-id {gated_by}" if gated_by is not None else ""
+                        f" --session-id {shlex.quote(gated_by)}" if gated_by is not None else ""
                     ) + ") and prepare_wrap again."
                 )
             lease_prepared = store._wrap_lease_prepared()

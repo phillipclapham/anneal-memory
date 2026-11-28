@@ -8328,10 +8328,11 @@ class Store:
         if not ids:
             return 0
         found = 0
-        # Chunked where the SQLite build has no JSON1, so a big day stays under the
-        # variable cap; with JSON1 the whole list is one parameter.
-        step = len(ids) if json_each_available(self._conn) else self._MAX_SQL_VARS_IN_CLAUSE
-        with self._db_boundary("load_wrap_snapshot"):
+        # Run for the save's commit, so it carries that operation's name (the set of
+        # names is a public contract). With JSON1 the list is one parameter; without it
+        # the list is chunked under the variable cap.
+        with self._db_boundary("wrap_completed"):
+            step = len(ids) if json_each_available(self._conn) else self._MAX_SQL_VARS_IN_CLAUSE
             for i in range(0, len(ids), step):
                 frag, params = key_list(self._conn, ids[i:i + step])
                 found += int(self._conn.execute(

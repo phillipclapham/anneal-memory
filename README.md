@@ -134,7 +134,20 @@ args = ["anneal-memory", "serve", "--session-id", "codex"]
 
 Gemini CLI starts MCP servers only from a folder it trusts. In an untrusted folder `gemini mcp list` shows a user-level server as `Disconnected` and does not list a project one at all, even with the config right. Trust the folder, or set `GEMINI_CLI_TRUST_WORKSPACE=true`.
 
-`uvx` fetches the latest published version on every run. For a pinned install, `pip install anneal-memory` and set `"command": "anneal-memory"` with the same `args`.
+`uvx` runs the package from its own environment, separate from anything `pip` installed. To run a fixed version, `pip install anneal-memory==X.Y.Z` (list released versions with `pip index versions anneal-memory`, pip 21.2 or later), then use this entry (Claude Code shown):
+
+```json
+{
+  "mcpServers": {
+    "anneal_memory": {
+      "command": "anneal-memory",
+      "args": ["serve", "--session-id", "claude-code"]
+    }
+  }
+}
+```
+
+Its `args` drop the package name that the `uvx` entries above begin with, because the installed command takes the subcommand directly. For Codex, the TOML form is `command = "anneal-memory"` and `args = ["serve", "--session-id", "codex"]`; for Gemini CLI, use `"args": ["serve", "--session-id", "gemini"]` in the JSON above. If the harness cannot find `anneal-memory` on its PATH, set `"command"` to the script's absolute path. In a terminal where `anneal-memory --version` works (activate the virtualenv it was installed into first, if you use one), `which anneal-memory` on macOS and Linux, or `(Get-Command anneal-memory).Source` in PowerShell, prints that path. In JSON, double each backslash; in TOML, single-quote the path so its backslashes stay literal.
 
 Then add one of the [agent-instruction snippets](#agent-harnesses-skill-and-snippets) to the harness's instructions file (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`). The tools are there without it, but the agent will not know when to call them.
 

@@ -233,9 +233,9 @@ TOOLS: list[dict[str, Any]] = [
             "something happened ('landed 11-25') or an as-of stamp ('as of "
             "11-28') does not count, and neither does a past date on a line "
             "that only records history. "
-            "Read-only. The wrap lists the same lines in its prompt; call this "
-            "to check the file between wraps. A listed line is a question (is it "
-            "still true?), not a verdict."
+            "Read-only. The wrap does not use this reader; call this to check "
+            "the file between wraps. A listed line is a question (is it still "
+            "true?), not a verdict, and most listed lines are not stale."
         ),
         "inputSchema": {
             "type": "object",

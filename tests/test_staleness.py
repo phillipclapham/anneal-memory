@@ -156,6 +156,9 @@ def test_the_report_and_the_json_count_physical_lines_and_hide_control_character
 def test_a_date_in_parentheses_in_a_bold_label_is_a_since_date():
     assert _stale("- **SOURCING RULE (08-21):** READ the docs before asking any design question") == []
     assert _stale("- **RESET (08-27, outranks every commit):** check the record, ask first") == []
+    assert _stale("- **RESET (08-27; outranks every commit):** check the record, ask first") == []  # ";" inside the label
+    assert len(_stale("- **SHIP (due 11-24):** finish the patch")) == 1  # a forward cue in the parentheses stays
+    assert len(_stale("The report is **due (11-24)** and remains pending")) == 1  # bold prose, not a label
     # a bare bold day label is still a deadline, and a date outside the label still counts
     assert len(_stale("- **MON 11-24:** call back, pending")) == 1
     assert len(_stale("- **RULE (08-21):** ask Dana, due 11-24")) == 1

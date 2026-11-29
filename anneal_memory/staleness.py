@@ -27,7 +27,8 @@ cannot place:
   (``to be merged 11-30``, ``not sent 11-02``) is not a completed act. An as-of stamp is a
   search handle and a record of when a line was last true, not a clock: a line stamped
   long ago is not listed for that reason alone. A date in parentheses inside a bold label
-  (``**SOURCING RULE (08-21):**``) is a since-date and never a deadline;
+  that ends in a colon (``**SOURCING RULE (08-21):**``) is a since-date, so a deadline
+  written that way is not reported unless the parentheses hold a forward cue (``(due 11-24)``);
 * text in backticks is skipped (a path like ```notes/2026-10-29-x``` names a folder).
 
 Accepted limits, each a choice: a year-less date is read in the year nearest to today, so one
@@ -103,7 +104,9 @@ _NOT_DONE = re.compile(
 # A date in parentheses inside a bold label is a since-date, never a deadline:
 # "**SOURCING RULE (08-21):** read the docs first", "**RESET (08-27, outranks every commit):**".
 # A bare date in a bold label ("**MON 11-30:**") has no parentheses and still counts.
-_BOLD_RE = re.compile(r"\*\*[^*\n]+\*\*")
+# Only a label (the bold span ends with a colon) is read this way: "**due (11-24)**" is bold
+# prose, not a label, and its date stays a deadline; so does a forward cue inside the parentheses.
+_BOLD_RE = re.compile(r"\*\*[^*\n]+:\*\*")
 _PAREN_RE = re.compile(r"\([^)\n]*\)")
 _NOT_DONE_REACH = 80  # characters before a verb that are searched for a modal (keeps a long line linear)
 _EVENT_RECENT_DAYS = 30
@@ -207,10 +210,7 @@ def _strip_records(clause: str, today: date) -> str:
         found = _dates(m.group("d"), today)
         return " " if found and max(found) <= today else m.group(0)
 
-    def label(m: re.Match[str]) -> str:
-        return _PAREN_RE.sub(" ", m.group(0))
-
-    return _STAMP_RE.sub(stamp, _EVENT_DATE_RE.sub(event, _BOLD_RE.sub(label, clause)))
+    return _STAMP_RE.sub(stamp, _EVENT_DATE_RE.sub(event, _unlabel(clause)))
 
 
 def latest_date(clause: str, today: date) -> date | None:
@@ -232,9 +232,18 @@ def latest_date(clause: str, today: date) -> date | None:
     return max(found) if found else None
 
 
+def _unlabel(text: str) -> str:
+    """``text`` with the parenthesised since-dates of its bold labels blanked (see ``_BOLD_RE``)."""
+    def label(m: re.Match[str]) -> str:
+        return _PAREN_RE.sub(lambda p: p.group(0) if _FORWARD_CUE.search(p.group(0)) else " ", m.group(0))
+
+    return _BOLD_RE.sub(label, text)
+
+
 def _clauses(text: str) -> Iterator[tuple[int, str, str]]:
     for n, line in enumerate(text.split("\n"), 1):
-        for part in _CLAUSE_SEP.split(line):
+        # a label is blanked before the line is cut at ";", so "(08-27; outranks...)" is not cut mid-label
+        for part in _CLAUSE_SEP.split(_unlabel(line)):
             if part.strip():
                 yield n, part.strip(), line.strip()
 

@@ -48,9 +48,9 @@ __all__ = ["StaleLine", "latest_date", "find_stale", "by_line", "format_report",
 
 # YYYY-MM-DD, also at the front of an ISO timestamp (2026-11-28T10:00)
 # (a date glued to a word is an identifier, not a date: release-v2026-10-01, v11-01)
-_FULL_DATE_RE = re.compile(r"(?<![\w-])(\d{4})-(\d{2})-(\d{2})(?![\d-])")
+_FULL_DATE_RE = re.compile(r"(?<![A-Za-z0-9-])(\d{4})-(\d{2})-(\d{2})(?![\d-])")
 # MM-DD, but not $10-12k, 10-12h, 10:30-11:00 or a part of a longer dash chain
-_SHORT_DATE_RE = re.compile(r"(?<![\w.:/$-])(\d{2})-(\d{2})(?![\d/-]|[A-Za-z%])")
+_SHORT_DATE_RE = re.compile(r"(?<![A-Za-z0-9.:/$-])(\d{2})-(\d{2})(?![\d/-]|[A-Za-z%])")
 _MONTH_NAMES = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
     r"Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
@@ -60,7 +60,7 @@ _MONTH_NAMES = (
 _MONTH_DAY_RE = re.compile(
     rf"\b(?P<mon>{_MONTH_NAMES})\.?\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(?P<year>\d{{4}}))?(?![\d:])"
 )
-_IN_MONTH_RE = re.compile(rf"\bin (?P<mon>{_MONTH_NAMES})\b(?!\.?\s+\d)")  # "in Nov 4" is a day, not the month
+_IN_MONTH_RE = re.compile(rf"\bin (?P<mon>{_MONTH_NAMES})\b(?!\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?!\d))")  # "in Nov 4" is a day, "in Nov 2026" is the month
 # the lookbehind keeps a long run of spaces linear (without it each space is a start point)
 _CLAUSE_SEP = re.compile(r"(?<=\S)[ \t]+·[ \t]+|(?<=\S);[ \t]+|(?<=\S)[ \t]+\|[ \t]+")
 _TICK_RE = re.compile(r"`([^`\n]+)`")
@@ -256,7 +256,7 @@ SHOW_MAX = 60
 
 def _one_line(text: str) -> str:
     """``text`` on one display row: a CR, vertical tab or Unicode line break inside it must not start another."""
-    return " ".join(text.split())
+    return " ".join(re.sub(r"[\x00-\x08\x0e-\x1f\x7f]", " ", text).split())  # also ESC and the other C0 controls
 
 
 def by_line(stale: list[StaleLine]) -> list[tuple[int, str, list[date], list[str]]]:

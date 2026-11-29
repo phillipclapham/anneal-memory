@@ -141,6 +141,12 @@ def test_in_a_month_with_a_day_after_it_is_a_day_not_the_month():
     assert latest_date("ask in Nov 4", date(2026, 11, 29)) == date(2026, 11, 4)
 
 
+def test_in_a_month_and_year_is_still_the_month_and_italics_do_not_hide_a_date():
+    assert len(_stale("ship in November 2026 check", date(2026, 12, 15))) == 1
+    assert len(_stale("due _2026-10-01_ check")) == 1
+    assert "\x1b" not in format_report(_stale("due 11-01 \x1b[31mred"), TODAY)
+
+
 def test_the_report_and_the_json_count_physical_lines_and_hide_control_characters():
     text = "invoice due 11-01; renewal due 11-02\nfine"
     got = _stale(text)

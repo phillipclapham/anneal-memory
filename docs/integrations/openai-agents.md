@@ -192,7 +192,7 @@ class AnnealMemoryTracer(TracingProcessor):
     def on_trace_end(self, trace: Trace) -> None:
         """Entire agent run completed. Record only: do not call prepare_wrap here,
         because it opens a wrap that this passive processor never saves or cancels.
-        Run the wrap from the hooks (AnnealMemoryHooks.on_agent_end above)."""
+        Run the wrap once, at the conversation boundary, with the loop shown in AnnealMemoryHooks.on_agent_end above."""
         pass
 
     def on_span_start(self, span: Span) -> None:

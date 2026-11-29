@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.phillipclapham/anneal-memory",
-  "description": "A rolling memory file for AI agents: capture episodes, recall them, and wrap each day into the file. MCP, CLI and library. Zero dependencies.",
+  "description": "Rolling memory file for AI agents: capture, recall, wrap daily into it. MCP/CLI/library. Zero deps.",
   "repository": {
     "url": "https://github.com/phillipclapham/anneal-memory",
     "source": "github"

@@ -25,6 +25,7 @@ from datetime import date, datetime, timezone
 from typing import Any, TypeVar, cast
 
 from . import __version__
+from . import mcp_skills
 from . import sessions
 from .staleness import find_stale, format_report as format_stale_report
 from .continuity import (
@@ -124,14 +125,13 @@ def _response(msg_id: int | str | None, result: Any) -> dict[str, Any]:
 
 
 def _error_response(
-    msg_id: int | str | None, code: int, message: str
+    msg_id: int | str | None, code: int, message: str, data: Any = None
 ) -> dict[str, Any]:
     """Build a JSON-RPC error response."""
-    return {
-        "jsonrpc": "2.0",
-        "id": msg_id,
-        "error": {"code": code, "message": message},
-    }
+    error: dict[str, Any] = {"code": code, "message": message}
+    if data is not None:
+        error["data"] = data
+    return {"jsonrpc": "2.0", "id": msg_id, "error": error}
 
 
 _ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")  # fromisoformat takes more spellings on 3.11+ than on 3.10
@@ -177,6 +177,20 @@ _INVALID_REQUEST = -32600
 _METHOD_NOT_FOUND = -32601
 _INVALID_PARAMS = -32602
 _INTERNAL_ERROR = -32603
+_UNSUPPORTED_PROTOCOL_VERSION = -32022
+
+# -- Modern era (MCP revision 2026-07-28: no handshake, every request carries its
+# version in ``params._meta``). The server is DUAL-ERA: a request with that meta
+# key is served statelessly; ``initialize`` keeps the 2024-11-05 behaviour above
+# unchanged. Skills over MCP exists only in the modern era.
+_MODERN_PROTOCOL_VERSION = "2026-07-28"
+_META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion"
+_META_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
+_MODERN_STATIC_TTL_MS = 300_000  # how long a client may reuse a listing that cannot change under it
+_MODERN_CACHEABLE = frozenset({
+    "server/discover", "tools/list", "resources/list", "resources/read",
+    "skills/list", "skills/get",
+})
 
 
 # Word-match presentation in MCP ``recall`` (see ``Server._recall_word_fallback``).
@@ -337,6 +351,13 @@ class Server:
             "resources/list": self._handle_resources_list,
             "resources/read": self._handle_resources_read,
         }
+        # Methods that exist only in the modern era. A legacy client sending one
+        # gets "Method not found", as it did before.
+        self._modern_handlers: dict[str, Any] = {
+            "server/discover": self._handle_server_discover,
+            "skills/list": self._handle_skills_list,
+            "skills/get": self._handle_skills_get,
+        }
         self._tool_handlers: dict[str, Any] = {
             "record": self._tool_record,
             "recall": self._tool_recall,
@@ -395,11 +416,30 @@ class Server:
                 logger.debug("Notification: %s", method)
                 continue
 
-            handler = self._handlers.get(method)
+            params = msg.get("params")
+            if not isinstance(params, dict):
+                params = {}
+            requested = self._requested_version(params)
+            modern = requested is not None or method == "server/discover"
+            if requested is not None and requested != _MODERN_PROTOCOL_VERSION:
+                _write_message(_error_response(
+                    msg_id, _UNSUPPORTED_PROTOCOL_VERSION,
+                    "Unsupported protocol version",
+                    {"supported": [_MODERN_PROTOCOL_VERSION], "requested": requested},
+                ))
+                continue
+            handler = (
+                self._modern_handlers.get(method) if modern else None
+            ) or self._handlers.get(method)
             if handler:
                 try:
-                    result = handler(msg.get("params") or {})
+                    result = handler(params)
+                    if modern:
+                        result = self._modern_result(method, params, result)
                     _write_message(_response(msg_id, result))
+                except mcp_skills.UnknownSkill as e:
+                    _write_message(_error_response(
+                        msg_id, _INVALID_PARAMS, "Unknown skill", {"uri": str(e)}))
                 except Exception as e:
                     logger.exception("Handler error for %s", method)
                     _write_message(
@@ -426,6 +466,51 @@ class Server:
                 "version": __version__,
             },
         }
+
+    @staticmethod
+    def _requested_version(params: dict[str, Any]) -> str | None:
+        """The protocol version a modern-era request names in ``params._meta``."""
+        meta = params.get("_meta")
+        if not isinstance(meta, dict):
+            return None
+        version = meta.get(_META_PROTOCOL_VERSION)
+        return version if isinstance(version, str) else None
+
+    def _modern_result(
+        self, method: str, params: dict[str, Any], result: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Add what a modern-era result MUST carry: ``resultType``, and the
+        cache hints on the cacheable methods. A read of live state (the memory
+        file, the manifest) is ``ttlMs`` 0 and private; only a skill file and
+        the lists that cannot change under a running server are reusable."""
+        out = {"resultType": "complete", **result}
+        if method in _MODERN_CACHEABLE:
+            live = method == "resources/read" and not str(
+                params.get("uri", "")).startswith(mcp_skills.SKILL_URI_SCHEME)
+            out.setdefault("ttlMs", 0 if live else _MODERN_STATIC_TTL_MS)
+            out.setdefault("cacheScope", "private" if live else "public")
+        return out
+
+    def _handle_server_discover(self, params: dict[str, Any]) -> dict[str, Any]:
+        capabilities: dict[str, Any] = {"tools": {}, "resources": {}}
+        if mcp_skills.list_skills():
+            capabilities["extensions"] = {mcp_skills.SKILLS_EXTENSION: {}}
+        return {
+            "supportedVersions": [_MODERN_PROTOCOL_VERSION],
+            "capabilities": capabilities,
+            "_meta": {
+                _META_SERVER_INFO: {"name": "anneal-memory", "version": __version__},
+            },
+        }
+
+    def _handle_skills_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"skills": mcp_skills.list_skills()}
+
+    def _handle_skills_get(self, params: dict[str, Any]) -> dict[str, Any]:
+        uri = params.get("uri")
+        if not isinstance(uri, str):
+            raise mcp_skills.UnknownSkill(str(uri))
+        return {"skill": mcp_skills.get_skill(uri)}
 
     def _handle_ping(self, params: dict[str, Any]) -> dict[str, Any]:
         return {}
@@ -458,6 +543,12 @@ class Server:
 
     def _handle_resources_read(self, params: dict[str, Any]) -> dict[str, Any]:
         uri = params.get("uri", "")
+        skill_text = mcp_skills.read_skill_text(uri) if isinstance(uri, str) else None
+        if skill_text is not None:
+            return {"contents": [
+                {"uri": uri, "mimeType": "text/markdown", "text": skill_text}]}
+        if isinstance(uri, str) and uri.startswith(mcp_skills.SKILL_URI_SCHEME):
+            raise mcp_skills.UnknownSkill(uri)  # modern era: -32602, never an empty contents
         if uri == "anneal://continuity":
             text = self._store.load_continuity()
             return {

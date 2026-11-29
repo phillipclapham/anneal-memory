@@ -28,6 +28,11 @@ cannot place:
   long ago is not listed for that reason alone;
 * text in backticks is skipped (a path like ```notes/2026-10-29-x``` names a folder).
 
+Accepted limits, each a choice: a year-less date is read in the year nearest to today, so one
+more than about six months back reads as next year's and is not listed; month names are
+matched with a capital (``Nov 1``, not ``nov 1``); the completed-act verbs are a fixed list;
+a date glued to a word (``v11-01``, ``release-v2026-10-01``) is an identifier, not a date.
+
 It cannot tell a decision's date from a deadline unless a verb or stamp says which, so
 what it lists is a question for the reader ("is this still true?"), never a verdict.
 """
@@ -39,12 +44,13 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Iterator
 
-__all__ = ["StaleLine", "latest_date", "find_stale", "format_report", "format_stale_block"]
+__all__ = ["StaleLine", "latest_date", "find_stale", "by_line", "format_report", "format_stale_block"]
 
 # YYYY-MM-DD, also at the front of an ISO timestamp (2026-11-28T10:00)
-_FULL_DATE_RE = re.compile(r"(?<![\d-])(\d{4})-(\d{2})-(\d{2})(?![\d-])")
+# (a date glued to a word is an identifier, not a date: release-v2026-10-01, v11-01)
+_FULL_DATE_RE = re.compile(r"(?<![\w-])(\d{4})-(\d{2})-(\d{2})(?![\d-])")
 # MM-DD, but not $10-12k, 10-12h, 10:30-11:00 or a part of a longer dash chain
-_SHORT_DATE_RE = re.compile(r"(?<![\d.:/$-])(\d{2})-(\d{2})(?![\d/-]|[A-Za-z%])")
+_SHORT_DATE_RE = re.compile(r"(?<![\w.:/$-])(\d{2})-(\d{2})(?![\d/-]|[A-Za-z%])")
 _MONTH_NAMES = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
     r"Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
@@ -54,7 +60,7 @@ _MONTH_NAMES = (
 _MONTH_DAY_RE = re.compile(
     rf"\b(?P<mon>{_MONTH_NAMES})\.?\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(?P<year>\d{{4}}))?(?![\d:])"
 )
-_IN_MONTH_RE = re.compile(rf"\bin (?P<mon>{_MONTH_NAMES})\b")
+_IN_MONTH_RE = re.compile(rf"\bin (?P<mon>{_MONTH_NAMES})\b(?!\.?\s+\d)")  # "in Nov 4" is a day, not the month
 # the lookbehind keeps a long run of spaces linear (without it each space is a start point)
 _CLAUSE_SEP = re.compile(r"(?<=\S)[ \t]+·[ \t]+|(?<=\S);[ \t]+|(?<=\S)[ \t]+\|[ \t]+")
 _TICK_RE = re.compile(r"`([^`\n]+)`")
@@ -248,12 +254,33 @@ SHOW_MAX = 60
 """How many lines the prompt block lists before it counts the rest."""
 
 
+def _one_line(text: str) -> str:
+    """``text`` on one display row: a CR, vertical tab or Unicode line break inside it must not start another."""
+    return " ".join(text.split())
+
+
+def by_line(stale: list[StaleLine]) -> list[tuple[int, str, list[date], list[str]]]:
+    """The stale clauses grouped by the physical line they sit in: ``(line number, the whole line,
+    the dates that put it past, the stale clauses)``, in file order. The one unit the report, the
+    JSON and the wrap prompt all count in."""
+    grouped: dict[int, tuple[str, set[date], list[str]]] = {}
+    for s in stale:
+        _, dates, clauses = grouped.setdefault(s.line, (s.line_text or s.text, set(), []))
+        dates.add(s.date)
+        clauses.append(s.text)
+    return [(n, grouped[n][0], sorted(grouped[n][1]), grouped[n][2]) for n in sorted(grouped)]
+
+
 def format_report(stale: list[StaleLine], today: date) -> str:
-    """What ``anneal-memory stale`` and the ``stale`` tool print: every line, with its line number."""
-    if not stale:
+    """What ``anneal-memory stale`` and the ``stale`` tool print: each stale line once, with its line number
+    and the date or dates that put it past."""
+    rows = by_line(stale)
+    if not rows:
         return f"No line of the memory file is past its date (read as of {today.isoformat()})."
-    head = f"{len(stale)} line(s) of the memory file are past their date (read as of {today.isoformat()}):"
-    return "\n".join([head, *(f"- line {s.line}, dated {s.date.isoformat()}: {s.text}" for s in stale)])
+    head = f"{len(rows)} line(s) of the memory file are past their date (read as of {today.isoformat()}):"
+    return "\n".join([head, *(
+        f"- line {n}, dated {', '.join(d.isoformat() for d in dates)}: {_one_line(text)}"
+        for n, text, dates, _ in rows)])
 
 
 def format_stale_block(stale: list[StaleLine]) -> str:
@@ -262,19 +289,14 @@ def format_stale_block(stale: list[StaleLine]) -> str:
     Each line of the file is listed once, whole (a line can hold several stale clauses),
     with the date or dates that put it past.
     """
-    if not stale:
+    grouped = by_line(stale)
+    if not grouped:
         return ""
-    by_line: dict[int, tuple[str, set[date]]] = {}
-    for s in stale:
-        text, dates = by_line.setdefault(s.line, (s.line_text or s.text, set()))
-        dates.add(s.date)
     rows = []
-    for n in sorted(by_line)[:SHOW_MAX]:
-        text, dates = by_line[n]
-        # one row per line: a CR, vertical tab or Unicode line break inside it must not start another
-        text = " ".join(text.lstrip("-*• ").split())
+    for _, text, dates, _clauses in grouped[:SHOW_MAX]:
+        text = _one_line(text.lstrip("-*• "))
         text = text if len(text) <= SHOW_CHARS else text[: SHOW_CHARS - 1].rstrip() + "…"
-        rows.append(f"- [dated {', '.join(d.isoformat() for d in sorted(dates))}] {text}")
-    if len(by_line) > SHOW_MAX:
-        rows.append(f"(and {len(by_line) - SHOW_MAX} more)")
+        rows.append(f"- [dated {', '.join(d.isoformat() for d in dates)}] {text}")
+    if len(grouped) > SHOW_MAX:
+        rows.append(f"(and {len(grouped) - SHOW_MAX} more)")
     return "\n".join(rows)

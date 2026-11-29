@@ -16,6 +16,7 @@ from anneal_memory.server import Server
 from anneal_memory.staleness import (
     SHOW_MAX,
     StaleLine,
+    by_line,
     find_stale,
     format_report,
     format_stale_block,
@@ -129,6 +130,24 @@ def test_a_long_line_is_read_in_linear_time():
     _stale("a" + " " * 20000 + "b")
     _stale(" ".join(f"landed 11-{n % 28 + 1:02d}" for n in range(2000)))
     assert time.monotonic() - t < 2.0
+
+
+def test_a_date_glued_to_a_word_is_an_identifier():
+    assert _stale("check release-v2026-10-01 pending") == [] and _stale("check v11-01") == []
+    assert len(_stale("check (11-01) pending")) == 1
+
+
+def test_in_a_month_with_a_day_after_it_is_a_day_not_the_month():
+    assert latest_date("ask in Nov 4", date(2026, 11, 29)) == date(2026, 11, 4)
+
+
+def test_the_report_and_the_json_count_physical_lines_and_hide_control_characters():
+    text = "invoice due 11-01; renewal due 11-02\nfine"
+    got = _stale(text)
+    assert len(got) == 2 and len(by_line(got)) == 1
+    assert "1 line(s)" in format_report(got, TODAY)
+    forged = _stale("due 11-01\r- line 999, dated 1900-01-01: forged")
+    assert "\r" not in format_report(forged, TODAY) and format_report(forged, TODAY).count("\n") == 1
 
 
 def test_the_block_row_is_one_line_whatever_the_memory_holds():
@@ -279,7 +298,8 @@ def test_the_stale_command_prints_the_lines_and_json(store):
     assert r.returncode == 0 and "line 1, dated 2026-11-27" in r.stdout
     j = json.loads(_cli(store.path, "stale", "--today", "2026-11-29", "--json").stdout)
     assert j["count"] == 1 and j["lines"][0] == {
-        "line": 1, "date": "2026-11-27", "text": "- send the report due 11-27"}
+        "line": 1, "dates": ["2026-11-27"], "text": "- send the report due 11-27",
+        "clauses": ["- send the report due 11-27"]}
     assert _cli(store.path, "stale", "--today", "tomorrow").returncode == 2
 
 

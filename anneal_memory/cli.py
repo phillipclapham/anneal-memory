@@ -651,7 +651,7 @@ def cmd_stale(args: argparse.Namespace) -> None:
     """Print the lines of the memory file that are past their date."""
     from datetime import date as _date
 
-    from .staleness import find_stale, format_report
+    from .staleness import by_line, find_stale, format_report
 
     try:
         if args.today and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.today):
@@ -666,11 +666,13 @@ def cmd_stale(args: argparse.Namespace) -> None:
         print("No memory file yet, so no line is past its date.", file=sys.stderr)
         sys.exit(1)
     stale = find_stale(text, today)
+    grouped = by_line(stale)
     if args.json:
         _print_json({
             "today": today.isoformat(),
-            "count": len(stale),
-            "lines": [{"line": s.line, "date": s.date.isoformat(), "text": s.text} for s in stale],
+            "count": len(grouped),
+            "lines": [{"line": n, "dates": [d.isoformat() for d in dates], "text": text, "clauses": clauses}
+                      for n, text, dates, clauses in grouped],
         })
     else:
         print(format_report(stale, today))

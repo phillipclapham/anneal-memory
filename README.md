@@ -22,6 +22,8 @@ There is one consolidation method, a rolling rewrite.
 2. You run that prompt in a **fresh context** that holds the prompt and nothing else: a subagent, a new session, or a plain model call. The prompt is fixed text, written for a mid-size model at low effort that sees the memory file and one day's log and nothing else. Run it as it is. The only addition is the retry line that a save refused as too long asks you to append.
 3. You pass the model's **whole reply** to `save_continuity`, with the token.
 
+The prompt also lists any line of the current memory file that is past its date (a due day, a "by Dec 10", "outcome unknown" next to a date that has gone by) under a `PAST THEIR DATE` heading, and asks the model to keep such a line only if that day's log shows it is still true, or if its date only records when something happened. The list comes from a plain date reader, not from a model: it can list a record that only uses a date as a label, and miss a forward line that uses none of its cue words, so it is a question for the model, never a verdict. `anneal-memory stale` prints the same list at any time.
+
 A catch-up over several days is several steps in order, each one starting from the file the last one saved. It is never one merged log. After a save, `pending_count` says how many episodes are still waiting; if it is not zero, prepare the next step.
 
 The save checks what the reply answers, never what the file says. It refuses an empty reply, and a reply over the step's limit: 26,000 characters by default, set with `--max-chars` / `max_chars` on `prepare_wrap`, and the save accepts no other limit. It requires the token of the step `prepare_wrap` opened, since without it a save cannot tell which step the reply answers. On a store that requires the baton, a step prepared under the gate must be saved by the session that prepared it, naming that session's id. The baton holder cannot commit another session's step, so a take of the baton does not move an open step. To abandon one, cancel it under its preparing session: `wrap-cancel --wrap-token <token> --session-id <preparing session>`, where the session id is the `wrap_gated_session` that `wrap-status --json` shows. Then prepare again from the new holder. The save reads the open wrap again under its write lock, and refuses the reply if the wrap has changed since the save first read it: its prepare time, the list of episodes frozen into it, its limit, its preparing session, or the memory file. It also refuses if any episode frozen into the wrap was deleted or pruned after prepare, since the reply may carry its content: cancel the wrap and prepare again. Do not reuse a caller-supplied token. A reply written for a wrap that was cancelled and prepared again under the same token cannot be reliably told apart from a reply for the new wrap, because the token is all the save is given. The CHANGELOG says what the checks can and cannot see. The save checks nothing about the content: there is no required section layout and nothing is parsed out of the file. The prompt asks the model to keep what would change how the assistant works with this user or what it should do next, drop what is finished or superseded, and stay under the limit. How the file is organised is the model's call.
@@ -86,6 +88,7 @@ WRAP_TOKEN=$(anneal-memory wrap-token-current)
 anneal-memory save-continuity memory.md --session-id me --wrap-token "$WRAP_TOKEN"
 
 anneal-memory continuity        # print the current memory file
+anneal-memory stale             # its lines whose date has passed (--today YYYY-MM-DD reads it as of another day)
 anneal-memory history           # the wraps so far
 anneal-memory diff              # how recent wraps changed the file
 ```
@@ -176,6 +179,7 @@ The CLI and the MCP server are thin adapters over the library. All three call th
 | **Record** | `store.record(content, type)` | `record "..." --type T` | `record` |
 | **Recall** | `store.recall(keyword=...)` | `search "..."` | `recall` |
 | **Read the memory file** | `store.load_continuity()` | `continuity` | `read_continuity` |
+| **Lines past their date** | `find_stale(text, today)` | `stale` | `stale` |
 | **Open a step** | `prepare_wrap(store)` | `prepare-wrap` | `prepare_wrap` |
 | **Keep the reply** | `validated_save_continuity(store, text, wrap_token=...)` | `save-continuity FILE` | `save_continuity` |
 | **Best for** | Frameworks, custom agents | Agents with a shell, operators | MCP-enabled editors |
@@ -279,6 +283,7 @@ Reading needs nothing special. To put a fact back, record it again as a new epis
 | `record` | Something happened that would change a later decision: a choice, an observation, a tension, a question, an outcome, a context change. Takes `content` and `episode_type`; optional `source`, `supersedes`, `state_key`, `derived_from`, `trust`, `metadata` |
 | `recall` | Before a decision that may have prior context. Filter by time (`since`, `until`), `episode_type`, `source` or `keyword`. A multi-word keyword is matched as an exact phrase first, then word by word when the phrase misses |
 | `read_continuity` | At session start: returns the current memory file, or a note that there is none yet |
+| `stale` | Between wraps, to check the memory file: lists the lines whose date has passed. Optional `today` |
 | `prepare_wrap` | At a session boundary: opens one step, returns the token and the prompt to run in a fresh context. Optional `max_chars`, `tz` |
 | `save_continuity` | With the model's whole reply as `text` and the token as `wrap_token` (both required). The limit is the step's, so leave `max_chars` out |
 | `wrap_cancel` | Abandon an open wrap that will not be finished. Optional `wrap_token`, `session_id`, `partial`, `force` |
@@ -286,7 +291,7 @@ Reading needs nothing special. To put a fact back, record it again as a new epis
 | `status` | Memory health: episode counts, wraps, file size, whether a wrap is open, audit health |
 | `spore_*`, `intention_*` | The prospective layer: `add`, `list`, `surface`, `get`, `update`, `touch`, and `descend`/`ascend` (`close`/`promote`) |
 
-The server registers **24 tools total**, counting each `spore_*` and `intention_*` name once. It also exposes the resource `anneal://continuity` (the current memory file) and `anneal://integrity/manifest` (SHA-256 hashes of the tool descriptions).
+The server registers **25 tools total**, counting each `spore_*` and `intention_*` name once. It also exposes the resource `anneal://continuity` (the current memory file) and `anneal://integrity/manifest` (SHA-256 hashes of the tool descriptions).
 
 ## Compliance and audit
 

@@ -331,7 +331,7 @@ def _open_store(
     command whose operator gate (:func:`_operator_ok`) said yes (CAP-08).
 
     ``read_only=True`` is for the commands that only read (episodes, get,
-    continuity, search, diff, stats,
+    continuity, stale, search, diff, stats,
     history). A read-only open never migrates a store to a newer schema generation
     and writes no audit entry, so these commands cannot lock an older process out
     of the store. ``status`` is not one of them: it reports the audit trail, which a
@@ -654,6 +654,8 @@ def cmd_stale(args: argparse.Namespace) -> None:
     from .staleness import find_stale, format_report
 
     try:
+        if args.today and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.today):
+            raise ValueError(args.today)  # fromisoformat takes more spellings on 3.11+ than on 3.10
         today = _date.fromisoformat(args.today) if args.today else _date.today()
     except ValueError:
         print("Error: --today must be a date, YYYY-MM-DD.", file=sys.stderr)

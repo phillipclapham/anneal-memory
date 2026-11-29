@@ -17,12 +17,12 @@ class TestToolDefinitions:
     """Verify canonical tool definitions are well-formed."""
 
     def test_tool_count(self):
-        assert len(TOOLS) == 24  # 8 core (incl. read_continuity) + 8 spore + 8 intention (the spore tools' new names, additive)
+        assert len(TOOLS) == 25  # 9 core (incl. read_continuity and stale) + 8 spore + 8 intention (the spore tools' new names, additive)
 
     def test_tool_names(self):
         names = {t["name"] for t in TOOLS}
         assert names == {
-            "record", "recall", "read_continuity", "prepare_wrap", "save_continuity",
+            "record", "recall", "read_continuity", "stale", "prepare_wrap", "save_continuity",
             "wrap_cancel", "delete_episode", "status",
             "spore_add", "spore_get", "spore_list", "spore_touch",
             "spore_update", "spore_descend", "spore_ascend", "spore_surface",

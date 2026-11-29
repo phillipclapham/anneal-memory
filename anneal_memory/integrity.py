@@ -228,8 +228,11 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "List the lines of the memory file that are past their date: a "
             "line whose latest date (a deadline, a due day, 'by Dec 10') is "
-            "before today. A date that records when something happened "
-            "('landed 11-25') or an as-of stamp ('as of 11-28') does not count. "
+            "before today and that also looks forward (says something is due, "
+            "pending, asked, unknown or still to do). A date that records when "
+            "something happened ('landed 11-25') or an as-of stamp ('as of "
+            "11-28') does not count, and neither does a past date on a line "
+            "that only records history. "
             "Read-only. The wrap lists the same lines in its prompt; call this "
             "to check the file between wraps. A listed line is a question (is it "
             "still true?), not a verdict."

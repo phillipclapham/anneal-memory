@@ -79,6 +79,7 @@ CLI and MCP forms of the same loop. Set `ANNEAL_MEMORY_DB` (or pass `--db`) for 
 |------|-----|----------|
 | First-time setup | `anneal-memory init` | (the store is created on first use) |
 | Read the memory file | `anneal-memory continuity` | `read_continuity`, or the `anneal://continuity` resource |
+| Lines of the memory file past their date | `anneal-memory stale` | `stale` |
 | Recall before deciding | `anneal-memory recall "<query>"` (alias: `search`) | `recall` |
 | Browse episodes | `anneal-memory episodes --since 7d --type decision` | `recall` (filtered) |
 | Record an episode | `anneal-memory record "Chose X because Y" --type decision` | `record` |

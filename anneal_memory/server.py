@@ -1,7 +1,7 @@
 """MCP server for anneal-memory.
 
 Implements the Model Context Protocol over stdio transport (JSON-RPC 2.0,
-newline-delimited). 24 tools + 2 resources. Zero dependencies beyond Python
+newline-delimited). 25 tools + 2 resources. Zero dependencies beyond Python
 stdlib.
 
 Usage:
@@ -17,6 +17,7 @@ from functools import partial
 import shlex
 import logging
 import os
+import re
 import sys
 from pathlib import Path
 from collections.abc import Callable
@@ -131,6 +132,9 @@ def _error_response(
         "id": msg_id,
         "error": {"code": code, "message": message},
     }
+
+
+_ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")  # fromisoformat takes more spellings on 3.11+ than on 3.10
 
 
 def _tool_result(text: str, is_error: bool = False) -> dict[str, Any]:
@@ -962,7 +966,7 @@ class Server:
             today = date.today()
         else:
             try:
-                today = date.fromisoformat(raw) if isinstance(raw, str) else None
+                today = date.fromisoformat(raw) if isinstance(raw, str) and _ISO_DAY.fullmatch(raw) else None
             except ValueError:
                 today = None
             if today is None:

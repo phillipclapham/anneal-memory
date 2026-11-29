@@ -15,13 +15,17 @@ cannot place:
 * a clause is stale when the LATEST date it names is before ``today`` AND it looks
   forward (it says something is due, pending, asked, unknown or still to do): a past
   date that only labels when something happened is a record, not a stale line. Dates are read
-  as ``YYYY-MM-DD``, ``MM-DD`` (the year nearest to today), ``Nov 1`` and ``in November``
-  (that month's last day);
+  as ``YYYY-MM-DD`` (also at the front of an ISO timestamp), ``MM-DD`` (the year nearest
+  to today), ``Nov 1`` / ``Nov 1st`` (the year nearest to today, or the year when one
+  follows: ``Nov 1, 2027``) and ``in November`` (that month's last day; a month that ended
+  more than a month ago is read as next year's);
 * a date that records when something happened or was true is no deadline and never
   makes a clause stale: one right after a completed-act verb (``landed 11-25``,
   ``decided on Nov 3``), and an as-of stamp (``as of 11-28``, ``since 11-20``). A
   future date is never read as an event, and a verb with a modal or negation before it
-  (``to be merged 11-30``, ``not sent 11-02``) is not a completed act;
+  (``to be merged 11-30``, ``not sent 11-02``) is not a completed act. An as-of stamp is a
+  search handle and a record of when a line was last true, not a clock: a line stamped
+  long ago is not listed for that reason alone;
 * text in backticks is skipped (a path like ```notes/2026-10-29-x``` names a folder).
 
 It cannot tell a decision's date from a deadline unless a verb or stamp says which, so
@@ -37,19 +41,22 @@ from typing import Iterator
 
 __all__ = ["StaleLine", "latest_date", "find_stale", "format_report", "format_stale_block"]
 
-_FULL_DATE_RE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+# YYYY-MM-DD, also at the front of an ISO timestamp (2026-11-28T10:00)
+_FULL_DATE_RE = re.compile(r"(?<![\d-])(\d{4})-(\d{2})-(\d{2})(?![\d-])")
 # MM-DD, but not $10-12k, 10-12h, 10:30-11:00 or a part of a longer dash chain
-_SHORT_DATE_RE = re.compile(r"(?<![\d.:/$-])(\d{2})-(\d{2})(?![\d-]|[A-Za-z%])")
+_SHORT_DATE_RE = re.compile(r"(?<![\d.:/$-])(\d{2})-(\d{2})(?![\d/-]|[A-Za-z%])")
 _MONTH_NAMES = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
     r"Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
 )
-# "Nov 1", "Dec 10": a month name, then a day
+# "Nov 1", "Dec 10th", "Nov 1, 2027": a month name (never a word that merely starts like one),
+# a day, and a year when one follows
 _MONTH_DAY_RE = re.compile(
-    r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})\b(?![\d:])"
+    rf"\b(?P<mon>{_MONTH_NAMES})\.?\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(?P<year>\d{{4}}))?(?![\d:])"
 )
-_IN_MONTH_RE = re.compile(r"\bin (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b")
-_CLAUSE_SEP = re.compile(r"\s+·\s+|;\s+|\n|\s+\|\s+")
+_IN_MONTH_RE = re.compile(rf"\bin (?P<mon>{_MONTH_NAMES})\b")
+# the lookbehind keeps a long run of spaces linear (without it each space is a start point)
+_CLAUSE_SEP = re.compile(r"(?<=\S)[ \t]+·[ \t]+|(?<=\S);[ \t]+|(?<=\S)[ \t]+\|[ \t]+")
 _TICK_RE = re.compile(r"`([^`\n]+)`")
 _MONTHS = {
     m: i
@@ -60,7 +67,7 @@ _MONTHS = {
 # a date as an event or stamp names it: full, MM-DD or "Nov 1"
 _ANY_DATE = (
     rf"\d{{4}}-\d{{1,2}}-\d{{1,2}}(?![\d-])|\d{{1,2}}-\d{{1,2}}(?![\d-])|"
-    rf"{_MONTH_NAMES}\.?\s+\d{{1,2}}(?![\d-])"
+    rf"{_MONTH_NAMES}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?(?![\d-])"
 )
 
 # A date right after a verb that names a completed act records WHEN it happened.
@@ -78,12 +85,14 @@ _STAMP_RE = re.compile(rf"(?<![\w-])(?i:as[ -]of|since)\s+(?P<d>{_ANY_DATE})")
 _OPEN_ENDED = re.compile(r"\bno (?:end|expiry|expiration) date\b|\bopen[- ]ended\b|\bindefinite", re.I)
 # the words (up to two) right before a marker that turn it into its opposite
 _NEGATED_BEFORE = re.compile(r"(?:\b(?:not|never|no longer)|n['’]t)\s+(?:\w+\s+)?$", re.I)
-# a modal, a negation, to/be/been or a conditional in the same short stretch before the verb
+# a modal, a negation, `to be`, or a conditional in the same short stretch before the verb
+# (not a bare `to` or `be`: "moved to main and merged 11-25" is a completed act)
 _NOT_DONE = re.compile(
-    r"(?:\b(?:to|will|would|must|should|can|may|might|not|never|be|needs?|still|yet|until|if|once)\b"
+    r"(?:\b(?:to be|will|would|must|should|can|may|might|not|never|needs? to|yet|until|if|once)\b"
     r"|n['’]t\b)[^.;,]{0,40}$",
     re.I,
 )
+_NOT_DONE_REACH = 80  # characters before a verb that are searched for a modal (keeps a long line linear)
 _EVENT_RECENT_DAYS = 30
 """Only a RECENT event date is stripped: an older year-less date can resolve to the wrong
 year, so it stays a date, the side that flags the clause."""
@@ -142,9 +151,16 @@ def _dates(clause: str, today: date) -> list[date]:
         if d:
             found.append(d)
     for m in _MONTH_DAY_RE.finditer(clause):
-        d = _nearest(today, _MONTHS[m.group(1).lower()], int(m.group(2)))
-        if d:
-            found.append(d)
+        mon, day = _MONTHS[m.group("mon")[:3].lower()], int(m.group("day"))
+        if m.group("year"):
+            try:
+                found.append(date(int(m.group("year")), mon, day))
+            except ValueError:
+                pass
+        else:
+            d = _nearest(today, mon, day)
+            if d:
+                found.append(d)
     return found
 
 
@@ -154,7 +170,7 @@ def _open_end_after(rest: str) -> bool:
 
 
 def _explicit_year(token: str) -> bool:
-    return bool(re.match(r"\d{4}-|[A-Za-z]+\.?\s+\d{1,2},?\s+\d{4}", token))
+    return bool(re.match(r"\d{4}-|[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}", token))
 
 
 def _strip_records(clause: str, today: date) -> str:
@@ -170,7 +186,7 @@ def _strip_records(clause: str, today: date) -> str:
         )
         if m.group("v").lower() == "extended" and not _open_end_after(clause[m.end():]):
             return m.group(0)
-        if not recent or _NOT_DONE.search(clause[: m.start()]):
+        if not recent or _NOT_DONE.search(clause[max(0, m.start() - _NOT_DONE_REACH): m.start()]):
             return m.group(0)  # a future date is a deadline; a modal or negation is no completed act
         return " "
 
@@ -191,8 +207,8 @@ def latest_date(clause: str, today: date) -> date | None:
     clause = _TICK_RE.sub(" ", clause)
     found = _dates(clause, today)
     for m in _IN_MONTH_RE.finditer(clause):  # "in November" runs to that month's last day
-        mo = _MONTHS[m.group(1).lower()]
-        for y in (today.year, today.year + 1):
+        mo = _MONTHS[m.group("mon")[:3].lower()]
+        for y in (today.year - 1, today.year, today.year + 1):
             end = date(y, mo, calendar.monthrange(y, mo)[1])
             if end >= today - timedelta(days=31):
                 found.append(end)
@@ -255,6 +271,8 @@ def format_stale_block(stale: list[StaleLine]) -> str:
     rows = []
     for n in sorted(by_line)[:SHOW_MAX]:
         text, dates = by_line[n]
+        # one row per line: a CR, vertical tab or Unicode line break inside it must not start another
+        text = " ".join(text.lstrip("-*• ").split())
         text = text if len(text) <= SHOW_CHARS else text[: SHOW_CHARS - 1].rstrip() + "…"
         rows.append(f"- [dated {', '.join(d.isoformat() for d in sorted(dates))}] {text}")
     if len(by_line) > SHOW_MAX:

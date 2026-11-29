@@ -501,7 +501,7 @@ MIGRATION_MANIFEST: list[MigrationEntry] = [
             "fails at its next open until it is upgraded. Releases before 0.9.10 have "
             "no such refusal, so upgrade them on the same rule. These CLI commands "
             "are write-capable and migrate the store: `status`, `wrap-status`, "
-            "`wrap-token-current`, `team-status`, `trust`, `state`, `probe`, `baton`, "
+            "`wrap-token-current`, `team-status`, `trust`, `state`, `baton`, "
             "and `export` to a non-SQLite format. The CHANGELOG 3.0.0 section has the "
             "detail."
         ),

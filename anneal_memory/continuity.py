@@ -574,7 +574,7 @@ def format_wrap_package_text(result: PrepareWrapResult) -> str:
         "",
         "The prompt is everything from the SYSTEM banner below to the end: run only that, "
         "in a FRESH context, with nothing else, and save the model's whole reply (the "
-        "complete memory file) with the token above. (`--json` gives it clean as `step.prompt`.)",
+        "complete memory file) with the token above.",
         "",
         step["prompt"],
     ]

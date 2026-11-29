@@ -392,7 +392,10 @@ class WrapStepDict(TypedDict):
     with the current memory file and one day's log; ``prompt`` is the two as one text.
     Run them in a fresh context, with nothing else. ``steps_remaining`` is how many steps
     follow this one (a day each). ``chunk`` and ``chunks`` say which slice of a day this
-    is when a day's log was too long for one step."""
+    is when a day's log was too long for one step. They count the slices of the day's
+    episodes still unwrapped when the step was planned: once a slice is saved, the next
+    ``prepare_wrap`` plans only what is left, so the last slice of a long day reads
+    ``0`` of ``1``."""
 
     day: str
     chunk: int

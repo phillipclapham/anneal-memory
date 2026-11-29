@@ -16,12 +16,14 @@ a reason to change this reader, not to guess at YAML.
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 from typing import Any
 
 SKILLS_EXTENSION = "io.modelcontextprotocol/skills"
 SKILL_URI_SCHEME = "skill://"
 _SKILLS_DIR = Path(__file__).parent / "skills"
+_NAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 class UnknownSkill(LookupError):
@@ -38,9 +40,14 @@ def _frontmatter(text: str) -> dict[str, str]:
         if line.rstrip() == "---":
             return fields
         key, sep, value = line.partition(":")
-        if not sep or not key or key != key.strip():
-            raise ValueError(f"unsupported frontmatter line: {line!r}")
-        fields[key] = value.strip()
+        value = value.strip()
+        # Anything YAML would read differently from the raw text is refused, so
+        # the ``frontmatter`` listed is what a YAML reader of the file would see.
+        if (not sep or not key or key != key.strip() or key in fields
+                or value[:1] in {'"', "'", "#", "|", ">", "[", "{", "&", "*", "!"}
+                or " #" in value or not value):
+            raise ValueError(f"unsupported frontmatter line: {key!r}")
+        fields[key] = value
     raise ValueError("SKILL.md frontmatter is never closed")
 
 
@@ -54,13 +61,21 @@ def _load() -> dict[str, tuple[bytes, dict[str, Any]]]:
     if not _SKILLS_DIR.is_dir():
         return skills
     for path in sorted(_SKILLS_DIR.glob("*/SKILL.md")):
+        extra = sorted(p.name for p in path.parent.iterdir() if p.name != "SKILL.md")
+        if extra:
+            # The manifest must list every supporting file; this reader lists only
+            # SKILL.md, so a skill with more files is refused rather than served short.
+            raise ValueError(f"{path.parent}: supporting files are not served yet: {extra}")
         raw = path.read_bytes()
         fields = _frontmatter(raw.decode("utf-8"))
         name = fields.get("name")
-        if name != path.parent.name or not fields.get("description"):
+        description = fields.get("description", "")
+        if (name != path.parent.name or not _NAME_RE.fullmatch(name or "")
+                or len(name or "") > 64 or not description or len(description) > 1024):
             raise ValueError(
-                f"{path}: frontmatter name must equal the directory name and "
-                "a description must be present"
+                f"{path}: frontmatter name must equal the directory name (lowercase "
+                "letters, digits and single hyphens, at most 64) and a description of "
+                "1 to 1024 characters must be present"
             )
         uri = f"{SKILL_URI_SCHEME}{name}/SKILL.md"
         skills[uri] = (

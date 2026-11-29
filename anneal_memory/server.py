@@ -179,14 +179,26 @@ _INVALID_PARAMS = -32602
 _INTERNAL_ERROR = -32603
 _UNSUPPORTED_PROTOCOL_VERSION = -32022
 
+class _InvalidParams(Exception):
+    """A modern-era request names something this server does not have: JSON-RPC
+    -32602 with ``data``, where the legacy era answered with an empty result or a
+    tool error."""
+
+    def __init__(self, message: str, data: Any = None) -> None:
+        super().__init__(message)
+        self.data = data
+
+
 # -- Modern era (MCP revision 2026-07-28: no handshake, every request carries its
 # version in ``params._meta``). The server is DUAL-ERA: a request with that meta
-# key is served statelessly; ``initialize`` keeps the 2024-11-05 behaviour above
-# unchanged. Skills over MCP exists only in the modern era.
+# key (or ``server/discover``) is served statelessly; every legacy-era request,
+# ``initialize`` and ``resources/read`` included, keeps its 2024-11-05 behaviour.
+# Skills over MCP exists only in the modern era.
 _MODERN_PROTOCOL_VERSION = "2026-07-28"
 _META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion"
+_META_CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 _META_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
-_MODERN_STATIC_TTL_MS = 300_000  # how long a client may reuse a listing that cannot change under it
+_MODERN_STATIC_TTL_MS = 300_000  # how long a client may reuse a listing; it changes only when the installed package does
 _MODERN_CACHEABLE = frozenset({
     "server/discover", "tools/list", "resources/list", "resources/read",
     "skills/list", "skills/get",
@@ -351,8 +363,9 @@ class Server:
             "resources/list": self._handle_resources_list,
             "resources/read": self._handle_resources_read,
         }
-        # Methods that exist only in the modern era. A legacy client sending one
-        # gets "Method not found", as it did before.
+        # Methods answered only in the modern era. A request with no modern ``_meta``
+        # gets "Method not found" for ``skills/*``; ``server/discover`` is the one
+        # method answered without ``_meta``, because it is how a client probes the era.
         self._modern_handlers: dict[str, Any] = {
             "server/discover": self._handle_server_discover,
             "skills/list": self._handle_skills_list,
@@ -416,30 +429,43 @@ class Server:
                 logger.debug("Notification: %s", method)
                 continue
 
-            params = msg.get("params")
-            if not isinstance(params, dict):
-                params = {}
-            requested = self._requested_version(params)
-            modern = requested is not None or method == "server/discover"
-            if requested is not None and requested != _MODERN_PROTOCOL_VERSION:
-                _write_message(_error_response(
-                    msg_id, _UNSUPPORTED_PROTOCOL_VERSION,
-                    "Unsupported protocol version",
-                    {"supported": [_MODERN_PROTOCOL_VERSION], "requested": requested},
-                ))
-                continue
+            raw_params = msg.get("params")
+            params = raw_params if isinstance(raw_params, dict) else {}
+            meta = params.get("_meta")
+            modern = method == "server/discover"
+            if isinstance(meta, dict) and _META_PROTOCOL_VERSION in meta:
+                modern = True
+                requested = meta[_META_PROTOCOL_VERSION]
+                if not isinstance(requested, str) or not isinstance(
+                        meta.get(_META_CLIENT_CAPABILITIES), dict):
+                    _write_message(_error_response(
+                        msg_id, _INVALID_PARAMS,
+                        "Malformed request: _meta needs a string protocolVersion "
+                        "and an object clientCapabilities"))
+                    continue
+                if requested != _MODERN_PROTOCOL_VERSION:
+                    _write_message(_error_response(
+                        msg_id, _UNSUPPORTED_PROTOCOL_VERSION,
+                        "Unsupported protocol version",
+                        {"supported": [_MODERN_PROTOCOL_VERSION], "requested": requested},
+                    ))
+                    continue
             handler = (
                 self._modern_handlers.get(method) if modern else None
             ) or self._handlers.get(method)
             if handler:
                 try:
-                    result = handler(params)
                     if modern:
-                        result = self._modern_result(method, params, result)
+                        result = self._modern_result(method, params, handler(params))
+                    else:
+                        result = handler(raw_params or {})  # the legacy call, as it was
                     _write_message(_response(msg_id, result))
                 except mcp_skills.UnknownSkill as e:
                     _write_message(_error_response(
                         msg_id, _INVALID_PARAMS, "Unknown skill", {"uri": str(e)}))
+                except _InvalidParams as e:
+                    _write_message(_error_response(
+                        msg_id, _INVALID_PARAMS, str(e), e.data))
                 except Exception as e:
                     logger.exception("Handler error for %s", method)
                     _write_message(
@@ -482,14 +508,19 @@ class Server:
         """Add what a modern-era result MUST carry: ``resultType``, and the
         cache hints on the cacheable methods. A read of live state (the memory
         file, the manifest) is ``ttlMs`` 0 and private; only a skill file and
-        the lists that cannot change under a running server are reusable."""
+        the lists, which change only when the installed package does, are reusable."""
         out = {"resultType": "complete", **result}
+        out.setdefault("_meta", {_META_SERVER_INFO: self._server_info()})
         if method in _MODERN_CACHEABLE:
             live = method == "resources/read" and not str(
                 params.get("uri", "")).startswith(mcp_skills.SKILL_URI_SCHEME)
             out.setdefault("ttlMs", 0 if live else _MODERN_STATIC_TTL_MS)
             out.setdefault("cacheScope", "private" if live else "public")
         return out
+
+    @staticmethod
+    def _server_info() -> dict[str, str]:
+        return {"name": "anneal-memory", "version": __version__}
 
     def _handle_server_discover(self, params: dict[str, Any]) -> dict[str, Any]:
         capabilities: dict[str, Any] = {"tools": {}, "resources": {}}
@@ -498,9 +529,6 @@ class Server:
         return {
             "supportedVersions": [_MODERN_PROTOCOL_VERSION],
             "capabilities": capabilities,
-            "_meta": {
-                _META_SERVER_INFO: {"name": "anneal-memory", "version": __version__},
-            },
         }
 
     def _handle_skills_list(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -509,7 +537,7 @@ class Server:
     def _handle_skills_get(self, params: dict[str, Any]) -> dict[str, Any]:
         uri = params.get("uri")
         if not isinstance(uri, str):
-            raise mcp_skills.UnknownSkill(str(uri))
+            raise _InvalidParams("skills/get needs a string uri")
         return {"skill": mcp_skills.get_skill(uri)}
 
     def _handle_ping(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -524,6 +552,8 @@ class Server:
 
         handler = self._tool_handlers.get(name)
         if not handler:
+            if self._requested_version(params) is not None:
+                raise _InvalidParams("Unknown tool", {"name": name})
             return _tool_result(f"Unknown tool: {name}", is_error=True)
 
         try:
@@ -543,12 +573,15 @@ class Server:
 
     def _handle_resources_read(self, params: dict[str, Any]) -> dict[str, Any]:
         uri = params.get("uri", "")
-        skill_text = mcp_skills.read_skill_text(uri) if isinstance(uri, str) else None
-        if skill_text is not None:
+        if (isinstance(uri, str) and uri.startswith(mcp_skills.SKILL_URI_SCHEME)
+                and self._requested_version(params) is not None):
+            # Modern era only, and only a skill URI touches the skill files: a
+            # malformed packaged skill must not break the read of the memory file.
+            skill_text = mcp_skills.read_skill_text(uri)
+            if skill_text is None:
+                raise mcp_skills.UnknownSkill(uri)
             return {"contents": [
                 {"uri": uri, "mimeType": "text/markdown", "text": skill_text}]}
-        if isinstance(uri, str) and uri.startswith(mcp_skills.SKILL_URI_SCHEME):
-            raise mcp_skills.UnknownSkill(uri)  # modern era: -32602, never an empty contents
         if uri == "anneal://continuity":
             text = self._store.load_continuity()
             return {
@@ -577,6 +610,8 @@ class Server:
                     }
                 ],
             }
+        if self._requested_version(params) is not None:
+            raise _InvalidParams("Unknown resource", {"uri": uri})
         return {"contents": []}
 
     # -- Tool Implementations --

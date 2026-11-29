@@ -179,7 +179,7 @@ For a lighter-weight integration, use a custom `TracingProcessor` that captures 
 
 ```python
 from agents import TracingProcessor, Trace, Span, add_trace_processor
-from anneal_memory import Store, EpisodeType, prepare_wrap
+from anneal_memory import Store, EpisodeType
 
 
 class AnnealMemoryTracer(TracingProcessor):
@@ -190,13 +190,10 @@ class AnnealMemoryTracer(TracingProcessor):
         pass
 
     def on_trace_end(self, trace: Trace) -> None:
-        """Entire agent run completed — trigger consolidation."""
-        wrap = prepare_wrap(self.store)
-        if wrap["status"] == "ready":
-            # Run wrap["step"]["prompt"] in a fresh context, then
-            # validated_save_continuity(self.store, reply, wrap_token=wrap["wrap_token"]).
-            # See AnnealMemoryHooks.on_agent_end above for the full loop.
-            pass
+        """Entire agent run completed. Record only: do not call prepare_wrap here,
+        because it opens a wrap that this passive processor never saves or cancels.
+        Run the wrap from the hooks (AnnealMemoryHooks.on_agent_end above)."""
+        pass
 
     def on_span_start(self, span: Span) -> None:
         pass

@@ -4,13 +4,13 @@
 
 Your data is safe. **No table is dropped and no row is deleted.** A 3.x store opens in 4.0 as it is, and its current continuity file becomes the seed for the first wrap under the new method.
 
-**There is no way back to 3.x on a store 4.0 has used.** After 4.0 has touched a store, do not point a 3.x install at it: 3.x reads the aging stamps of the tables 4.0 no longer uses differently. If you may need to go back, keep the copy of the store you made before upgrading (and the migration `.bak` file, if the upgrade made one).
+**There is no way back to 3.x on a store 4.0 has used.** After 4.0 has touched a store, do not point a 3.x install at it: 3.x reads the aging stamps of the tables 4.0 no longer uses differently. If you may need to go back, keep the copy of the store you made before upgrading (a 3.x store at the current generation gets no `.bak` from the upgrade, so that copy is the only way back).
 
 ## What the wrap is now
 
 `prepare_wrap` opens one step: the oldest calendar day of episodes that are not wrapped yet. It returns a fixed prompt filled with the current memory file and that day's log. You run the prompt in a fresh context, and you pass the model's whole reply to `validated_save_continuity`. A catch-up over several days is several steps in order. The README section "How the wrap works" has the full description.
 
-The save checks that the reply is a non-empty string, at most 26,000 characters, and answers the step that was opened (the wrap token, which is required: without it a save cannot tell which step the reply answers). It checks nothing else. Every earlier version of the file is kept, so a dropped fact can be recovered.
+The save checks that the reply is a non-empty string, at most the step's limit (26,000 by default), and answers the step that was opened (the wrap token, which is required: without it a save cannot tell which step the reply answers). It checks nothing else. Every earlier version of the file is kept, so a dropped fact can be recovered.
 
 ## Who has to change what
 
@@ -28,7 +28,7 @@ The save checks that the reply is a non-empty string, at most 26,000 characters,
 
 ## Upgrading a 3.x store, step by step
 
-1. **Stop the writers and back up.** Close agents and servers that use the store. Then `anneal-memory export --format sqlite --output memory.backup.db` writes a copy of the database. Keep your `<stem>.continuity.md` and `<stem>.crystal.json` files with it. 4.0 changes no table, but a copy costs nothing.
+1. **Stop the writers and back up.** Close agents and servers that use the store. Then `anneal-memory export --format sqlite --output memory.backup.db` writes a copy of the database. Keep your `<stem>.continuity.md` and `<stem>.crystal.json` files with it, and the `<stem>.spores.json`, audit (`<stem>.audit.jsonl` and its manifest) and baton files if you have them: the SQLite export holds none of them. 4.0 changes no table, but a copy costs nothing.
 2. **Upgrade the package.** `pip install -U anneal-memory`, or let `uvx` fetch it. `anneal-memory --version` shows what runs.
 3. **Look at the store.** `anneal-memory status` and `anneal-memory continuity` open it as it is. Nothing is migrated by reading.
 4. **Cancel a wrap that 3.x left open.** `anneal-memory wrap-status` says whether one is in progress. If it is, 4.0 refuses to prepare a new step until it is closed, and a wrap that 3.x opened was built from the 3.x prompt, so cancel it instead of finishing it. Run `anneal-memory wrap-cancel`. Its episodes are released, not deleted, and the next `prepare-wrap` picks them up. On a baton-protected store a wrap prepared under the baton needs `--session-id` of the session that prepared it, or `--force` if that session is gone.
@@ -63,6 +63,8 @@ while True:
                           capture_output=True, text=True)
     if prep.returncode == 3:                          # downgraded: the operator has to claim the baton
         sys.exit(json.loads(prep.stdout)["message"])
+    if prep.returncode != 0:                          # a refusal prints its reason on stderr, not JSON
+        sys.exit(prep.stderr or prep.stdout)
     wrap = json.loads(prep.stdout)
     if wrap["status"] != "ready":                     # "empty": nothing is waiting
         break
@@ -70,9 +72,13 @@ while True:
     reply = run_model(step["system"], step["user"])   # yours: one model call, nothing else in context
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
         f.write(reply)
-    subprocess.run(["anneal-memory", "save-continuity", f.name, "--session-id", SESSION,
-                    "--wrap-token", wrap["wrap_token"]], check=True)
-    os.unlink(f.name)
+    try:
+        subprocess.run(["anneal-memory", "save-continuity", f.name, "--session-id", SESSION,
+                        "--wrap-token", wrap["wrap_token"]], check=True)
+    finally:
+        os.unlink(f.name)                             # an over-limit reply fails the save and leaves the wrap open:
+                                                      # cancel it (`wrap-cancel`, with `--session-id` or `--force` on a baton store)
+                                                      # or save a shorter reply to the same wrap with the same --wrap-token
 ```
 
 `save-continuity --json` prints `{saved, path, chars, episodes_compressed, pending_count, wrap_id, content_hash}`. The library call returns the wrap id inside `wrap_result`.
@@ -114,7 +120,7 @@ validated_save_continuity(store, text, *, wrap_token=None, max_chars=None, sessi
                           unattended=False, model=None)
 ```
 
-- `max_chars` defaults to 26,000. Pass the same value to both calls if you change it.
+- `max_chars` defaults to 26,000. Set it on `prepare_wrap`; the save uses the step's cap, so leave it out of the save (the same value is accepted, any other is refused).
 - `tz` is an IANA name such as `"America/New_York"` or a `tzinfo`. The default is the machine's own zone.
 - `model` and `unattended` are recorded on the wrap, for the record.
 - `prepare_wrap` lost `staleness_days` and `crystal_store`. `validated_save_continuity` lost `affective_state` (it was the third positional argument, so a call that passed it positionally now breaks), `today`, `allow_shrink`, `allow_unlinked`, `carryforward_cold_days`, `crystal_store`, `compost` and `require_rederive`, and everything after `text` is keyword-only.
@@ -196,4 +202,4 @@ The file is whatever the model wrote. There are no required `## State`, `## Patt
 
 ## Recovering an earlier version
 
-Every saved file is a row in the `identity_versions` table. `anneal-memory history` lists the wraps and `anneal-memory diff` shows what the newest ones changed, against the version in force just before each. To undo the newest wrap whole: `anneal-memory revert-wrap WRAP_ID --reason "..."`, where `WRAP_ID` is the id `history` shows for it. The file goes back to the version before it, saved as a new version, and that wrap's episodes are offered to the next step again. To read any older version, call `store.wrap_identity_texts([wrap_id, ...])` or query the table (the README section "Recovering an older version" has the code). To put one fact back, record it again as an episode so that the next wrap sees it.
+Every saved file is a row in the `identity_versions` table. `anneal-memory history` lists the wraps and `anneal-memory diff` shows what the newest ones changed, against the version in force just before each. To undo the newest wrap whole: `anneal-memory revert-wrap WRAP_ID --reason "..."`, where `WRAP_ID` is the id `history` shows for it. The file goes back to the version before it, saved as a new version, and that wrap's episodes are offered to the next step again. To read the version a wrap saved, call `store.wrap_identity_texts([wrap_id, ...])` (it returns wrap-saved versions only); for every other version, such as an upgraded store's `migration` or `section_edit` rows, query the table (the README section "Recovering an older version" has the code). To put one fact back, record it again as an episode so that the next wrap sees it.

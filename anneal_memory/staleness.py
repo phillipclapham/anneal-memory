@@ -3,9 +3,10 @@
 A memory file is read as fact at the start of every session. A line that names a
 date goes stale on that date ("silent by Tue 11-03", "cap back to 30 on 11-29") and
 keeps loading as fact until a rewrite happens to drop it. This module finds those
-lines, with no model call and no dependency, so the wrap can hand them to the model
-(``prepare_wrap`` lists them in the prompt) and an operator can read them
-(``anneal-memory stale``, the ``stale`` MCP tool).
+lines, with no model call and no dependency, so an operator or a host can read them
+(``anneal-memory stale``, the ``stale`` MCP tool, ``find_stale``). The wrap prompt does
+not use it: a replay of a prompt that listed these lines to the model did not beat the
+4.0 prompt (see the CHANGELOG), so the measured wrap prompt is unchanged.
 
 The reader is deliberately small and fails to the side of staying quiet about a date it
 cannot place:
@@ -25,7 +26,8 @@ cannot place:
   future date is never read as an event, and a verb with a modal or negation before it
   (``to be merged 11-30``, ``not sent 11-02``) is not a completed act. An as-of stamp is a
   search handle and a record of when a line was last true, not a clock: a line stamped
-  long ago is not listed for that reason alone;
+  long ago is not listed for that reason alone. A date in parentheses inside a bold label
+  (``**SOURCING RULE (08-21):**``) is a since-date and never a deadline;
 * text in backticks is skipped (a path like ```notes/2026-10-29-x``` names a folder).
 
 Accepted limits, each a choice: a year-less date is read in the year nearest to today, so one
@@ -44,7 +46,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Iterator
 
-__all__ = ["StaleLine", "latest_date", "find_stale", "by_line", "format_report", "format_stale_block"]
+__all__ = ["StaleLine", "latest_date", "find_stale", "by_line", "format_report"]
 
 # YYYY-MM-DD, also at the front of an ISO timestamp (2026-11-28T10:00)
 # (a date glued to a word is an identifier, not a date: release-v2026-10-01, v11-01)
@@ -98,6 +100,11 @@ _NOT_DONE = re.compile(
     r"|n['’]t\b)[^.;,]{0,40}$",
     re.I,
 )
+# A date in parentheses inside a bold label is a since-date, never a deadline:
+# "**SOURCING RULE (08-21):** read the docs first", "**RESET (08-27, outranks every commit):**".
+# A bare date in a bold label ("**MON 11-30:**") has no parentheses and still counts.
+_BOLD_RE = re.compile(r"\*\*[^*\n]+\*\*")
+_PAREN_RE = re.compile(r"\([^)\n]*\)")
 _NOT_DONE_REACH = 80  # characters before a verb that are searched for a modal (keeps a long line linear)
 _EVENT_RECENT_DAYS = 30
 """Only a RECENT event date is stripped: an older year-less date can resolve to the wrong
@@ -200,7 +207,10 @@ def _strip_records(clause: str, today: date) -> str:
         found = _dates(m.group("d"), today)
         return " " if found and max(found) <= today else m.group(0)
 
-    return _STAMP_RE.sub(stamp, _EVENT_DATE_RE.sub(event, clause))
+    def label(m: re.Match[str]) -> str:
+        return _PAREN_RE.sub(" ", m.group(0))
+
+    return _STAMP_RE.sub(stamp, _EVENT_DATE_RE.sub(event, _BOLD_RE.sub(label, clause)))
 
 
 def latest_date(clause: str, today: date) -> date | None:
@@ -247,13 +257,6 @@ def find_stale(text: str | None, today: date) -> list[StaleLine]:
     return out
 
 
-SHOW_CHARS = 300
-"""How much of one line the prompt block shows."""
-
-SHOW_MAX = 60
-"""How many lines the prompt block lists before it counts the rest."""
-
-
 def _one_line(text: str) -> str:
     """``text`` on one display row: a CR, vertical tab or Unicode line break inside it must not start another."""
     return " ".join(re.sub(r"[\x00-\x08\x0e-\x1f\x7f]", " ", text).split())  # also ESC and the other C0 controls
@@ -261,8 +264,8 @@ def _one_line(text: str) -> str:
 
 def by_line(stale: list[StaleLine]) -> list[tuple[int, str, list[date], list[str]]]:
     """The stale clauses grouped by the physical line they sit in: ``(line number, the whole line,
-    the dates that put it past, the stale clauses)``, in file order. The one unit the report, the
-    JSON and the wrap prompt all count in."""
+    the dates that put it past, the stale clauses)``, in file order. The one unit the report and
+    the JSON count in."""
     grouped: dict[int, tuple[str, set[date], list[str]]] = {}
     for s in stale:
         _, dates, clauses = grouped.setdefault(s.line, (s.line_text or s.text, set(), []))
@@ -282,21 +285,3 @@ def format_report(stale: list[StaleLine], today: date) -> str:
         f"- line {n}, dated {', '.join(d.isoformat() for d in dates)}: {_one_line(text)}"
         for n, text, dates, _ in rows)])
 
-
-def format_stale_block(stale: list[StaleLine]) -> str:
-    """The lines as the wrap prompt lists them, or ``""`` when there are none.
-
-    Each line of the file is listed once, whole (a line can hold several stale clauses),
-    with the date or dates that put it past.
-    """
-    grouped = by_line(stale)
-    if not grouped:
-        return ""
-    rows = []
-    for _, text, dates, _clauses in grouped[:SHOW_MAX]:
-        text = _one_line(text.lstrip("-*• "))
-        text = text if len(text) <= SHOW_CHARS else text[: SHOW_CHARS - 1].rstrip() + "…"
-        rows.append(f"- [dated {', '.join(d.isoformat() for d in dates)}] {text}")
-    if len(grouped) > SHOW_MAX:
-        rows.append(f"(and {len(grouped) - SHOW_MAX} more)")
-    return "\n".join(rows)

@@ -2,6 +2,11 @@
 
 All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project uses [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **`anneal-memory stale`, the `stale` MCP tool and `find_stale(text, today)`: the lines of the memory file that are past their date.** A line is listed when a clause on it names a date before the day read and also looks forward (says something is due, pending, asked, unknown or still to do). A date that records when something happened (`landed 11-25`) or an as-of stamp (`as of 11-28`) is not a deadline, and a past date on a line that only records history is not listed. The reader is plain text matching with no model and no dependency: it lists a question ("is this still true?"), never a verdict, and its limits (a year-less date more than about six months back reads as next year's; month names need a capital; a fixed list of completed-act verbs) are written in `anneal_memory/staleness.py`. `stale` takes `--today YYYY-MM-DD` (`today` on the tool) to read the file as of another day, and `--json` on the CLI. On a store with no memory file the command exits 1 like `continuity`; the tool answers that there is none yet. The MCP server now registers 25 tools. The wrap prompt is unchanged: a version that listed these lines to the model was replayed on seven real days against the 4.0 prompt and left the same number of listed lines (21 against 21 and 24), so it was not kept. The reader is also not precise: on 80 hand-labelled lines it listed 28, of which 3 were stale by date (the same 3 the first version found); most of the rest are standing rules and records that carry a date and a cue word. Treat its list as a checklist to read, not a verdict.
+
 ## [4.0.2] - 2026-11-28
 
 Two fixes to `validated_save_continuity`, found by the 4.0.1 README review. Both bugs are present in 4.0.1; each was reproduced by a test that fails on 4.0.1. No API changes. The README's save paragraph, which 4.0.1's PyPI page showed overclaiming, is corrected in this release.

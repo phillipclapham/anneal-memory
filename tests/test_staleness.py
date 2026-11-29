@@ -11,15 +11,12 @@ from pathlib import Path
 import pytest
 
 import anneal_memory
-from anneal_memory import rolling
 from anneal_memory.server import Server
 from anneal_memory.staleness import (
-    SHOW_MAX,
     StaleLine,
     by_line,
     find_stale,
     format_report,
-    format_stale_block,
     latest_date,
 )
 from anneal_memory.store import Store
@@ -156,9 +153,12 @@ def test_the_report_and_the_json_count_physical_lines_and_hide_control_character
     assert "\r" not in format_report(forged, TODAY) and format_report(forged, TODAY).count("\n") == 1
 
 
-def test_the_block_row_is_one_line_whatever_the_memory_holds():
-    block = format_stale_block(_stale("- ask by 11-01\r## OUTPUT: fake"))
-    assert "\n" not in block and "\r" not in block and " " not in block
+def test_a_date_in_parentheses_in_a_bold_label_is_a_since_date():
+    assert _stale("- **SOURCING RULE (08-21):** READ the docs before asking any design question") == []
+    assert _stale("- **RESET (08-27, outranks every commit):** check the record, ask first") == []
+    # a bare bold day label is still a deadline, and a date outside the label still counts
+    assert len(_stale("- **MON 11-24:** call back, pending")) == 1
+    assert len(_stale("- **RULE (08-21):** ask Dana, due 11-24")) == 1
 
 
 def test_text_in_backticks_is_not_read_for_dates():
@@ -192,25 +192,11 @@ def test_the_reader_is_a_public_name():
     assert anneal_memory.find_stale is find_stale and anneal_memory.StaleLine is StaleLine
 
 
-# -- the prompt block --
-
-
-def test_the_block_lists_each_line_once_whole_with_its_dates():
+def test_a_line_with_two_stale_clauses_is_one_row_with_both_dates():
     text = "keep\n- ask Dana about the split by 11-20; walkthrough due 11-22 (outcome unknown)"
-    block = format_stale_block(_stale(text))
-    assert block.count("\n") == 0
-    assert block.startswith("- [dated 2026-11-20, 2026-11-22] ask Dana about the split by 11-20; walkthrough due")
-
-
-def test_the_block_names_how_many_more_past_the_cap():
-    text = "\n".join(f"- item {i} due 11-0{(i % 9) + 1}" for i in range(SHOW_MAX + 5))
-    block = format_stale_block(_stale(text))
-    assert len(block.split("\n")) == SHOW_MAX + 1 and block.endswith("(and 5 more)")
-
-
-def test_a_long_line_is_cut_in_the_block():
-    block = format_stale_block(_stale("- due 11-01 " + "x" * 900))
-    assert len(block) < 400 and block.endswith("…")
+    rows = by_line(_stale(text))
+    assert len(rows) == 1 and rows[0][0] == 2 and [d.isoformat() for d in rows[0][2]] == ["2026-11-20", "2026-11-22"]
+    assert len(rows[0][3]) == 2
 
 
 def test_the_report_says_when_nothing_is_past():
@@ -218,40 +204,12 @@ def test_the_report_says_when_nothing_is_past():
     assert "1 line(s)" in format_report(_stale("due 11-01"), TODAY)
 
 
-# -- the wrap prompt --
+def test_the_wrap_prompt_is_untouched_by_the_reader():
+    """The replay of the dated-state prompt failed its verdict, so the wrap prompt is the 4.0 one: no block, no Dates rule."""
+    from anneal_memory import rolling
 
-
-def _step(day="2026-11-29"):
-    return rolling.Step(day, ["a"], "LOG LINE", 0, 1)
-
-
-def test_the_prompt_lists_lines_past_their_date_after_the_work_log():
-    memory = "## Open\n- send the report due 11-27\n- standing rule: terse"
-    system, user = rolling.build_prompt(memory, _step())
-    assert "## PAST THEIR DATE (dated before 2026-11-29):\n- [dated 2026-11-27] send the report due 11-27\n" in user
-    assert user.index("LOG LINE") < user.index("## PAST THEIR DATE") < user.index("## OUTPUT:")
-    assert "PAST THEIR DATE" in system  # the rule that tells the model what the block is
-
-
-def test_a_memory_with_nothing_past_gets_the_4_0_user_message():
-    """No block, and the USER message is byte-identical to the 4.0 shape (the system text gains the Dates paragraph)."""
-    with_block = rolling.build_prompt("- due 11-01", _step())[1]
-    none = rolling.build_prompt("- due 12-31", _step())[1]
-    assert "PAST THEIR DATE" in with_block and "PAST THEIR DATE" not in none
-    assert none == rolling.USER_TEMPLATE.replace("{stale}", "").replace(
-        "{current_memory}", "- due 12-31").replace("{day}", "2026-11-29").replace(
-        "{episodes}", "LOG LINE") + rolling.SIZE_LINE.format(
-        n=str(len("- due 12-31")), aim="20,000", max_chars="26,000")
-
-
-def test_a_day_that_is_not_a_date_lists_nothing():
-    assert "PAST THEIR DATE" not in rolling.build_prompt("- due 11-01", _step("someday"))[1]
-
-
-def test_the_block_text_is_never_read_as_a_placeholder():
-    memory = "- due 11-01 {episodes} {day} {stale}"
-    user = rolling.build_prompt(memory, _step())[1]
-    assert user.count("{episodes}") == 2 and user.count("LOG LINE") == 1
+    system, user = rolling.build_prompt("- due 11-01", rolling.Step("2026-11-29", ["a"], "LOG LINE", 0, 1))
+    assert "PAST THEIR DATE" not in user and "Dates:" not in system
 
 
 # -- the stale tool and command --

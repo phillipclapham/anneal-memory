@@ -40,14 +40,10 @@ def store(tmp_path):
 
 
 def test_the_prompt_is_the_measured_prompt():
-    """The prompt text is the product: a change to it is a change to the method.
-
-    The system text is the 4.0 text (789588a9…) plus the Dates paragraph 4.1 added; a user
-    message with no line past its date is byte-for-byte the 4.0 one.
-    """
+    """The prompt text is the product: a change to it is a change to the method."""
     system, user = rolling.build_prompt("MEM", rolling.Step("2026-01-02", ["a"], "LOG", 0, 1))
     assert hashlib.sha256(system.encode()).hexdigest() == (
-        "147cf1412724d5cd77e89ccd296599b0e48c90ad71493c318b6741b722ed0fd5"
+        "789588a94f01aca255055bf4dbc43890191f5b7a87cc7de7c8af051107c3a3f6"
     )
     assert hashlib.sha256(user.encode()).hexdigest() == (
         "af2b9b511e7e091a3506cf33a2f8c26e541f4adb53cfc6a90ce059580433806d"

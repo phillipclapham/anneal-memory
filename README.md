@@ -12,7 +12,7 @@ An agent records episodes as it works (decisions, observations, open questions, 
 
 anneal-memory calls no model itself. It builds the prompt, you run it on whatever model you like, and it keeps the reply.
 
-> **Upgrading from 3.x?** 4.0 is a breaking release. It removed graduation, patterns, crystals and the section schema, and replaced the wrap with the single method below. Old stores open unchanged. After a store has been used by 4.0, do not point a 3.x install back at it; keep the backup you made before upgrading if you need to go back (a 3.x store is not copied on open, so the upgrade leaves no `.bak`; only a 2.x store is, to `<db>.gen2-<UTC>.bak`; 3.x reads the aging stamps of the tables 4.0 no longer uses differently). See [MIGRATING_TO_4.md](MIGRATING_TO_4.md).
+> **Upgrading from 3.x?** 4.0 is a breaking release. It removed graduation, patterns, crystals and the section schema, and replaced the wrap with the single method below. Old stores open unchanged. After a store has been used by 4.0, do not point a 3.x install back at it; keep the backup you made before upgrading if you need to go back (a 3.x store is not copied on open, so the upgrade leaves no `.bak`; a store from an older generation (1.x or 2.x) is, to `<db>.gen<N>-<UTC>.bak`; 3.x reads the aging stamps of the tables 4.0 no longer uses differently). See [MIGRATING_TO_4.md](MIGRATING_TO_4.md).
 
 ## How the wrap works
 

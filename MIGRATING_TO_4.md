@@ -4,7 +4,7 @@
 
 Your data is safe. **No table is dropped and no row is deleted.** A 3.x store opens in 4.0 as it is, and its current continuity file becomes the seed for the first wrap under the new method.
 
-**There is no way back to 3.x on a store 4.0 has used.** After 4.0 has touched a store, do not point a 3.x install at it: 3.x reads the aging stamps of the tables 4.0 no longer uses differently. If you may need to go back, keep the copy of the store you made before upgrading (a 3.x store gets no `.bak` from the upgrade, so that copy is the only way back; only a 2.x store is copied, to `<db>.gen2-<UTC>.bak`).
+**There is no way back to 3.x on a store 4.0 has used.** After 4.0 has touched a store, do not point a 3.x install at it: 3.x reads the aging stamps of the tables 4.0 no longer uses differently. If you may need to go back, keep the copy of the store you made before upgrading (a 3.x store gets no `.bak` from the upgrade, so that copy is the only way back; a store from an older generation (1.x or 2.x) is copied, to `<db>.gen<N>-<UTC>.bak`).
 
 ## What the wrap is now
 
@@ -28,7 +28,7 @@ The save checks that the reply is a non-empty string, at most the step's limit (
 
 ## Upgrading a 3.x store, step by step
 
-1. **Stop the writers and back up.** Close agents and servers that use the store. Then `anneal-memory export --format sqlite --output memory.backup.db` writes a copy of the database. Keep your `<stem>.continuity.md` and `<stem>.crystal.json` files with it, and the `<stem>.spores.json`, every `<stem>.audit*` file (the audit file, its rotated weekly files and its manifest) and the baton file with its `.sessions/` directory if you have them: the SQLite export holds none of them. 4.0 changes no table, but a copy costs nothing.
+1. **Stop the writers and back up.** Close agents and servers that use the store. Then `anneal-memory export --format sqlite --output memory.backup.db` writes a copy of the database. Keep your `<stem>.continuity.md` and `<stem>.crystal.json` files with it, and the `<stem>.spores.json`, every `<stem>.audit*` file (the audit file, its rotated weekly files and its manifest) and `<stem>.continuity.md.baton` with its `<stem>.continuity.md.sessions/` directory if you have them: the SQLite export holds none of them. 4.0 changes no table, but a copy costs nothing.
 2. **Upgrade the package.** `pip install -U anneal-memory`, or let `uvx` fetch it. `anneal-memory --version` shows what runs.
 3. **Look at the store.** `anneal-memory status` and `anneal-memory continuity` open it as it is. Nothing is migrated by reading.
 4. **Cancel a wrap that 3.x left open.** `anneal-memory wrap-status` says whether one is in progress. If it is, 4.0 refuses to prepare a new step until it is closed, and a wrap that 3.x opened was built from the 3.x prompt, so cancel it instead of finishing it. Run `anneal-memory wrap-cancel`. Its episodes are released, not deleted, and the next `prepare-wrap` picks them up. On a baton-protected store a wrap prepared under the baton needs `--session-id` of the session that prepared it, or `--force` if that session is gone.

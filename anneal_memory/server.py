@@ -965,12 +965,14 @@ class Server:
         if raw is None:
             today = date.today()
         else:
+            parsed: date | None
             try:
-                today = date.fromisoformat(raw) if isinstance(raw, str) and _ISO_DAY.fullmatch(raw) else None
+                parsed = date.fromisoformat(raw) if isinstance(raw, str) and _ISO_DAY.fullmatch(raw) else None
             except ValueError:
-                today = None
-            if today is None:
+                parsed = None
+            if parsed is None:
                 return _tool_result("Error: today must be a date, YYYY-MM-DD", is_error=True)
+            today = parsed
         text = self._store.load_continuity()
         if not text:
             return _tool_result("(No memory file yet, so no line is past its date.)")

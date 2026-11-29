@@ -20,11 +20,12 @@ import os
 import sys
 from pathlib import Path
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, TypeVar, cast
 
 from . import __version__
 from . import sessions
+from .staleness import find_stale, format_report as format_stale_report
 from .continuity import (
     format_wrap_package_text,
     lease_refusal_text,
@@ -336,6 +337,7 @@ class Server:
             "record": self._tool_record,
             "recall": self._tool_recall,
             "read_continuity": self._tool_read_continuity,
+            "stale": self._tool_stale,
             "prepare_wrap": self._tool_prepare_wrap,
             "save_continuity": self._tool_save_continuity,
             "wrap_cancel": self._tool_wrap_cancel,
@@ -952,6 +954,23 @@ class Server:
             text or "(No memory file yet. It is created by the first completed wrap: "
             "record episodes, then prepare_wrap and save_continuity.)"
         )
+
+    def _tool_stale(self, args: dict[str, Any]) -> dict[str, Any]:
+        """The lines of the memory file past their date, read as of ``today`` (default: now)."""
+        raw = args.get("today")
+        if raw is None:
+            today = date.today()
+        else:
+            try:
+                today = date.fromisoformat(raw) if isinstance(raw, str) else None
+            except ValueError:
+                today = None
+            if today is None:
+                return _tool_result("Error: today must be a date, YYYY-MM-DD", is_error=True)
+        text = self._store.load_continuity()
+        if not text:
+            return _tool_result("(No memory file yet, so no line is past its date.)")
+        return _tool_result(format_stale_report(find_stale(text, today), today))
 
     def _tool_prepare_wrap(self, args: dict[str, Any]) -> dict[str, Any]:
         """MCP transport adapter for the library prepare_wrap.

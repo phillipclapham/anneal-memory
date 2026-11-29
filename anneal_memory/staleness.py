@@ -1,0 +1,262 @@
+"""Dated state: which lines of a memory file are past their date.
+
+A memory file is read as fact at the start of every session. A line that names a
+date goes stale on that date ("silent by Tue 11-03", "cap back to 30 on 11-29") and
+keeps loading as fact until a rewrite happens to drop it. This module finds those
+lines, with no model call and no dependency, so the wrap can hand them to the model
+(``prepare_wrap`` lists them in the prompt) and an operator can read them
+(``anneal-memory stale``, the ``stale`` MCP tool).
+
+The reader is deliberately small and fails to the side of staying quiet about a date it
+cannot place:
+
+* a line is cut into clauses at a newline, ``" · "``, ``"; "`` or ``" | "``; the clause
+  is the unit that is stale, not the paragraph around it;
+* a clause is stale when the LATEST date it names is before ``today`` AND it looks
+  forward (it says something is due, pending, asked, unknown or still to do): a past
+  date that only labels when something happened is a record, not a stale line. Dates are read
+  as ``YYYY-MM-DD``, ``MM-DD`` (the year nearest to today), ``Nov 1`` and ``in November``
+  (that month's last day);
+* a date that records when something happened or was true is no deadline and never
+  makes a clause stale: one right after a completed-act verb (``landed 11-25``,
+  ``decided on Nov 3``), and an as-of stamp (``as of 11-28``, ``since 11-20``). A
+  future date is never read as an event, and a verb with a modal or negation before it
+  (``to be merged 11-30``, ``not sent 11-02``) is not a completed act;
+* text in backticks is skipped (a path like ```notes/2026-10-29-x``` names a folder).
+
+It cannot tell a decision's date from a deadline unless a verb or stamp says which, so
+what it lists is a question for the reader ("is this still true?"), never a verdict.
+"""
+from __future__ import annotations
+
+import calendar
+import re
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Iterator
+
+__all__ = ["StaleLine", "latest_date", "find_stale", "format_report", "format_stale_block"]
+
+_FULL_DATE_RE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+# MM-DD, but not $10-12k, 10-12h, 10:30-11:00 or a part of a longer dash chain
+_SHORT_DATE_RE = re.compile(r"(?<![\d.:/$-])(\d{2})-(\d{2})(?![\d-]|[A-Za-z%])")
+_MONTH_NAMES = (
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
+    r"Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+)
+# "Nov 1", "Dec 10": a month name, then a day
+_MONTH_DAY_RE = re.compile(
+    r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})\b(?![\d:])"
+)
+_IN_MONTH_RE = re.compile(r"\bin (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b")
+_CLAUSE_SEP = re.compile(r"\s+·\s+|;\s+|\n|\s+\|\s+")
+_TICK_RE = re.compile(r"`([^`\n]+)`")
+_MONTHS = {
+    m: i
+    for i, m in enumerate(
+        ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1
+    )
+}
+# a date as an event or stamp names it: full, MM-DD or "Nov 1"
+_ANY_DATE = (
+    rf"\d{{4}}-\d{{1,2}}-\d{{1,2}}(?![\d-])|\d{{1,2}}-\d{{1,2}}(?![\d-])|"
+    rf"{_MONTH_NAMES}\.?\s+\d{{1,2}}(?![\d-])"
+)
+
+# A date right after a verb that names a completed act records WHEN it happened.
+# `extended` also moves a date, so `extended 11-26` is an event only when the clause
+# says the extension has no end; bare, the date stays a deadline. The verbs are only
+# ones that cannot also read as an adjective or move a date (no fixed, closed, paid,
+# pushed, rotated). Verbs are case-insensitive, month names are not (`maybe 11-20`).
+_EVENT_DATE_RE = re.compile(
+    r"(?<![\w-])(?P<v>(?i:extended|landed|merged|released|sent|ruled|decided|filed|shipped|"
+    r"published|answered|seated|launched|resolved|approved|granted|deployed|wrote))"
+    rf"\s+(?i:on\s+|at\s+|in\s+)?(?P<d>{_ANY_DATE})"
+)
+# An as-of stamp: when the line was last known true, never a deadline.
+_STAMP_RE = re.compile(rf"(?<![\w-])(?i:as[ -]of|since)\s+(?P<d>{_ANY_DATE})")
+_OPEN_ENDED = re.compile(r"\bno (?:end|expiry|expiration) date\b|\bopen[- ]ended\b|\bindefinite", re.I)
+# the words (up to two) right before a marker that turn it into its opposite
+_NEGATED_BEFORE = re.compile(r"(?:\b(?:not|never|no longer)|n['’]t)\s+(?:\w+\s+)?$", re.I)
+# a modal, a negation, to/be/been or a conditional in the same short stretch before the verb
+_NOT_DONE = re.compile(
+    r"(?:\b(?:to|will|would|must|should|can|may|might|not|never|be|needs?|still|yet|until|if|once)\b"
+    r"|n['’]t\b)[^.;,]{0,40}$",
+    re.I,
+)
+_EVENT_RECENT_DAYS = 30
+"""Only a RECENT event date is stripped: an older year-less date can resolve to the wrong
+year, so it stays a date, the side that flags the clause."""
+
+# A past date makes a clause stale only when the clause also looks forward: it says
+# something is due, pending, asked, unknown or still to do. A memory file is full of dates
+# that merely label when a thing happened ("(Jun 9)", "10-26: he said"), and listing those
+# would bury the few lines that matter. The list is a fixed, small lexicon: a forward line
+# phrased with none of these words is not found (the reader stays quiet about what it
+# cannot place), and a record line that uses one is listed (a question, not a verdict).
+_FORWARD_CUE = re.compile(
+    r"(?<![\w-])(?:due|deadline|by|before|until|till|next|will|won['’]t|expects?|expected|"
+    r"scheduled|planned|plans?|pending|waiting|awaiting|waits|open|outcome|unknown|unclear|tbd|"
+    r"todo|to[- ]do|to be|needs?|must|should|ask|check|re-?check|follow[- ]?up|remind(?:er)?|"
+    r"verify|confirm|not yet|tomorrow|tonight|upcoming|soon|starts?|begins?|ends?|expires?|"
+    r"resets?|renews?|owes?|owed|blocked|on hold)(?![\w-])|\?",
+    re.I,
+)
+
+
+@dataclass(frozen=True)
+class StaleLine:
+    """One clause of the memory file that is past its date."""
+
+    line: int
+    """1-based line number in the text read."""
+    text: str
+    """The clause, stripped."""
+    date: date
+    """The latest date the clause names; it is before the day read."""
+    line_text: str = ""
+    """The whole line the clause sits in, stripped (a clause can be a fragment of it)."""
+
+
+def _nearest(today: date, m: int, d: int) -> date | None:
+    """The valid date with this month and day nearest to today (last, this or next year)."""
+    cands = []
+    for y in (today.year - 1, today.year, today.year + 1):
+        try:
+            cands.append(date(y, m, d))
+        except ValueError:
+            continue
+    return min(cands, key=lambda c: abs((c - today).days), default=None)
+
+
+def _dates(clause: str, today: date) -> list[date]:
+    """Every full, MM-DD and month-name date in ``clause``."""
+    found: list[date] = []
+    for m in _FULL_DATE_RE.finditer(clause):
+        try:
+            found.append(date(int(m.group(1)), int(m.group(2)), int(m.group(3))))
+        except ValueError:
+            pass
+    for m in _SHORT_DATE_RE.finditer(clause):
+        d = _nearest(today, int(m.group(1)), int(m.group(2)))
+        if d:
+            found.append(d)
+    for m in _MONTH_DAY_RE.finditer(clause):
+        d = _nearest(today, _MONTHS[m.group(1).lower()], int(m.group(2)))
+        if d:
+            found.append(d)
+    return found
+
+
+def _open_end_after(rest: str) -> bool:
+    """``rest`` (the clause text after a verb and its date) asserts an open end, not negated."""
+    return any(not _NEGATED_BEFORE.search(rest[: m.start()]) for m in _OPEN_ENDED.finditer(rest))
+
+
+def _explicit_year(token: str) -> bool:
+    return bool(re.match(r"\d{4}-|[A-Za-z]+\.?\s+\d{1,2},?\s+\d{4}", token))
+
+
+def _strip_records(clause: str, today: date) -> str:
+    """``clause`` without the dates that record a completed event or an as-of stamp."""
+
+    def event(m: re.Match[str]) -> str:
+        found = _dates(m.group("d"), today)
+        if not found:
+            return m.group(0)
+        top = max(found)
+        recent = top <= today if _explicit_year(m.group("d")) else (
+            today - timedelta(days=_EVENT_RECENT_DAYS) <= top <= today
+        )
+        if m.group("v").lower() == "extended" and not _open_end_after(clause[m.end():]):
+            return m.group(0)
+        if not recent or _NOT_DONE.search(clause[: m.start()]):
+            return m.group(0)  # a future date is a deadline; a modal or negation is no completed act
+        return " "
+
+    def stamp(m: re.Match[str]) -> str:
+        found = _dates(m.group("d"), today)
+        return " " if found and max(found) <= today else m.group(0)
+
+    return _STAMP_RE.sub(stamp, _EVENT_DATE_RE.sub(event, clause))
+
+
+def latest_date(clause: str, today: date) -> date | None:
+    """The latest deadline-style date ``clause`` names, or ``None``.
+
+    A clause carrying 10-31 and 11-15 is not past until 11-15. Dates that record an
+    event or an as-of stamp are not counted (see the module docstring).
+    """
+    clause = _strip_records(clause, today)
+    clause = _TICK_RE.sub(" ", clause)
+    found = _dates(clause, today)
+    for m in _IN_MONTH_RE.finditer(clause):  # "in November" runs to that month's last day
+        mo = _MONTHS[m.group(1).lower()]
+        for y in (today.year, today.year + 1):
+            end = date(y, mo, calendar.monthrange(y, mo)[1])
+            if end >= today - timedelta(days=31):
+                found.append(end)
+                break
+    return max(found) if found else None
+
+
+def _clauses(text: str) -> Iterator[tuple[int, str, str]]:
+    for n, line in enumerate(text.split("\n"), 1):
+        for part in _CLAUSE_SEP.split(line):
+            if part.strip():
+                yield n, part.strip(), line.strip()
+
+
+def find_stale(text: str | None, today: date) -> list[StaleLine]:
+    """The clauses of ``text`` whose latest date is before ``today``, in file order.
+
+    Never raises on odd text: a clause it cannot read is simply not listed.
+    """
+    if not text:
+        return []
+    out: list[StaleLine] = []
+    for n, clause, line in _clauses(text):
+        try:
+            d = latest_date(clause, today)
+        except (ValueError, OverflowError):
+            continue
+        if d is not None and d < today and _FORWARD_CUE.search(_TICK_RE.sub(" ", clause)):
+            out.append(StaleLine(n, clause, d, line))
+    return out
+
+
+SHOW_CHARS = 300
+"""How much of one line the prompt block shows."""
+
+SHOW_MAX = 60
+"""How many lines the prompt block lists before it counts the rest."""
+
+
+def format_report(stale: list[StaleLine], today: date) -> str:
+    """What ``anneal-memory stale`` and the ``stale`` tool print: every line, with its line number."""
+    if not stale:
+        return f"No line of the memory file is past its date (read as of {today.isoformat()})."
+    head = f"{len(stale)} line(s) of the memory file are past their date (read as of {today.isoformat()}):"
+    return "\n".join([head, *(f"- line {s.line}, dated {s.date.isoformat()}: {s.text}" for s in stale)])
+
+
+def format_stale_block(stale: list[StaleLine]) -> str:
+    """The lines as the wrap prompt lists them, or ``""`` when there are none.
+
+    Each line of the file is listed once, whole (a line can hold several stale clauses),
+    with the date or dates that put it past.
+    """
+    if not stale:
+        return ""
+    by_line: dict[int, tuple[str, set[date]]] = {}
+    for s in stale:
+        text, dates = by_line.setdefault(s.line, (s.line_text or s.text, set()))
+        dates.add(s.date)
+    rows = []
+    for n in sorted(by_line)[:SHOW_MAX]:
+        text, dates = by_line[n]
+        text = text if len(text) <= SHOW_CHARS else text[: SHOW_CHARS - 1].rstrip() + "…"
+        rows.append(f"- [dated {', '.join(d.isoformat() for d in sorted(dates))}] {text}")
+    if len(by_line) > SHOW_MAX:
+        rows.append(f"(and {len(by_line) - SHOW_MAX} more)")
+    return "\n".join(rows)

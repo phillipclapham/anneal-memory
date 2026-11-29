@@ -49,6 +49,7 @@
   "SporeOp",
   "SporeStore",
   "SporeType",
+  "StaleLine",
   "Store",
   "StoreDatabaseError",
   "StoreError",
@@ -74,6 +75,7 @@
   "continuity_lock",
   "extract_keywords",
   "felt_currency",
+  "find_stale",
   "format_wrap_package_text",
   "generate_integrity_file",
   "germination_tier",
@@ -3302,6 +3304,44 @@
      "required": false
     }
    },
+   "stale": {
+    "defaults": {
+     "func": "anneal_memory.cli.cmd_stale"
+    },
+    "exclusive_groups": [],
+    "options": [
+     {
+      "action": "_StoreTrueAction",
+      "choices": null,
+      "const": true,
+      "default": "==SUPPRESS==",
+      "dest": "json",
+      "flags": [
+       "--json"
+      ],
+      "metavar": null,
+      "nargs": 0,
+      "required": false,
+      "type": null
+     },
+     {
+      "action": "_StoreAction",
+      "choices": null,
+      "const": null,
+      "default": null,
+      "dest": "today",
+      "flags": [
+       "--today"
+      ],
+      "metavar": "YYYY-MM-DD",
+      "nargs": null,
+      "required": false,
+      "type": null
+     }
+    ],
+    "subcommands": {},
+    "subparsers": null
+   },
    "state": {
     "defaults": {
      "func": "anneal_memory.cli.cmd_state"
@@ -4867,6 +4907,13 @@
    "type": "_LiteralGenericAlias",
    "value": "typing.Literal['task', 'question', 'thought']"
   },
+  "StaleLine": {
+   "bases": [],
+   "init": "(line: 'int', text: 'str', date: 'date') -> None",
+   "kind": "class",
+   "members": {},
+   "module": "anneal_memory.staleness"
+  },
   "Store": {
    "bases": [],
    "init": "(path: 'str | Path', retention_days: 'int | None' = None, keep_tombstones: 'bool' = True, project_name: 'str | None' = None, audit: 'bool' = True, audit_retention_days: 'int | None' = None, on_audit_event: 'Callable | None' = None, read_only: 'bool' = False, trust_ceiling: 'str' = 'agent', consolidate_requires_baton_on_create: 'bool' = False) -> 'None'",
@@ -5384,6 +5431,19 @@
       "type": "object"
      },
      "name": "read_continuity"
+    },
+    {
+     "description": "List the lines of the memory file that are past their date: a line whose latest date (a deadline, a due day, 'by Dec 10') is before today. A date that records when something happened ('landed 11-25') or an as-of stamp ('as of 11-28') does not count. Read-only. The wrap lists the same lines in its prompt; call this to check the file between wraps. A listed line is a question (is it still true?), not a verdict.",
+     "inputSchema": {
+      "properties": {
+       "today": {
+        "description": "The day to read the file as of, YYYY-MM-DD. Default: today on the server machine.",
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "name": "stale"
     },
     {
      "description": "Open one step of the rolling wrap and return the prompt to run. Call this at session boundaries, when the user says to wrap up, or when episodes have piled up. The step is the oldest day of episodes since the last wrap. The reply holds the step's facts, a wrap token (shown as 'Wrap token: <hex>'), and a prompt: the current memory file and that day's log, with instructions to rewrite the memory file. Run that prompt in a FRESH context with nothing else (a subagent, a new session, or a model call you make), then pass the model's whole reply to save_continuity with the token. If episodes from later days are still waiting, the reply and the save's result say so: prepare_wrap again for the next step. Marks a wrap in progress until it is saved or cancelled.",
@@ -6181,6 +6241,11 @@
    "kind": "function",
    "module": "anneal_memory.continuity",
    "signature": "(store: 'Store') -> 'FeltCurrency'"
+  },
+  "find_stale": {
+   "kind": "function",
+   "module": "anneal_memory.staleness",
+   "signature": "(text: 'str | None', today: 'date') -> 'list[StaleLine]'"
   },
   "format_wrap_package_text": {
    "kind": "function",
@@ -6990,6 +7055,15 @@
    "required": [
     "spore_id"
    ],
+   "type": "object"
+  },
+  "stale": {
+   "properties": {
+    "today": {
+     "description": "The day to read the file as of, YYYY-MM-DD. Default: today on the server machine.",
+     "type": "string"
+    }
+   },
    "type": "object"
   },
   "status": {

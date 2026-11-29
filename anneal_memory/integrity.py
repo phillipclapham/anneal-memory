@@ -224,6 +224,30 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "stale",
+        "description": (
+            "List the lines of the memory file that are past their date: a "
+            "line whose latest date (a deadline, a due day, 'by Dec 10') is "
+            "before today. A date that records when something happened "
+            "('landed 11-25') or an as-of stamp ('as of 11-28') does not count. "
+            "Read-only. The wrap lists the same lines in its prompt; call this "
+            "to check the file between wraps. A listed line is a question (is it "
+            "still true?), not a verdict."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "today": {
+                    "type": "string",
+                    "description": (
+                        "The day to read the file as of, YYYY-MM-DD. Default: "
+                        "today on the server machine."
+                    ),
+                },
+            },
+        },
+    },
+    {
         "name": "prepare_wrap",
         "description": (
             "Open one step of the rolling wrap and return the prompt to run. Call "

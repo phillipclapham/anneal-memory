@@ -1,0 +1,238 @@
+"""Dated state: the reader of lines past their date, the wrap prompt block, `stale` on the CLI and MCP."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+import anneal_memory
+from anneal_memory import rolling
+from anneal_memory.server import Server
+from anneal_memory.staleness import (
+    SHOW_MAX,
+    StaleLine,
+    find_stale,
+    format_report,
+    format_stale_block,
+    latest_date,
+)
+from anneal_memory.store import Store
+
+TODAY = date(2026, 11, 29)
+
+
+def _stale(text: str, today: date = TODAY) -> list[StaleLine]:
+    return find_stale(text, today)
+
+
+# -- what counts as past its date --
+
+
+def test_a_deadline_gone_by_is_listed_and_a_future_one_is_not():
+    got = _stale("Attest send due 11-27\nRenewal due 12-05\nCall the vet by Dec 1")
+    assert [(s.line, s.date) for s in got] == [(1, date(2026, 11, 27))]
+
+
+def test_a_past_date_that_only_labels_when_something_happened_is_a_record():
+    # no forward cue: the date says when, the line says nothing is pending
+    assert _stale("- **Levain 0.3.2 SHIPPED (Nov 12):** pin bump and the init manifest") == []
+    assert _stale("10-26: he said he wants the cockpit on his phone") == []
+
+
+def test_a_forward_cue_turns_a_past_date_into_a_stale_line():
+    got = _stale("- M&A round 10-22 outcome unknown; ask what happened")
+    assert [s.text for s in got] == ["- M&A round 10-22 outcome unknown"]
+    assert len(_stale("- walkthrough Tue 11-24, to do")) == 1
+    assert _stale("- walkthrough Tue 11-24 went fine") == []  # the same date, nothing pending
+
+
+def test_the_latest_date_of_a_clause_decides():
+    assert _stale("silent by 11-20, then follow up 12-10") == []
+    assert len(_stale("silent by 11-20, then follow up 11-25")) == 1
+
+
+def test_a_date_after_a_completed_act_verb_is_no_deadline():
+    for text in (
+        "ruled 11-25: the check is open",
+        "landed on 11-25; follow up with the desk",
+        "decided Nov 24, waiting on his tap",
+    ):
+        assert _stale(text) == [], text
+
+
+def test_a_verb_with_a_modal_or_a_negation_before_it_is_not_a_completed_act():
+    assert len(_stale("must be filed 11-25 or the claim is open")) == 1
+    assert len(_stale("not sent 11-25, still waiting")) == 1
+
+
+def test_an_event_verbs_date_in_the_future_is_a_deadline_not_an_event():
+    assert latest_date("merged 12-05 will be checked", TODAY) == date(2026, 12, 5)
+    assert latest_date("merged 11-25 will be checked", TODAY) is None
+
+
+def test_extended_is_a_deadline_unless_the_extension_has_no_end():
+    assert len(_stale("lease extended 11-26, check again")) == 1
+    assert _stale("lease extended 11-26, open-ended, check again") == []
+
+
+def test_an_as_of_stamp_is_never_a_deadline():
+    assert _stale("- CI is red on main (as of 11-28), check the next run") == []
+    assert _stale("- hold since 11-20, still waiting on the answer") == []
+    # the stamp is dropped, a real deadline in the same clause still counts
+    assert len(_stale("- review due 11-27 (as of 11-28)")) == 1
+
+
+def test_text_in_backticks_is_not_read_for_dates():
+    assert _stale("check the notes at `notes/2026-10-29-x/plan.md`") == []
+
+
+def test_in_a_month_runs_to_that_months_last_day():
+    assert _stale("review in November, check it", date(2026, 11, 30)) == []
+    assert len(_stale("review in November, check it", date(2026, 12, 1))) == 1
+
+
+def test_a_year_less_date_is_read_in_the_year_nearest_today():
+    assert latest_date("due 12-28", date(2027, 1, 4)) == date(2026, 12, 28)
+    assert latest_date("due 02-30", date(2026, 3, 1)) is None
+
+
+def test_clauses_split_at_the_separators_and_the_line_keeps_its_number():
+    text = "intro\n- open: call 11-20 · status ok; due 12-30 | next week"
+    got = _stale(text)
+    assert [(s.line, s.text) for s in got] == [(2, "- open: call 11-20")]
+    assert got[0].line_text == text.split("\n")[1]
+
+
+def test_odd_input_never_raises():
+    assert find_stale("", TODAY) == [] and find_stale(None, TODAY) == []
+    assert find_stale("due 99-99, 2026-13-45 check", TODAY) == []
+    assert isinstance(find_stale("\x00 due 11-01   ✓", TODAY), list)
+
+
+def test_the_reader_is_a_public_name():
+    assert anneal_memory.find_stale is find_stale and anneal_memory.StaleLine is StaleLine
+
+
+# -- the prompt block --
+
+
+def test_the_block_lists_each_line_once_whole_with_its_dates():
+    text = "keep\n- ask Dana about the split by 11-20; walkthrough due 11-22 (outcome unknown)"
+    block = format_stale_block(_stale(text))
+    assert block.count("\n") == 0
+    assert block.startswith("- [dated 2026-11-20, 2026-11-22] - ask Dana about the split by 11-20; walkthrough due")
+
+
+def test_the_block_names_how_many_more_past_the_cap():
+    text = "\n".join(f"- item {i} due 11-0{(i % 9) + 1}" for i in range(SHOW_MAX + 5))
+    block = format_stale_block(_stale(text))
+    assert len(block.split("\n")) == SHOW_MAX + 1 and block.endswith("(and 5 more)")
+
+
+def test_a_long_line_is_cut_in_the_block():
+    block = format_stale_block(_stale("- due 11-01 " + "x" * 900))
+    assert len(block) < 400 and block.endswith("…")
+
+
+def test_the_report_says_when_nothing_is_past():
+    assert "No line" in format_report([], TODAY)
+    assert "1 line(s)" in format_report(_stale("due 11-01"), TODAY)
+
+
+# -- the wrap prompt --
+
+
+def _step(day="2026-11-29"):
+    return rolling.Step(day, ["a"], "LOG LINE", 0, 1)
+
+
+def test_the_prompt_lists_lines_past_their_date_after_the_work_log():
+    memory = "## Open\n- send the report due 11-27\n- standing rule: terse"
+    system, user = rolling.build_prompt(memory, _step())
+    assert "## PAST THEIR DATE (dated before 2026-11-29):\n- [dated 2026-11-27] - send the report due 11-27\n" in user
+    assert user.index("LOG LINE") < user.index("## PAST THEIR DATE") < user.index("## OUTPUT:")
+    assert "PAST THEIR DATE" in system  # the rule that tells the model what the block is
+
+
+def test_a_memory_with_nothing_past_gets_the_prompt_the_method_was_measured_with():
+    """No block, and the user message is byte-identical to the 4.0 shape."""
+    with_block = rolling.build_prompt("- due 11-01", _step())[1]
+    none = rolling.build_prompt("- due 12-31", _step())[1]
+    assert "PAST THEIR DATE" in with_block and "PAST THEIR DATE" not in none
+    assert none == rolling.USER_TEMPLATE.replace("{stale}", "").replace(
+        "{current_memory}", "- due 12-31").replace("{day}", "2026-11-29").replace(
+        "{episodes}", "LOG LINE") + rolling.SIZE_LINE.format(
+        n=str(len("- due 12-31")), aim="20,000", max_chars="26,000")
+
+
+def test_a_day_that_is_not_a_date_lists_nothing():
+    assert "PAST THEIR DATE" not in rolling.build_prompt("- due 11-01", _step("someday"))[1]
+
+
+def test_the_block_text_is_never_read_as_a_placeholder():
+    memory = "- due 11-01 {episodes} {day} {stale}"
+    user = rolling.build_prompt(memory, _step())[1]
+    assert user.count("{episodes}") == 2 and user.count("LOG LINE") == 1
+
+
+# -- the stale tool and command --
+
+
+@pytest.fixture
+def store(tmp_path):
+    s = Store(tmp_path / "m.db", project_name="T")
+    yield s
+    s.close()
+
+
+def _save(store, memory: str) -> None:
+    store.record("note to wrap", "observation", timestamp="2026-11-20T12:00:00.000000Z")
+    prep = anneal_memory.prepare_wrap(store, tz="UTC")
+    anneal_memory.validated_save_continuity(store, memory, wrap_token=prep["wrap_token"])
+
+
+def test_the_stale_tool_reads_the_saved_memory_file(store):
+    server = Server(store)
+    text = lambda r: r["content"][0]["text"]  # noqa: E731
+    assert "No memory file yet" in text(server._tool_stale({"today": "2026-11-29"}))
+    _save(store, "- send the report due 11-27\n- terse always")
+    out = server._tool_stale({"today": "2026-11-29"})
+    assert not out.get("isError") and "1 line(s)" in text(out) and "line 1, dated 2026-11-27" in text(out)
+    assert "No line" in text(server._tool_stale({"today": "2026-11-20"}))
+    for bad in ("11-29", 5, ["2026-11-29"]):
+        assert server._tool_stale({"today": bad}).get("isError")
+
+
+def test_the_stale_tool_is_in_the_manifest_and_dispatches_by_name(store):
+    from anneal_memory.integrity import TOOLS
+
+    assert "stale" in [t["name"] for t in TOOLS]
+    assert "stale" in Server(store)._tool_handlers
+
+
+def _cli(db, *args):
+    # the repo under test, not whatever copy the interpreter has installed
+    env = {**os.environ, "PYTHONPATH": str(Path(anneal_memory.__file__).resolve().parent.parent)}
+    return subprocess.run(
+        [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), *args],
+        capture_output=True, text=True, env=env,
+    )
+
+
+def test_the_stale_command_prints_the_lines_and_json(store):
+    _save(store, "- send the report due 11-27\n- terse always")
+    r = _cli(store.path, "stale", "--today", "2026-11-29")
+    assert r.returncode == 0 and "line 1, dated 2026-11-27" in r.stdout
+    j = json.loads(_cli(store.path, "stale", "--today", "2026-11-29", "--json").stdout)
+    assert j["count"] == 1 and j["lines"][0] == {
+        "line": 1, "date": "2026-11-27", "text": "- send the report due 11-27"}
+    assert _cli(store.path, "stale", "--today", "tomorrow").returncode == 2
+
+
+def test_the_stale_command_on_a_store_with_no_memory_file_exits_1(store):
+    assert _cli(store.path, "stale").returncode == 1

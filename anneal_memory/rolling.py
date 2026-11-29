@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone, tzinfo
+from datetime import date, datetime, timezone, tzinfo
 from typing import Iterable, Sequence
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from .staleness import find_stale, format_stale_block
 
 DEFAULT_MAX_CHARS = 26_000
 """The hard limit on the memory file, in characters. ``save`` refuses a longer reply."""
@@ -49,6 +51,13 @@ SYSTEM_TEMPLATE = (
     "Drop what is finished and no longer bears on future work, duplicated, or superseded (keep "
     "the newer version). Prefer concrete facts over summary adjectives.\n"
     "\n"
+    "Dates: give every line about the current state, or about something still open, an as-of "
+    "date such as (as of 11-28), so the next session can tell how old it is. The user message may "
+    "list lines under PAST THEIR DATE: lines whose own date has gone by. Keep such a line only if "
+    "the work log shows it is still true (then date it as of this day), or if its date only "
+    "records when something happened or was decided. Otherwise drop it, or cut it to the "
+    "finished fact if that still bears on future work.\n"
+    "\n"
     "Hard limit: the whole file must be at most {max_chars} characters. Organise it however "
     "serves the reader best. Output the complete updated memory file and nothing else."
 )
@@ -59,10 +68,14 @@ USER_TEMPLATE = (
     "\n"
     "## WORK LOG FOR {day}:\n"
     "{episodes}\n"
+    "{stale}"
     "\n"
     "## OUTPUT:\n"
     "Write the complete updated memory file below:"
 )
+
+STALE_BLOCK = "\n## PAST THEIR DATE (dated before {day}):\n{lines}\n"
+"""Added after the work log, only when the memory file has lines past their date."""
 
 SIZE_LINE = (
     "\n\n(The current memory file is {n} characters. Aim for about {aim} characters; "
@@ -76,7 +89,7 @@ EMPTY_MEMORY = "(no memory file yet)"
 """Stands in for the memory file when the store has none."""
 
 
-_PLACEHOLDER = re.compile(r"\{(current_memory|day|episodes)\}")
+_PLACEHOLDER = re.compile(r"\{(current_memory|day|episodes|stale)\}")
 
 
 def _n(value: int) -> str:
@@ -231,6 +244,21 @@ def day_label(step: Step) -> str:
     return step.day
 
 
+def _stale_block(memory: str | None, step: Step) -> str:
+    """The PAST THEIR DATE block for this step, or ``""`` when no line is past its date.
+
+    A line is past its date when the latest date it names is before the step's day.
+    A step whose day is not an ISO date (the placeholder day of episodes with unreadable
+    timestamps) lists nothing: there is no day to read the file as of.
+    """
+    try:
+        today = date.fromisoformat(day_label(step))
+    except ValueError:
+        return ""
+    lines = format_stale_block(find_stale(memory, today))
+    return STALE_BLOCK.format(day=day_label(step), lines=lines) if lines else ""
+
+
 def build_prompt(
     memory: str | None,
     step: Step,
@@ -247,7 +275,12 @@ def build_prompt(
     system = SYSTEM_TEMPLATE.replace("{max_chars}", _n(max_chars))
     # One pass over the template: text that was substituted in (a memory file that
     # mentions "{day}" or "{episodes}") is never read as a placeholder.
-    values = {"current_memory": current, "day": day_label(step), "episodes": step.log}
+    values = {
+        "current_memory": current,
+        "day": day_label(step),
+        "episodes": step.log,
+        "stale": _stale_block(memory, step),
+    }
     user = _PLACEHOLDER.sub(lambda m: values[m.group(1)], USER_TEMPLATE)
     user += SIZE_LINE.format(
         n=_n(len(memory) if memory else 0), aim=_n(_aim(max_chars)), max_chars=_n(max_chars)

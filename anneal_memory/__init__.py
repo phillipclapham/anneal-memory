@@ -54,6 +54,7 @@ from .continuity import (
     prepare_wrap,
     validated_save_continuity,
 )
+from .staleness import StaleLine, find_stale
 from . import sessions
 from .sessions import BatonHeldError
 from .integrity import TOOLS, RESOURCES, verify_integrity, generate_integrity_file
@@ -147,6 +148,8 @@ __all__ = [
     "felt_currency",
     "format_wrap_package_text",
     "validated_save_continuity",
+    "StaleLine",
+    "find_stale",
     "sessions",
     "BatonHeldError",
     "verify_integrity",

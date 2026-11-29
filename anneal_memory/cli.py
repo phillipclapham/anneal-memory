@@ -647,6 +647,33 @@ def cmd_continuity(args: argparse.Namespace) -> None:
             print(text)
 
 
+def cmd_stale(args: argparse.Namespace) -> None:
+    """Print the lines of the memory file that are past their date."""
+    from datetime import date as _date
+
+    from .staleness import find_stale, format_report
+
+    try:
+        today = _date.fromisoformat(args.today) if args.today else _date.today()
+    except ValueError:
+        print("Error: --today must be a date, YYYY-MM-DD.", file=sys.stderr)
+        sys.exit(2)
+    with _open_store(args, read_only=True) as store:
+        text = store.load_continuity()
+    if not text:
+        print("No memory file yet, so no line is past its date.", file=sys.stderr)
+        sys.exit(1)
+    stale = find_stale(text, today)
+    if args.json:
+        _print_json({
+            "today": today.isoformat(),
+            "count": len(stale),
+            "lines": [{"line": s.line, "date": s.date.isoformat(), "text": s.text} for s in stale],
+        })
+    else:
+        print(format_report(stale, today))
+
+
 def cmd_record(args: argparse.Namespace) -> None:
     """Record a new episode."""
     # Read from stdin if content is "-"
@@ -3656,6 +3683,14 @@ def build_parser() -> argparse.ArgumentParser:
     # -- continuity --
     sub = subparsers.add_parser("continuity", help="Print current continuity file", parents=[json_parent])
     sub.set_defaults(func=cmd_continuity)
+
+    # -- stale --
+    sub = subparsers.add_parser(
+        "stale", help="List memory file lines that are past their date", parents=[json_parent]
+    )
+    sub.add_argument("--today", metavar="YYYY-MM-DD", default=None,
+                     help="Read the file as of this day (default: today)")
+    sub.set_defaults(func=cmd_stale)
 
     # -- record --
     sub = subparsers.add_parser("record", help="Record a new episode", parents=[json_parent])

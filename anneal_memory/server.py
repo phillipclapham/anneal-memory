@@ -433,9 +433,12 @@ class Server:
             params = raw_params if isinstance(raw_params, dict) else {}
             meta = params.get("_meta")
             modern = method == "server/discover"
-            if isinstance(meta, dict) and _META_PROTOCOL_VERSION in meta:
+            if isinstance(meta, dict) and (
+                    _META_PROTOCOL_VERSION in meta or _META_CLIENT_CAPABILITIES in meta):
+                # Either reserved key marks a modern attempt, so a request that
+                # drops one of the two is refused, not served as legacy.
                 modern = True
-                requested = meta[_META_PROTOCOL_VERSION]
+                requested = meta.get(_META_PROTOCOL_VERSION)
                 if not isinstance(requested, str) or not isinstance(
                         meta.get(_META_CLIENT_CAPABILITIES), dict):
                     _write_message(_error_response(
@@ -450,6 +453,11 @@ class Server:
                         {"supported": [_MODERN_PROTOCOL_VERSION], "requested": requested},
                     ))
                     continue
+            if modern and method == "initialize":
+                _write_message(_error_response(
+                    msg_id, _METHOD_NOT_FOUND,
+                    "initialize is not part of the 2026-07-28 era"))
+                continue
             handler = (
                 self._modern_handlers.get(method) if modern else None
             ) or self._handlers.get(method)
@@ -549,6 +557,10 @@ class Server:
     def _handle_tools_call(self, params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name", "")
         arguments = params.get("arguments") or {}
+        if self._requested_version(params) is not None and (
+                not isinstance(name, str)
+                or not isinstance(params.get("arguments", {}), dict)):
+            raise _InvalidParams("tools/call needs a string name and an object arguments")
 
         handler = self._tool_handlers.get(name)
         if not handler:

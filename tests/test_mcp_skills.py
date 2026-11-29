@@ -146,13 +146,9 @@ def test_no_skill_directory_means_no_extension_declared(server, monkeypatch, tmp
     assert "extensions" not in reply["result"]["capabilities"]
 
 
-def test_a_skill_whose_name_is_not_its_directory_is_refused(tmp_path, monkeypatch):
-    bad = tmp_path / "skills" / "wrap"
-    bad.mkdir(parents=True)
-    (bad / "SKILL.md").write_text("---\nname: other\ndescription: x\n---\nbody\n")
-    monkeypatch.setattr(mcp_skills, "_SKILLS_DIR", tmp_path / "skills")
-    with pytest.raises(ValueError, match="directory name"):
-        mcp_skills.list_skills()
+def test_a_skill_whose_name_is_not_its_directory_is_left_out(tmp_path, monkeypatch):
+    _skills_dir(tmp_path, monkeypatch, wrap=GOOD.format(n="other"))
+    assert mcp_skills.list_skills() == []
 
 
 # -- the modern era refuses what the legacy era let through --
@@ -196,38 +192,69 @@ def test_every_modern_result_names_the_server(server, monkeypatch):
     assert reply["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "anneal-memory"
 
 
-def _skill_dir(tmp_path, monkeypatch, text, extra=None):
-    d = tmp_path / "skills" / "wrap"
-    d.mkdir(parents=True)
-    (d / "SKILL.md").write_text(text)
-    if extra:
-        (d / extra).write_text("x")
-    monkeypatch.setattr(mcp_skills, "_SKILLS_DIR", tmp_path / "skills")
+def _skills_dir(tmp_path, monkeypatch, **skills):
+    """Write ``name -> SKILL.md text`` skills under a temp skills dir."""
+    root = tmp_path / "skills"
+    for name, text in skills.items():
+        (root / name).mkdir(parents=True)
+        (root / name / "SKILL.md").write_text(text)
+    monkeypatch.setattr(mcp_skills, "_SKILLS_DIR", root)
+    return root
+
+
+GOOD = "---\nname: {n}\ndescription: A plain description (with parens), fine.\n---\nbody\n"
 
 
 @pytest.mark.parametrize("line", [
-    'description: "quoted"', "description: a # comment", "description: |", "description: [a]", "description:",
+    'description: "quoted"', "description: a # comment", "description: |", "description: [a]",
+    "description:", "description: Use when: wrapping", "description: true", "description: 123",
+    "description: null", "description: a\t# c", "description: - x", "description: @x",
+    "name: wrap",  # a duplicate of the name line below
 ])
-def test_frontmatter_a_yaml_reader_would_read_differently_is_refused(tmp_path, monkeypatch, line):
-    _skill_dir(tmp_path, monkeypatch, f"---\nname: wrap\n{line}\n---\nbody\n")
-    with pytest.raises(ValueError, match="frontmatter"):
-        mcp_skills.list_skills()
+def test_a_frontmatter_line_outside_the_rule_leaves_the_skill_unserved(tmp_path, monkeypatch, line):
+    _skills_dir(tmp_path, monkeypatch, wrap=f"---\nname: wrap\n{line}\n---\nbody\n")
+    assert mcp_skills.list_skills() == []
 
 
-def test_a_duplicate_frontmatter_key_is_refused(tmp_path, monkeypatch):
-    _skill_dir(tmp_path, monkeypatch, "---\nname: wrap\nname: wrap\ndescription: d\n---\nbody\n")
-    with pytest.raises(ValueError, match="frontmatter"):
-        mcp_skills.list_skills()
+def test_one_bad_skill_leaves_the_others_and_discover_working(server, tmp_path, monkeypatch):
+    _skills_dir(tmp_path, monkeypatch, wrap=GOOD.format(n="wrap"), broken="no frontmatter\n")
+    discover, listed, read = _talk(
+        server, monkeypatch,
+        _req(1, "server/discover"), _req(2, "skills/list"),
+        _req(3, "resources/read", {"uri": "skill://wrap/SKILL.md"}))
+    assert "extensions" in discover["result"]["capabilities"]
+    assert [s["uri"] for s in listed["result"]["skills"]] == ["skill://wrap/SKILL.md"]
+    assert "result" in read
 
 
-def test_a_skill_with_supporting_files_is_refused_not_served_short(tmp_path, monkeypatch):
-    _skill_dir(tmp_path, monkeypatch, "---\nname: wrap\ndescription: d\n---\nbody\n", extra="notes.md")
-    with pytest.raises(ValueError, match="supporting files"):
-        mcp_skills.list_skills()
+def test_a_skill_with_supporting_files_is_left_out_not_served_short(tmp_path, monkeypatch):
+    root = _skills_dir(tmp_path, monkeypatch, wrap=GOOD.format(n="wrap"))
+    (root / "wrap" / "notes.md").write_text("x")
+    assert mcp_skills.list_skills() == []
+    (root / "wrap" / "notes.md").unlink()
+    (root / "wrap" / ".DS_Store").write_text("x")
+    assert len(mcp_skills.list_skills()) == 1  # an editor or Finder file is not a supporting file
+
+
+@pytest.mark.parametrize("name", ["Wrap", "a" * 65, "true"])
+def test_the_skill_name_rules_are_enforced(tmp_path, monkeypatch, name):
+    _skills_dir(tmp_path, monkeypatch, **{name: GOOD.format(n=name)})
+    assert mcp_skills.list_skills() == []
+
+
+def test_a_description_over_1024_characters_is_left_out(tmp_path, monkeypatch):
+    _skills_dir(tmp_path, monkeypatch, wrap=f"---\nname: wrap\ndescription: {'d' * 1025}\n---\nb\n")
+    assert mcp_skills.list_skills() == []
+
+
+def test_the_shipped_skill_is_servable():
+    """The one liveness check that matters: a rule change must not silently unserve the package's own skill."""
+    (entry,) = mcp_skills.list_skills()
+    assert entry["uri"] == "skill://wrap/SKILL.md"
 
 
 def test_a_broken_skill_does_not_break_reading_the_memory_file(server, monkeypatch, tmp_path):
-    _skill_dir(tmp_path, monkeypatch, "no frontmatter at all\n")
+    _skills_dir(tmp_path, monkeypatch, wrap="no frontmatter at all\n")
     legacy, modern = _talk(
         server, monkeypatch,
         _req(1, "resources/read", {"uri": "anneal://continuity"}, modern=False),
@@ -250,11 +277,19 @@ def test_skills_get_without_a_uri_says_so(server, monkeypatch):
     assert reply["error"]["code"] == -32602 and "uri" in reply["error"]["message"]
 
 
-@pytest.mark.parametrize("name,desc", [("Wrap", "d"), ("a" * 65, "d"), ("wrap", "d" * 1025)])
-def test_the_skill_name_and_description_rules_are_enforced(tmp_path, monkeypatch, name, desc):
-    d = tmp_path / "skills" / name
-    d.mkdir(parents=True)
-    (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {desc}\n---\nbody\n")
-    monkeypatch.setattr(mcp_skills, "_SKILLS_DIR", tmp_path / "skills")
-    with pytest.raises(ValueError, match="frontmatter name"):
-        mcp_skills.list_skills()
+def test_either_reserved_meta_key_alone_is_a_malformed_modern_request(server, monkeypatch):
+    only_caps = _req(1, "tools/call", {"name": "nope"})
+    only_caps["params"]["_meta"] = {"io.modelcontextprotocol/clientCapabilities": {}}
+    (reply,) = _talk(server, monkeypatch, only_caps)
+    assert reply["error"]["code"] == -32602
+
+
+def test_initialize_under_modern_meta_is_method_not_found(server, monkeypatch):
+    (reply,) = _talk(server, monkeypatch, _req(1, "initialize", {"protocolVersion": "2024-11-05"}))
+    assert reply["error"]["code"] == -32601
+
+
+@pytest.mark.parametrize("params", [{"name": [], "arguments": {}}, {"name": "status", "arguments": []}])
+def test_modern_tools_call_checks_the_shape_of_its_params(server, monkeypatch, params):
+    (reply,) = _talk(server, monkeypatch, _req(1, "tools/call", params))
+    assert reply["error"]["code"] == -32602

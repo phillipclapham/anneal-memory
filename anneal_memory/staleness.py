@@ -97,7 +97,7 @@ _NEGATED_BEFORE = re.compile(r"(?:\b(?:not|never|no longer)|n['’]t)\s+(?:\w+\s
 # a modal, a negation, `to be`, or a conditional in the same short stretch before the verb
 # (not a bare `to` or `be`: "moved to main and merged 11-25" is a completed act)
 _NOT_DONE = re.compile(
-    r"(?:\b(?:to be|will|would|must|should|can|may|might|not|never|needs? to|yet|until|if|once)\b"
+    r"(?:\b(?:to be|will|would|must|should|can|(?-i:may)|might|not|never|needs? to|yet|until|if|once)\b"
     r"|n['’]t\b)[^.;,]{0,40}$",
     re.I,
 )
@@ -184,7 +184,7 @@ def _open_end_marks(text: str) -> list[int]:
     """The start of every open-end marker in ``text`` that is not negated just before it."""
     return [
         m.start() for m in _OPEN_ENDED.finditer(text)
-        if not _NEGATED_BEFORE.search(text[max(0, m.start() - 40): m.start()])
+        if not _NEGATED_BEFORE.search(text[max(0, m.start() - 200): m.start()])
     ]
 
 
@@ -253,11 +253,11 @@ def _unlabel(text: str) -> str:
 def _clauses(text: str) -> Iterator[tuple[int, str, str]]:
     for n, line in enumerate(text.split("\n"), 1):
         # a label is blanked before the line is cut at ";", so "(08-27; outranks...)" is not cut mid-label
-        text = _unlabel(line)
-        masked = _TICK_RE.sub(lambda t: "x" * len(t.group(0)), text)  # a separator inside backticks is code
+        plain = _unlabel(line)
+        masked = _TICK_RE.sub(lambda t: "x" * len(t.group(0)), plain)  # a separator inside backticks is code
         start = 0
         for sep in [*_CLAUSE_SEP.finditer(masked), None]:
-            part = text[start: sep.start() if sep else len(text)]
+            part = plain[start: sep.start() if sep else len(plain)]
             if part.strip():
                 yield n, part.strip(), line.strip()
             if sep:
@@ -284,7 +284,7 @@ def find_stale(text: str | None, today: date) -> list[StaleLine]:
 
 def _one_line(text: str) -> str:
     """``text`` on one display row: a CR, vertical tab or Unicode line break inside it must not start another."""
-    return " ".join(re.sub(r"[\x00-\x08\x0e-\x1f\x7f]", " ", text).split())  # also ESC and the other C0 controls
+    return " ".join(re.sub(r"[\x00-\x08\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", " ", text).split())  # also ESC, the other C0 and C1 controls, and the bidi overrides
 
 
 def by_line(stale: list[StaleLine]) -> list[tuple[int, str, list[date], list[str]]]:

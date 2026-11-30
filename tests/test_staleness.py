@@ -288,3 +288,9 @@ def test_a_future_stamp_a_code_span_separator_and_a_named_year_are_read_as_writt
     assert latest_date("report due 11-15 (as of 11-28), pending", date(2026, 11, 20)) == date(2026, 11, 15)
     assert find_stale("check `foo; due 11-01`", TODAY) == []
     assert latest_date("renewal pending in November 2027", date(2026, 12, 15)) == date(2027, 11, 30)
+
+
+def test_the_month_may_is_no_modal_and_a_report_row_has_no_c1_or_bidi_controls():
+    assert find_stale("**May 3:** landed 11-25, check next", TODAY) == []  # was listed: May read as a modal
+    row = format_report(find_stale("due 11-20 \x9b2J‮evil", TODAY), TODAY)
+    assert "\x9b" not in row and "‮" not in row

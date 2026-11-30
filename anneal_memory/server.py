@@ -474,8 +474,15 @@ class Server:
             manifest = {
                 "version": 1,
                 "algorithm": "SHA-256",
-                "canonicalization": "deterministic sorted-keys JSON",
-                "covers": "each tool's description and inputSchema, plus its _meta when it has one",
+                "canonicalization": (
+                    "json.dumps(object, sort_keys=True, separators=(',', ':')) with ensure_ascii "
+                    "left on (every non-ASCII character is written as a \\uXXXX escape), then "
+                    "SHA-256 of the UTF-8 bytes, as lowercase hex"
+                ),
+                "covers": (
+                    "the object {description, inputSchema}, plus _meta when the tool has one; "
+                    "the tool's name, title, annotations and outputSchema are not in it"
+                ),
                 "tools": {tool["name"]: hash_tool(tool) for tool in TOOLS},
             }
             return {

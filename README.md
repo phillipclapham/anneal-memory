@@ -289,7 +289,7 @@ Reading needs nothing special. To put a fact back, record it again as a new epis
 | `status` | Memory health: episode counts, wraps, file size, whether a wrap is open, audit health |
 | `spore_*`, `intention_*` | The prospective layer: `add`, `list`, `surface`, `get`, `update`, `touch`, and `descend`/`ascend` (`close`/`promote`) |
 
-The server registers **25 tools total**, counting each `spore_*` and `intention_*` name once. It also exposes the resource `anneal://continuity` (the current memory file) and `anneal://integrity/manifest` (SHA-256 hashes of the tool descriptions).
+The server registers **25 tools total**, counting each `spore_*` and `intention_*` name once. It also exposes the resource `anneal://continuity` (the current memory file) and `anneal://integrity/manifest` (SHA-256 hashes of the tool definitions: description, input schema and flags).
 
 ## Compliance and audit
 
@@ -329,7 +329,7 @@ The CLI equivalents are `anneal-memory verify`, `audit --since 7d` and `audit-re
 
 anneal-memory has not been tested against published memory-poisoning attacks, and none of the above stops a determined one.
 
-**Tool description integrity.** Tool descriptions can be changed without changing what a tool does, which alters how a model uses it. Two checks: a build-time manifest (`tool-integrity.json`, SHA-256 hashes of every tool description, shipped with the package and checked at server start), and the same hashes as the MCP resource `anneal://integrity/manifest`, so a host can compare the definitions it received from `tools/list` against the server's own. Each hash covers the tool's description and input schema, plus its `_meta` when it has one (the resource's `covers` line says so).
+**Tool description integrity.** Tool descriptions can be changed without changing what a tool does, which alters how a model uses it. Two checks: a build-time manifest (`tool-integrity.json`, SHA-256 hashes of every tool description, shipped with the package and checked at server start), and the same hashes as the MCP resource `anneal://integrity/manifest`, so a host can compare the definitions it received from `tools/list` against the server's own. Each hash covers the tool's description and input schema, plus its `_meta` when it has one (the resource's `covers` and `canonicalization` lines give the exact recipe, including that non-ASCII characters are hashed as `\uXXXX` escapes).
 
 ```bash
 anneal-memory serve --generate-integrity   # regenerate the manifest after changing descriptions

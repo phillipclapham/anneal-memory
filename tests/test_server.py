@@ -122,6 +122,19 @@ class TestResourcesRead:
         # A host that re-derives a hash from tools/list needs the formula: delete_episode's
         # hash includes its _meta, so a host that hashes description + inputSchema alone differs.
         assert all(word in manifest["covers"] for word in ("description", "inputSchema", "_meta"))
+        # The recipe the two lines state, followed literally by a host, reproduces every hash:
+        # compact separators, sorted keys, non-ASCII as \uXXXX escapes.
+        assert "ensure_ascii" in manifest["canonicalization"] and "separators" in manifest["canonicalization"]
+        import hashlib
+        # Without a non-ASCII tool the escaping rule would go untested.
+        assert any(not t["description"].isascii() for t in TOOLS)
+        for tool in TOOLS:
+            covered = {"description": tool["description"], "inputSchema": tool["inputSchema"]}
+            if "_meta" in tool:
+                covered["_meta"] = tool["_meta"]
+            recipe = json.dumps(covered, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+            assert recipe.isascii()
+            assert hashlib.sha256(recipe.encode("utf-8")).hexdigest() == manifest["tools"][tool["name"]], tool["name"]
         assert "tools" in manifest
         assert "record" in manifest["tools"]
         assert "delete_episode" in manifest["tools"]
@@ -1728,7 +1741,7 @@ class TestRequiresUserInteraction:
         assert tools["delete_episode"]["_meta"] == {self.KEY: True}
 
     def test_no_other_tool_asks_the_person_on_every_call(self, server):
-        flagged = {t["name"] for t in server._handle_tools_list({})["tools"] if t.get("_meta", {}).get(self.KEY) is True}
+        flagged = {t["name"] for t in server._handle_tools_list({})["tools"] if self.KEY in t.get("_meta", {})}
         assert flagged == {"delete_episode"}
 
     def test_removing_or_changing_the_flag_changes_the_integrity_hash(self):

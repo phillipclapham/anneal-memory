@@ -119,6 +119,9 @@ class TestResourcesRead:
         import json
         manifest = json.loads(content["text"])
         assert manifest["algorithm"] == "SHA-256"
+        # A host that re-derives a hash from tools/list needs the formula: delete_episode's
+        # hash includes its _meta, so a host that hashes description + inputSchema alone differs.
+        assert all(word in manifest["covers"] for word in ("description", "inputSchema", "_meta"))
         assert "tools" in manifest
         assert "record" in manifest["tools"]
         assert "delete_episode" in manifest["tools"]
@@ -1725,7 +1728,7 @@ class TestRequiresUserInteraction:
         assert tools["delete_episode"]["_meta"] == {self.KEY: True}
 
     def test_no_other_tool_asks_the_person_on_every_call(self, server):
-        flagged = {t["name"] for t in server._handle_tools_list({})["tools"] if self.KEY in t.get("_meta", {})}
+        flagged = {t["name"] for t in server._handle_tools_list({})["tools"] if t.get("_meta", {}).get(self.KEY) is True}
         assert flagged == {"delete_episode"}
 
     def test_removing_or_changing_the_flag_changes_the_integrity_hash(self):

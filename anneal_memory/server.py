@@ -475,6 +475,7 @@ class Server:
                 "version": 1,
                 "algorithm": "SHA-256",
                 "canonicalization": "deterministic sorted-keys JSON",
+                "covers": "each tool's description and inputSchema, plus its _meta when it has one",
                 "tools": {tool["name"]: hash_tool(tool) for tool in TOOLS},
             }
             return {

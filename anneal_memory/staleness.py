@@ -20,9 +20,11 @@ cannot place:
   to today), ``Nov 1`` / ``Nov 1st`` (the year nearest to today, or the year when one
   follows: ``Nov 1, 2027``) and ``in November`` (that month's last day; a month that ended
   more than a month ago is read as next year's);
-* a date that records when something happened or was true is no deadline and never
-  makes a clause stale: one right after a completed-act verb (``landed 11-25``,
-  ``decided on Nov 3``), and an as-of stamp (``as of 11-28``, ``since 11-20``). A
+* a date that records when something happened or was true is no deadline, and is
+  dropped from the reading, in two cases: one right after a completed-act verb
+  (``landed 11-25``, ``decided on Nov 3``) when it carries a year or falls in the last
+  30 days (an older year-less one stays a date, so the line can still be listed), and an
+  as-of stamp (``as of 11-28``, ``since 11-20``), which is dropped whatever day it reads. A
   future date is never read as an event, and a verb with a modal or negation before it
   (``to be merged 11-30``, ``not sent 11-02``) is not a completed act. An as-of stamp is a
   search handle and a record of when a line was last true, not a clock: a line stamped

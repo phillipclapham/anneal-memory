@@ -64,6 +64,7 @@ READ_ONLY = (
     (("continuity",), 1),
     (("diff",), 0),
     (("stats",), 0),
+    (("stale",), 1),
     (("history",), 0),
 )
 

@@ -1711,3 +1711,25 @@ class TestWrapCancelOwnershipOverMCP:
         result = server._handle_tools_call({"name": "wrap_cancel", "arguments": {}})
         assert not _is_error(result)
         assert store._get_metadata("wrap_started_at") == ""
+
+
+class TestRequiresUserInteraction:
+    """Claude Code asks the person on every call of a tool whose list entry carries
+    ``_meta["anthropic/requiresUserInteraction"]`` (measured against this server in a real
+    session and an unattended ``claude -p`` run, 2026-11-29). Only the erasing tool carries it."""
+
+    KEY = "anthropic/requiresUserInteraction"
+
+    def test_delete_episode_carries_the_flag_in_tools_list(self, server):
+        tools = {t["name"]: t for t in server._handle_tools_list({})["tools"]}
+        assert tools["delete_episode"]["_meta"] == {self.KEY: True}
+
+    def test_no_other_tool_asks_the_person_on_every_call(self, server):
+        flagged = {t["name"] for t in server._handle_tools_list({})["tools"] if self.KEY in t.get("_meta", {})}
+        assert flagged == {"delete_episode"}
+
+    def test_the_flag_is_not_part_of_the_integrity_hash(self):
+        from anneal_memory.integrity import hash_tool
+        tool = next(t for t in TOOLS if t["name"] == "delete_episode")
+        bare = {k: v for k, v in tool.items() if k != "_meta"}
+        assert hash_tool(tool) == hash_tool(bare)

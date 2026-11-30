@@ -453,6 +453,11 @@ TOOLS: list[dict[str, Any]] = [
             },
             "required": ["episode_id"],
         },
+        # Claude Code (documented v2.1.199+) shows this tool's permission prompt on
+        # every call, even in bypassPermissions, and denies the call where nothing
+        # can answer it (dontAsk, an unattended ``claude -p``). Other clients ignore
+        # the key. It is not part of hash_tool, so the integrity manifest is unchanged.
+        "_meta": {"anthropic/requiresUserInteraction": True},
     },
     {
         "name": "status",

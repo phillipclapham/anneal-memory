@@ -1,4 +1,4 @@
-"""anneal-memory: Living memory for AI agents. Episodes compress into identity."""
+"""anneal-memory: Memory you own for AI agents: a log of what happened, plus one file your own model rewrites a day at a time, every version kept."""
 
 __version__ = "4.0.3.dev0"
 

@@ -86,7 +86,7 @@ WRAP_TOKEN=$(anneal-memory wrap-token-current)
 anneal-memory save-continuity memory.md --session-id me --wrap-token "$WRAP_TOKEN"
 
 anneal-memory continuity        # print the current memory file
-anneal-memory stale             # its lines whose date has passed (--today YYYY-MM-DD reads it as of another day)
+anneal-memory stale             # its lines past their date and still looking forward (--today YYYY-MM-DD reads it as of another day)
 anneal-memory history           # the wraps so far
 anneal-memory diff              # how recent wraps changed the file
 ```
@@ -281,7 +281,7 @@ Reading needs nothing special. To put a fact back, record it again as a new epis
 | `record` | Something happened that would change a later decision: a choice, an observation, a tension, a question, an outcome, a context change. Takes `content` and `episode_type`; optional `source`, `supersedes`, `state_key`, `derived_from`, `trust`, `metadata` |
 | `recall` | Before a decision that may have prior context. Filter by time (`since`, `until`), `episode_type`, `source` or `keyword`. A multi-word keyword is matched as an exact phrase first, then word by word when the phrase misses |
 | `read_continuity` | At session start: returns the current memory file, or a note that there is none yet |
-| `stale` | Between wraps, to check the memory file: lists the lines whose date has passed. Optional `today` |
+| `stale` | Between wraps, to check the memory file: lists the lines past their date that still look forward. Optional `today` |
 | `prepare_wrap` | At a session boundary: opens one step, returns the token and the prompt to run in a fresh context. Optional `max_chars`, `tz` |
 | `save_continuity` | With the model's whole reply as `text` and the token as `wrap_token` (both required). The limit is the step's, so leave `max_chars` out |
 | `wrap_cancel` | Abandon an open wrap that will not be finished. Optional `wrap_token`, `session_id`, `partial`, `force` |

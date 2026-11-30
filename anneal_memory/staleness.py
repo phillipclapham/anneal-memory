@@ -1,7 +1,7 @@
 """Dated state: which lines of a memory file are past their date.
 
 A memory file is read as fact at the start of every session. A line that names a
-date goes stale on that date ("silent by Tue 11-03", "cap back to 30 on 11-29") and
+date goes stale once that date has passed ("silent by Tue 11-03", "cap back to 30 on 11-29") and
 keeps loading as fact until a rewrite happens to drop it. This module finds those
 lines, with no model call and no dependency, so an operator or a host can read them
 (``anneal-memory stale``, the ``stale`` MCP tool, ``find_stale``). The wrap prompt does
@@ -63,7 +63,7 @@ _MONTH_NAMES = (
 _MONTH_DAY_RE = re.compile(
     rf"\b(?P<mon>{_MONTH_NAMES})\.?\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(?P<year>\d{{4}}))?(?![\d:])"
 )
-_IN_MONTH_RE = re.compile(rf"\bin (?P<mon>{_MONTH_NAMES})\b(?!\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?!\d))")  # "in Nov 4" is a day, "in Nov 2026" is the month
+_IN_MONTH_RE = re.compile(rf"\bin (?P<mon>{_MONTH_NAMES})\b(?!\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?!\d))(?:,?\s+(?P<year>20\d{{2}})\b)?")  # "in Nov 4" is a day, "in Nov 2026" is the month
 # the lookbehind keeps a long run of spaces linear (without it each space is a start point)
 _CLAUSE_SEP = re.compile(r"(?<=\S)[ \t]+·[ \t]+|(?<=\S);[ \t]+|(?<=\S)[ \t]+\|[ \t]+")
 _TICK_RE = re.compile(r"`([^`\n]+)`")
@@ -180,9 +180,12 @@ def _dates(clause: str, today: date) -> list[date]:
     return found
 
 
-def _open_end_after(rest: str) -> bool:
-    """``rest`` (the clause text after a verb and its date) asserts an open end, not negated."""
-    return any(not _NEGATED_BEFORE.search(rest[: m.start()]) for m in _OPEN_ENDED.finditer(rest))
+def _open_end_marks(text: str) -> list[int]:
+    """The start of every open-end marker in ``text`` that is not negated just before it."""
+    return [
+        m.start() for m in _OPEN_ENDED.finditer(text)
+        if not _NEGATED_BEFORE.search(text[max(0, m.start() - 40): m.start()])
+    ]
 
 
 def _explicit_year(token: str) -> bool:
@@ -192,6 +195,9 @@ def _explicit_year(token: str) -> bool:
 def _strip_records(clause: str, today: date) -> str:
     """``clause`` without the dates that record a completed event or an as-of stamp."""
 
+    text = _unlabel(clause)
+    open_ends = _open_end_marks(text)  # once per clause: one scan per `extended` match was quadratic
+
     def event(m: re.Match[str]) -> str:
         found = _dates(m.group("d"), today)
         if not found:
@@ -200,17 +206,17 @@ def _strip_records(clause: str, today: date) -> str:
         recent = top <= today if _explicit_year(m.group("d")) else (
             today - timedelta(days=_EVENT_RECENT_DAYS) <= top <= today
         )
-        if m.group("v").lower() == "extended" and not _open_end_after(clause[m.end():]):
+        if m.group("v").lower() == "extended" and not (open_ends and open_ends[-1] >= m.end()):
             return m.group(0)
-        if not recent or _NOT_DONE.search(clause[max(0, m.start() - _NOT_DONE_REACH): m.start()]):
+        if not recent or _NOT_DONE.search(text[max(0, m.start() - _NOT_DONE_REACH): m.start()]):
             return m.group(0)  # a future date is a deadline; a modal or negation is no completed act
         return " "
 
     def stamp(m: re.Match[str]) -> str:
         found = _dates(m.group("d"), today)
-        return " " if found and max(found) <= today else m.group(0)
+        return " " if found else m.group(0)  # a stamp is never a deadline, whatever day is read
 
-    return _STAMP_RE.sub(stamp, _EVENT_DATE_RE.sub(event, _unlabel(clause)))
+    return _STAMP_RE.sub(stamp, _EVENT_DATE_RE.sub(event, text))
 
 
 def latest_date(clause: str, today: date) -> date | None:
@@ -224,6 +230,10 @@ def latest_date(clause: str, today: date) -> date | None:
     found = _dates(clause, today)
     for m in _IN_MONTH_RE.finditer(clause):  # "in November" runs to that month's last day
         mo = _MONTHS[m.group("mon")[:3].lower()]
+        if m.group("year"):  # "in November 2027" is that month of that year
+            y = int(m.group("year"))
+            found.append(date(y, mo, calendar.monthrange(y, mo)[1]))
+            continue
         for y in (today.year - 1, today.year, today.year + 1):
             end = date(y, mo, calendar.monthrange(y, mo)[1])
             if end >= today - timedelta(days=31):
@@ -243,9 +253,15 @@ def _unlabel(text: str) -> str:
 def _clauses(text: str) -> Iterator[tuple[int, str, str]]:
     for n, line in enumerate(text.split("\n"), 1):
         # a label is blanked before the line is cut at ";", so "(08-27; outranks...)" is not cut mid-label
-        for part in _CLAUSE_SEP.split(_unlabel(line)):
+        text = _unlabel(line)
+        masked = _TICK_RE.sub(lambda t: "x" * len(t.group(0)), text)  # a separator inside backticks is code
+        start = 0
+        for sep in [*_CLAUSE_SEP.finditer(masked), None]:
+            part = text[start: sep.start() if sep else len(text)]
             if part.strip():
                 yield n, part.strip(), line.strip()
+            if sep:
+                start = sep.end()
 
 
 def find_stale(text: str | None, today: date) -> list[StaleLine]:

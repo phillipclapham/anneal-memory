@@ -274,3 +274,17 @@ def test_the_stale_command_on_a_store_with_no_memory_file_exits_1(store):
     r = _cli(store.path, "stale")
     assert r.returncode == 1 and "No memory file yet" in r.stderr and "Traceback" not in r.stderr
     assert _cli(store.path, "stale", "--today", "20261129").returncode == 2  # only YYYY-MM-DD
+
+
+def test_a_long_run_of_extended_dates_reads_in_linear_time():
+    import time
+
+    start = time.monotonic()
+    find_stale("extended 11-26 " * 1500, TODAY)
+    assert time.monotonic() - start < 5  # was 14 s at 17,000 characters
+
+
+def test_a_future_stamp_a_code_span_separator_and_a_named_year_are_read_as_written():
+    assert latest_date("report due 11-15 (as of 11-28), pending", date(2026, 11, 20)) == date(2026, 11, 15)
+    assert find_stale("check `foo; due 11-01`", TODAY) == []
+    assert latest_date("renewal pending in November 2027", date(2026, 12, 15)) == date(2027, 11, 30)

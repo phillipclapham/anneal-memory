@@ -654,15 +654,15 @@ def cmd_stale(args: argparse.Namespace) -> None:
     from .staleness import by_line, find_stale, format_report
 
     try:
-        if args.today and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.today):
+        if args.today is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.today):
             raise ValueError(args.today)  # fromisoformat takes more spellings on 3.11+ than on 3.10
-        today = _date.fromisoformat(args.today) if args.today else _date.today()
+        today = _date.fromisoformat(args.today) if args.today is not None else _date.today()
     except ValueError:
         print("Error: --today must be a date, YYYY-MM-DD.", file=sys.stderr)
         sys.exit(2)
     with _open_store(args, read_only=True) as store:
         text = store.load_continuity()
-    if not text:
+    if text is None:
         print("No memory file yet, so no line is past its date.", file=sys.stderr)
         sys.exit(1)
     stale = find_stale(text, today)

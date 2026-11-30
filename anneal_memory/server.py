@@ -974,7 +974,7 @@ class Server:
                 return _tool_result("Error: today must be a date, YYYY-MM-DD", is_error=True)
             today = parsed
         text = self._store.load_continuity()
-        if not text:
+        if text is None:
             return _tool_result("(No memory file yet, so no line is past its date.)")
         return _tool_result(format_stale_report(find_stale(text, today), today))
 

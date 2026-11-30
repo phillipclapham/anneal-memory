@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "anneal-memory"
-version = "4.0.2"
-description = "Living memory for AI agents. Episodes compress into identity."
+version = "4.0.3"
+description = "Memory you own for AI agents: a log of what happened, plus one file your own model rewrites a day at a time, every version kept."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"

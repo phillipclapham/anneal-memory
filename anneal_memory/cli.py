@@ -3573,7 +3573,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(
         prog="anneal-memory",
-        description="Living memory for AI agents. Episodes compress into identity.",
+        description="Memory you own for AI agents: a log of what happened, plus one file your own model rewrites a day at a time, every version kept.",
     )
     parser.add_argument(
         "--version",

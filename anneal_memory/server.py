@@ -1716,7 +1716,7 @@ def main() -> None:
     """
     parser = argparse.ArgumentParser(
         prog="anneal-memory",
-        description="Living memory MCP server for AI agents.",
+        description="anneal-memory MCP server. Memory you own for AI agents: a log of what happened, plus one file your own model rewrites a day at a time, every version kept.",
     )
     from .cli import _db_path, _default_db  # one default for both parsers
 

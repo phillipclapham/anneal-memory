@@ -2,6 +2,10 @@
 
 All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project uses [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.3] - 2026-11-30
+
+Wording only. The package description, the module docstring and the CLI and server help now say "Memory you own for AI agents: a log of what happened, plus one file your own model rewrites a day at a time, every version kept." The old line ("Living memory for AI agents. Episodes compress into identity.") described the pre-4.0 design. No code changes.
+
 ## [4.0.2] - 2026-11-28
 
 Two fixes to `validated_save_continuity`, found by the 4.0.1 README review. Both bugs are present in 4.0.1; each was reproduced by a test that fails on 4.0.1. No API changes. The README's save paragraph, which 4.0.1's PyPI page showed overclaiming, is corrected in this release.

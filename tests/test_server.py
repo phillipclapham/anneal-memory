@@ -1728,8 +1728,18 @@ class TestRequiresUserInteraction:
         flagged = {t["name"] for t in server._handle_tools_list({})["tools"] if self.KEY in t.get("_meta", {})}
         assert flagged == {"delete_episode"}
 
-    def test_the_flag_is_not_part_of_the_integrity_hash(self):
+    def test_removing_or_changing_the_flag_changes_the_integrity_hash(self):
         from anneal_memory.integrity import hash_tool
         tool = next(t for t in TOOLS if t["name"] == "delete_episode")
         bare = {k: v for k, v in tool.items() if k != "_meta"}
-        assert hash_tool(tool) == hash_tool(bare)
+        false = {**tool, "_meta": {self.KEY: False}}
+        assert hash_tool(tool) != hash_tool(bare)
+        assert hash_tool(tool) != hash_tool(false)
+
+    def test_a_tool_without_meta_hashes_as_before(self):
+        import hashlib
+        from anneal_memory.integrity import hash_tool
+        tool = next(t for t in TOOLS if t["name"] == "status")
+        old = json.dumps({"description": tool["description"], "inputSchema": tool["inputSchema"]},
+                         sort_keys=True, separators=(",", ":"))
+        assert hash_tool(tool) == hashlib.sha256(old.encode("utf-8")).hexdigest()

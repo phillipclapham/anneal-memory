@@ -455,8 +455,7 @@ TOOLS: list[dict[str, Any]] = [
         },
         # Claude Code (documented v2.1.199+) shows this tool's permission prompt on
         # every call, even in bypassPermissions, and denies the call where nothing
-        # can answer it (dontAsk, an unattended ``claude -p``). Other clients ignore
-        # the key. It is not part of hash_tool, so the integrity manifest is unchanged.
+        # can answer it (dontAsk, an unattended ``claude -p``). hash_tool covers it.
         "_meta": {"anthropic/requiresUserInteraction": True},
     },
     {
@@ -834,12 +833,17 @@ RESOURCES: list[dict[str, Any]] = [
 
 
 def hash_tool(tool: dict[str, Any]) -> str:
-    """Generate SHA256 hash of a tool's description + schema.
+    """Generate SHA256 hash of a tool's description + schema, plus ``_meta`` when present.
 
+    ``_meta`` carries delete_episode's ask-the-person flag, so removing or changing
+    it must fail the manifest. A tool without ``_meta`` hashes exactly as before.
     Uses canonical JSON (sorted keys, minimal whitespace) for determinism.
     """
+    covered: dict[str, Any] = {"description": tool["description"], "inputSchema": tool["inputSchema"]}
+    if "_meta" in tool:
+        covered["_meta"] = tool["_meta"]
     canonical = json.dumps(
-        {"description": tool["description"], "inputSchema": tool["inputSchema"]},
+        covered,
         sort_keys=True,
         separators=(",", ":"),
     )

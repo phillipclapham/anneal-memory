@@ -13,6 +13,7 @@ import pytest
 import anneal_memory
 from anneal_memory.server import Server
 from anneal_memory.staleness import (
+    _clauses,
     StaleLine,
     by_line,
     find_stale,
@@ -274,3 +275,33 @@ def test_the_stale_command_on_a_store_with_no_memory_file_exits_1(store):
     r = _cli(store.path, "stale")
     assert r.returncode == 1 and "No memory file yet" in r.stderr and "Traceback" not in r.stderr
     assert _cli(store.path, "stale", "--today", "20261129").returncode == 2  # only YYYY-MM-DD
+
+
+# anneal-memory#39: the worker's review of the stale reader (argus-worker, traced by hand, none run)
+
+def test_a_year_followed_by_a_colon_is_the_year():
+    assert latest_date("Nov 5, 2025: pending", TODAY) == date(2025, 11, 5)
+    assert latest_date("due Nov 5 2025: check", TODAY) == date(2025, 11, 5)
+    assert latest_date("ask Nov 10:30", TODAY) is None  # a clock time is still no date
+
+
+def test_a_month_name_range_is_read_to_its_last_day():
+    assert latest_date("due Nov 10-12 pending", TODAY) == date(2026, 11, 12)
+    assert latest_date("due Nov 28–30 pending", TODAY) == date(2026, 11, 30)
+    assert _stale("ask Dec 10-12 pending") == []  # a future range is no deadline passed
+    assert len(_stale("ask Nov 10-12 pending")) == 1
+
+
+def test_a_count_after_a_month_day_is_not_the_year():
+    assert latest_date("due Nov 5 2000 users pending", TODAY) == date(2026, 11, 5)
+    assert latest_date("Dec 5 1500 rows", TODAY) == date(2026, 12, 5)
+    assert latest_date("due Nov 1, 2027", TODAY) == date(2027, 11, 1)  # a comma makes it a year
+    assert latest_date("due Nov 1 2027", TODAY) == date(2027, 11, 1)  # so does a near year
+
+
+def test_many_clauses_on_one_line_cost_linear_time():
+    import time
+
+    t = time.monotonic()
+    list(_clauses("w; " * 40000))
+    assert time.monotonic() - t < 1.0

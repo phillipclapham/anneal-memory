@@ -61,8 +61,11 @@ _MONTH_NAMES = (
 # "Nov 1", "Dec 10th", "Nov 1, 2027": a month name (never a word that merely starts like one),
 # a day, and a year when one follows
 _MONTH_DAY_RE = re.compile(
-    rf"\b(?P<mon>{_MONTH_NAMES})\.?\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(?P<year>\d{{4}}))?(?![\d:])"
+    rf"\b(?P<mon>{_MONTH_NAMES})\.?\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?"
+    rf"(?:\s*[-–]\s*(?P<day2>\d{{1,2}})(?:st|nd|rd|th)?(?!\d))?"  # "Nov 10-12": the range runs to its last day
+    rf"(?:(?P<comma>,)?\s+(?P<year>\d{{4}})(?!\d)|(?![\d:]))"  # a year may be followed by a colon; a day may not (10:30)
 )
+_YEAR_WINDOW = (-5, 10)  # a year with no comma before it is a year only near today ("Nov 5 2000 users" is a count)
 _IN_MONTH_RE = re.compile(rf"\bin (?P<mon>{_MONTH_NAMES})\b(?!\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?!\d))")  # "in Nov 4" is a day, "in Nov 2026" is the month
 # the lookbehind keeps a long run of spaces linear (without it each space is a start point)
 _CLAUSE_SEP = re.compile(r"(?<=\S)[ \t]+·[ \t]+|(?<=\S);[ \t]+|(?<=\S)[ \t]+\|[ \t]+")
@@ -76,7 +79,7 @@ _MONTHS = {
 # a date as an event or stamp names it: full, MM-DD or "Nov 1"
 _ANY_DATE = (
     rf"\d{{4}}-\d{{1,2}}-\d{{1,2}}(?![\d-])|\d{{1,2}}-\d{{1,2}}(?![\d-])|"
-    rf"{_MONTH_NAMES}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?(?![\d-])"
+    rf"{_MONTH_NAMES}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:\s*[-–]\s*\d{{1,2}}(?:st|nd|rd|th)?)?(?:,?\s+\d{{4}})?(?![\d-])"
 )
 
 # A date right after a verb that names a completed act records WHEN it happened.
@@ -167,10 +170,18 @@ def _dates(clause: str, today: date) -> list[date]:
         if d:
             found.append(d)
     for m in _MONTH_DAY_RE.finditer(clause):
-        mon, day = _MONTHS[m.group("mon")[:3].lower()], int(m.group("day"))
-        if m.group("year"):
+        mon = _MONTHS[m.group("mon")[:3].lower()]
+        day = int(m.group("day2") or m.group("day"))
+        if m.group("day2") and int(m.group("day2")) < int(m.group("day")):
+            day = int(m.group("day"))  # "Nov 12-3" is no range
+        year = int(m.group("year")) if m.group("year") else None
+        if year is not None and not m.group("comma") and not (
+            today.year + _YEAR_WINDOW[0] <= year <= today.year + _YEAR_WINDOW[1]
+        ):
+            year = None  # a count, not a year
+        if year:
             try:
-                found.append(date(int(m.group("year")), mon, day))
+                found.append(date(year, mon, day))
             except ValueError:
                 pass
         else:
@@ -242,10 +253,11 @@ def _unlabel(text: str) -> str:
 
 def _clauses(text: str) -> Iterator[tuple[int, str, str]]:
     for n, line in enumerate(text.split("\n"), 1):
+        whole = line.strip()  # once per line: stripping it per clause is quadratic on a line of many clauses
         # a label is blanked before the line is cut at ";", so "(08-27; outranks...)" is not cut mid-label
         for part in _CLAUSE_SEP.split(_unlabel(line)):
             if part.strip():
-                yield n, part.strip(), line.strip()
+                yield n, part.strip(), whole
 
 
 def find_stale(text: str | None, today: date) -> list[StaleLine]:

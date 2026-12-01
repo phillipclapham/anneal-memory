@@ -131,6 +131,7 @@ class TestResourcesRead:
         assert "lowercase hex digits" in manifest["canonicalization"]
         assert "surrogate pair" in manifest["canonicalization"]
         assert "U+0000 to U+001F" in manifest["canonicalization"]
+        assert "forward slash is not escaped" in manifest["canonicalization"]
         assert json.dumps("é\U0001f600—", ensure_ascii=True) == '"\\u00e9\\ud83d\\ude00\\u2014"'
         # The control and short-form escapes the recipe now names, same measurement (2026-12-01).
         assert json.dumps("\"\\\n\t\r\x08\x0c\x01\x7f/", ensure_ascii=True) == r'"\"\\\n\t\r\b\f\u0001\u007f/"'

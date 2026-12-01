@@ -86,7 +86,7 @@ _ANY_DATE = (
 
 # A date right after a verb that names a completed act records WHEN it happened.
 # `extended` also moves a date, so `extended 11-26` is an event only when the clause
-# says the extension has no end; bare, the date stays a deadline. The verbs are only
+# has an open-end mark after it; bare, the date stays a deadline. The verbs are only
 # ones that cannot also read as an adjective or move a date (no fixed, closed, paid,
 # pushed, rotated). Verbs are case-insensitive, month names are not (`maybe 11-20`).
 _EVENT_DATE_RE = re.compile(

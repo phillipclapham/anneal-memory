@@ -76,6 +76,9 @@ def test_an_event_verbs_date_in_the_future_is_a_deadline_not_an_event():
 def test_extended_is_a_deadline_unless_the_extension_has_no_end():
     assert len(_stale("lease extended 11-26, check again")) == 1
     assert _stale("lease extended 11-26, open-ended, check again") == []
+    # the mark must come after the date, and not be negated
+    assert len(_stale("open-ended lease extended 11-26, check again")) == 1
+    assert len(_stale("lease extended 11-26, not open-ended, check again")) == 1
 
 
 def test_an_as_of_stamp_is_never_a_deadline():

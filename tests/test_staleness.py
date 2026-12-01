@@ -388,3 +388,17 @@ def test_an_attribution_parenthesis_is_no_deadline(line):
 ])
 def test_other_parentheses_stay_dates(line):
     assert len(find_stale(line, date(2026, 12, 1))) == 1
+
+
+@pytest.mark.parametrize("line", [
+    "Invoice due (Phill 11-24).",                          # a deadline word just before keeps it
+    "Pending (Phill 11-24 invoice).",                      # a non-attribution word, no cue inside
+    "Ship the report (11-24) and asked for sign-off, pending.",  # a bare date, no speaker right after
+    "Rollout is pending (Phill said 11-24).",              # `said` inside is what he promised, not when
+])
+def test_attribution_never_hides_a_real_deadline(line):
+    assert len(find_stale(line, date(2026, 12, 1))) == 1
+
+
+def test_a_bare_date_before_its_speaker_with_a_comma_is_attribution():
+    assert find_stale("On day one (11-30), he said it needs work; ask first.", date(2026, 12, 1)) == []

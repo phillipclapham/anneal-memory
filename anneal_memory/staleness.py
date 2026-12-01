@@ -33,6 +33,9 @@ cannot place:
   long ago is not listed for that reason alone. A date in parentheses inside a bold label
   that ends in a colon (``**SOURCING RULE (08-21):**``) is a since-date, so a deadline
   written that way is not reported unless the parentheses hold a forward cue (``(due 11-24)``);
+* a parenthesis that holds only a date and attribution words (``(Phill 11-29 22:38)``, ``(see Standing, 11-29)``),
+  or a bare date followed by a speech verb (``day one (11-30) he said``), says who ruled when and is no deadline;
+  a forward cue inside it (``(due 11-24)``) keeps it;
 * text in backticks is skipped (a path like ```notes/2026-10-29-x``` names a folder).
 
 Accepted limits, each a choice: a year-less date is read in the year nearest to today, so one
@@ -277,12 +280,35 @@ def latest_date(clause: str, today: date) -> date | None:
     return max(found) if found else None
 
 
+# A parenthesis that only says WHO ruled WHEN is an attribution, never a deadline:
+# "(Phill 11-29 22:38; 11-30 14:05)", "(see Standing, 11-29)", "day one (11-30) he said".
+_ATTRIB_WORDS = frozenset({"phill", "his", "her", "their", "per", "see", "ruled", "said", "standing", "ruling"})
+_ATTRIB_DATE_RE = re.compile(rf"{_ANY_DATE}|\d{{1,2}}:\d{{2}}")
+_SAID_AFTER = re.compile(r"\s+(?:\w+\s+)?(?:said|ruled|wrote|told|named|asked|answered)\b")
+
+
+def _unattribute(text: str) -> str:
+    """``text`` with the parentheses that hold only a date and attribution words blanked. A forward cue
+    inside keeps the parenthesis ("(due 11-24)"); a bare date counts only when a speech verb follows it."""
+    def paren(m: re.Match[str]) -> str:
+        inner = m.group(0)[1:-1]
+        if _FORWARD_CUE.search(inner):
+            return m.group(0)
+        words = re.findall(r"[A-Za-z][\w'-]*", _ATTRIB_DATE_RE.sub(" ", inner))
+        if words:
+            return " " if all(w.lower() in _ATTRIB_WORDS for w in words) else m.group(0)
+        return " " if _SAID_AFTER.match(text, m.end()) else m.group(0)
+
+    return _PAREN_RE.sub(paren, text)
+
+
 def _unlabel(text: str) -> str:
-    """``text`` with the parenthesised since-dates of its bold labels blanked (see ``_BOLD_RE``)."""
+    """``text`` with the parenthesised since-dates of its bold labels, and the attribution parentheses, blanked
+    (see ``_BOLD_RE`` and ``_unattribute``)."""
     def label(m: re.Match[str]) -> str:
         return _PAREN_RE.sub(lambda p: p.group(0) if _FORWARD_CUE.search(p.group(0)) else " ", m.group(0))
 
-    return _BOLD_RE.sub(label, text)
+    return _unattribute(_BOLD_RE.sub(label, text))
 
 
 def _clauses(text: str) -> Iterator[tuple[int, str, str]]:

@@ -367,3 +367,24 @@ def test_extended_stays_a_deadline_unless_open_ended_later_in_the_clause():
 def test_l3_round_two_event_year_hyphen_and_padded_month():
     assert find_stale("landed Oct 10, 2025-see note, follow up", date(2026, 12, 1)) == []
     assert latest_date("09-12 hours logged", date(2026, 12, 1)) == date(2026, 9, 12)
+
+
+# --- attribution parentheses (#40): who ruled when is no deadline ---
+
+
+@pytest.mark.parametrize("line", [
+    "- **Approved work is seated at once and never cut** (Phill 11-29 22:38; 11-30 14:05). Check: launch it, never wait.",
+    "- **Before adding a rule ask what he would lose** (see Standing, 11-29). Drop it, do not ask.",
+    "He holds the judgement. On day one (11-30) he said he needs work moving; ask before you stall.",
+])
+def test_an_attribution_parenthesis_is_no_deadline(line):
+    assert find_stale(line, date(2026, 12, 1)) == []
+
+
+@pytest.mark.parametrize("line", [
+    "Ship the fix (due 11-24), then check it.",       # a forward cue inside keeps it
+    "The report is pending (11-24) and must go out.",  # a bare date with no speech verb after it stays a date
+    "Ask about it (Phill 11-24 must confirm).",        # a non-attribution word inside keeps it
+])
+def test_other_parentheses_stay_dates(line):
+    assert len(find_stale(line, date(2026, 12, 1))) == 1

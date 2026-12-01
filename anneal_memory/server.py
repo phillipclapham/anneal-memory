@@ -478,7 +478,9 @@ class Server:
                     "json.dumps(object, sort_keys=True, separators=(',', ':')) with ensure_ascii "
                     "left on (every non-ASCII character is written as a \\uXXXX escape, with "
                     "lowercase hex digits, and a character above U+FFFF as its UTF-16 surrogate "
-                    "pair), then "
+                    "pair; the other control characters, U+0000 to U+001F and U+007F, take a "
+                    "\\u00XX escape in lowercase hex, except the short forms JSON has for quotation "
+                    "mark, backslash, \\n, \\r, \\t, \\b and \\f), then "
                     "SHA-256 of the UTF-8 bytes, as lowercase hex"
                 ),
                 "covers": (

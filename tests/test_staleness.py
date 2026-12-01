@@ -294,3 +294,71 @@ def test_the_month_may_is_no_modal_and_a_report_row_has_no_c1_or_bidi_controls()
     assert find_stale("**May 3:** landed 11-25, check next", TODAY) == []  # was listed: May read as a modal
     row = format_report(find_stale("due 11-20 \x9b2J‮evil", TODAY), TODAY)
     assert "\x9b" not in row and "‮" not in row
+
+
+# --- date reader misreads found by hand-tracing (#39), each reproduced on a real line first ---
+
+
+def test_year_followed_by_colon_is_still_the_year():
+    """`Nov 5, 2027: x` read the year as absent, so the date fell in 2026 and the line was listed."""
+    assert latest_date("due Nov 5, 2027: ship it", TODAY) == date(2027, 11, 5)
+    assert _stale("due Nov 5 2027: ship it") == []
+
+
+def test_month_day_range_is_read_at_its_end():
+    """`Nov 10-12` read as Nov 10 (and its `10-12` as Oct 12): a range still open on day 11 was past."""
+    assert latest_date("due Nov 10-12", date(2026, 11, 11)) == date(2026, 11, 12)
+    assert find_stale("due Nov 10-12", date(2026, 11, 11)) == []
+
+
+def test_count_range_before_a_unit_noun_is_not_a_date():
+    """`10-12 people` read as Oct 12."""
+    assert latest_date("waiting on 10-12 people to reply", TODAY) is None
+    assert latest_date("waiting on 10-12", TODAY) == date(2026, 10, 12)  # bare, it is still a date
+
+
+def test_a_count_after_month_day_is_not_a_year():
+    """`Dec 20 1500 words` read the count as year 1500."""
+    assert latest_date("due Dec 20 1500 words", TODAY) == date(2026, 12, 20)
+    assert latest_date("due Dec 20, 2027", TODAY) == date(2027, 12, 20)
+
+
+def test_unclosed_parens_in_a_bold_label_stay_linear():
+    """Each unclosed `(` rescanned to the line end: 4.6 s at 10k parens, 18 s at 20k."""
+    import time
+
+    line = "**" + "(x " * 20000 + ":**"
+    start = time.perf_counter()
+    find_stale(line, TODAY)
+    assert time.perf_counter() - start < 5
+
+
+def test_review_round_regressions():
+    """L1 round: an impossible end day falls back to the start; a real `11-25 item` stays a date;
+    short dates beside many month-days stay linear."""
+    import time
+
+    assert latest_date("due Nov 29-31", date(2026, 11, 1)) == date(2026, 11, 29)
+    assert latest_date("Phill 10-25 item 21: check it", TODAY) == date(2026, 10, 25)
+    line = "due " + "Nov 1 11-12 " * 5000
+    start = time.perf_counter()
+    find_stale(line, TODAY)
+    assert time.perf_counter() - start < 5
+
+
+def test_l3_round_one_range_and_year_shapes():
+    t = date(2026, 11, 11)
+    assert latest_date("due Nov 10-12: ship", t) == date(2026, 11, 12)  # a colon after a range keeps the range
+    assert latest_date("due Nov 10:30", t) is None  # a time is no date
+    assert latest_date("due Nov 1 - 5pm", date(2026, 11, 2)) == date(2026, 11, 1)  # a spaced dash is prose
+    assert find_stale("landed Nov 9-10, follow up", t) == []  # an event range is stripped whole
+    assert find_stale("as of Nov 8-9, still waiting", t) == []
+    assert latest_date("due Oct 10, 2019", t) == date(2019, 10, 10)  # a pre-2020 year after a comma is a year
+    assert latest_date("due Nov 5, 2027-see note", t) == date(2027, 11, 5)
+    assert latest_date("11-05 hours logged", t) == date(2026, 11, 5)  # only an ascending pair is a count
+    assert latest_date("due May 0-5 items", t) is None
+
+
+def test_extended_stays_a_deadline_unless_open_ended_later_in_the_clause():
+    assert len(find_stale("extended 11-26, check", date(2026, 12, 1))) == 1
+    assert find_stale("extended 11-26 (open-ended), check", date(2026, 12, 1)) == []

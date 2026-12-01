@@ -18,12 +18,14 @@ cannot place:
   date that only labels when something happened is a record, not a stale line. Dates are read
   as ``YYYY-MM-DD`` (also at the front of an ISO timestamp), ``MM-DD`` (the year nearest
   to today), ``Nov 1`` / ``Nov 1st`` (the year nearest to today, or the year when one
-  follows: ``Nov 1, 2027``) and ``in November`` (that month's last day; a month that ended
+  follows: ``Nov 1, 2027``), ``Nov 10-12`` (a range, read at its end), and ``in November`` (that month's last day; a month that ended
   more than a month ago is read as next year's);
 * a date that records when something happened or was true is no deadline, and is
   dropped from the reading, in two cases: one right after a completed-act verb
   (``landed 11-25``, ``decided on Nov 3``) when it carries a year or falls in the last
-  30 days (an older year-less one stays a date, so the line can still be listed), and an
+  30 days (an older year-less one stays a date, so the line can still be listed; the verb
+  ``extended`` is the exception: ``extended 11-26`` stays a deadline unless the clause says
+  later on that the extension has no end, e.g. ``open-ended``), and an
   as-of stamp (``as of 11-28``, ``since 11-20``), which is dropped whatever day it reads. A
   future date is never read as an event, and a verb with a modal or negation before it
   (``to be merged 11-30``, ``not sent 11-02``) is not a completed act. An as-of stamp is a
@@ -36,13 +38,16 @@ cannot place:
 Accepted limits, each a choice: a year-less date is read in the year nearest to today, so one
 more than about six months back reads as next year's and is not listed; month names are
 matched with a capital (``Nov 1``, not ``nov 1``); the completed-act verbs are a fixed list;
-a date glued to a word (``v11-01``, ``release-v2026-10-01``) is an identifier, not a date.
+a date glued to a word (``v11-01``, ``release-v2026-10-01``) is an identifier, not a date;
+``10-12`` before a short fixed list of nouns that are always counts (``10-12 people``, hours, weeks) is a count, a parenthesis longer than 200 characters is not read as a label's since-date, and the year after
+a month name is read only as 2020-2099 (``Dec 20 1500 words`` is a count).
 
 It cannot tell a decision's date from a deadline unless a verb or stamp says which, so
 what it lists is a question for the reader ("is this still true?"), never a verdict.
 """
 from __future__ import annotations
 
+import bisect
 import calendar
 import re
 from dataclasses import dataclass
@@ -55,15 +60,25 @@ __all__ = ["StaleLine", "latest_date", "find_stale", "by_line", "format_report"]
 # (a date glued to a word is an identifier, not a date: release-v2026-10-01, v11-01)
 _FULL_DATE_RE = re.compile(r"(?<![A-Za-z0-9-])(\d{4})-(\d{2})-(\d{2})(?![\d-])")
 # MM-DD, but not $10-12k, 10-12h, 10:30-11:00 or a part of a longer dash chain
-_SHORT_DATE_RE = re.compile(r"(?<![A-Za-z0-9.:/$-])(\d{2})-(\d{2})(?![\d/-]|[A-Za-z%])")
+_SHORT_DATE_RE = re.compile(
+    r"(?<![A-Za-z0-9.:/$-])(\d{2})-(\d{2})(?![\d/-]|[A-Za-z%])"
+)
+# "10-12 people" is a count range, not October 12: an ascending pair before a noun that is always a count
+_COUNT_NOUN_RE = re.compile(r"\s+(?:people|persons?|hours?|minutes?|weeks?|months?|years?)\b", re.I)
 _MONTH_NAMES = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
     r"Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
 )
 # "Nov 1", "Dec 10th", "Nov 1, 2027": a month name (never a word that merely starts like one),
 # a day, and a year when one follows
+# A range ("Nov 10-12", no spaces around the dash) is read at its end. A year after a comma is any 20xx; a bare
+# "Dec 20 2027" year is 2020-2099, so "Dec 20 1500 words" is a count. "Nov 1, 2027: x" is a year followed by a
+# colon and "Nov 10-12: x" a range followed by one, while "Nov 10:30" is a time.
 _MONTH_DAY_RE = re.compile(
-    rf"\b(?P<mon>{_MONTH_NAMES})\.?\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(?P<year>\d{{4}}))?(?![\d:])"
+    rf"\b(?P<mon>{_MONTH_NAMES})\.?\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?"
+    rf"(?:[-\u2013](?P<day2>\d{{1,2}})(?:st|nd|rd|th)?)?"
+    rf"(?:,\s+(?P<yc>20\d{{2}})(?!\d|-\d)|\s+(?P<ys>20[2-9]\d)(?!\d|-\d)"
+    rf"|(?(day2)(?!\d|:\d|[A-Za-z%])|(?![\d:])))"
 )
 _IN_MONTH_RE = re.compile(rf"\bin (?P<mon>{_MONTH_NAMES})\b(?!\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?!\d))(?:,?\s+(?P<year>20\d{{2}})\b)?")  # "in Nov 4" is a day, "in Nov 2026" is the month
 # the lookbehind keeps a long run of spaces linear (without it each space is a start point)
@@ -78,7 +93,8 @@ _MONTHS = {
 # a date as an event or stamp names it: full, MM-DD or "Nov 1"
 _ANY_DATE = (
     rf"\d{{4}}-\d{{1,2}}-\d{{1,2}}(?![\d-])|\d{{1,2}}-\d{{1,2}}(?![\d-])|"
-    rf"{_MONTH_NAMES}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?(?![\d-])"
+    rf"{_MONTH_NAMES}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:[-\u2013]\d{{1,2}}(?:st|nd|rd|th)?)?"
+    rf"(?:,\s+20\d{{2}}|\s+20[2-9]\d)?(?![\d-])"
 )
 
 # A date right after a verb that names a completed act records WHEN it happened.
@@ -109,7 +125,7 @@ _NOT_DONE = re.compile(
 # Only a label (the bold span ends with a colon) is read this way: "**due (11-24)**" is bold
 # prose, not a label, and its date stays a deadline; so does a forward cue inside the parentheses.
 _BOLD_RE = re.compile(r"\*\*[^*\n]+:\*\*")
-_PAREN_RE = re.compile(r"\([^)\n]*\)")
+_PAREN_RE = re.compile(r"\([^)\n]{0,200}\)")  # bounded: an unclosed "(" would otherwise rescan to the line end each time
 _NOT_DONE_REACH = 80  # characters before a verb that are searched for a modal (keeps a long line linear)
 _EVENT_RECENT_DAYS = 30
 """Only a RECENT event date is stripped: an older year-less date can resolve to the wrong
@@ -164,21 +180,36 @@ def _dates(clause: str, today: date) -> list[date]:
             found.append(date(int(m.group(1)), int(m.group(2)), int(m.group(3))))
         except ValueError:
             pass
+    month_days = list(_MONTH_DAY_RE.finditer(clause))
+    starts = [w.start() for w in month_days]  # matches never overlap, so both lists are in order
     for m in _SHORT_DATE_RE.finditer(clause):
+        i = bisect.bisect_right(starts, m.start()) - 1
+        if i >= 0 and m.end() <= month_days[i].end():
+            continue  # the "10-12" of "Nov 10-12" is a day range, not October 12
+        if int(m.group(1)) < int(m.group(2)) and _COUNT_NOUN_RE.match(clause, m.end()):
+            continue
         d = _nearest(today, int(m.group(1)), int(m.group(2)))
         if d:
             found.append(d)
-    for m in _MONTH_DAY_RE.finditer(clause):
-        mon, day = _MONTHS[m.group("mon")[:3].lower()], int(m.group("day"))
-        if m.group("year"):
-            try:
-                found.append(date(int(m.group("year")), mon, day))
-            except ValueError:
-                pass
-        else:
-            d = _nearest(today, mon, day)
-            if d:
+    for m in month_days:
+        mon = _MONTHS[m.group("mon")[:3].lower()]
+        # a range is read at its end; an end day that is no day of the month ("Nov 29-31") falls back to its start
+        days = [int(m.group("day"))]
+        if m.group("day2") and int(m.group("day2")) > days[0] >= 1:
+            days.insert(0, int(m.group("day2")))
+        year = m.group("yc") or m.group("ys")
+        for day in days:
+            if year:
+                try:
+                    found.append(date(int(year), mon, day))
+                except ValueError:
+                    continue
+            else:
+                d = _nearest(today, mon, day)
+                if not d:
+                    continue
                 found.append(d)
+            break
     return found
 
 
@@ -191,7 +222,7 @@ def _open_end_marks(text: str) -> list[int]:
 
 
 def _explicit_year(token: str) -> bool:
-    return bool(re.match(r"\d{4}-|[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}", token))
+    return bool(re.match(r"\d{4}-|[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:[-\u2013]\d{1,2}(?:st|nd|rd|th)?)?,?\s+\d{4}", token))
 
 
 def _strip_records(clause: str, today: date) -> str:

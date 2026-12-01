@@ -402,3 +402,8 @@ def test_attribution_never_hides_a_real_deadline(line):
 
 def test_a_bare_date_before_its_speaker_with_a_comma_is_attribution():
     assert find_stale("On day one (11-30), he said it needs work; ask first.", date(2026, 12, 1)) == []
+
+
+def test_a_bare_date_with_a_speaker_after_it_is_a_deadline_without_an_occasion():
+    assert len(find_stale("Pending: go live (11-30), he said.", date(2026, 12, 1))) == 1
+    assert len(find_stale("Avoid undue delays on rules (Phill 11-29), wait first.", date(2026, 12, 1))) == 0

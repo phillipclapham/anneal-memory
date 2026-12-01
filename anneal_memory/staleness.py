@@ -34,7 +34,7 @@ cannot place:
   that ends in a colon (``**SOURCING RULE (08-21):**``) is a since-date, so a deadline
   written that way is not reported unless the parentheses hold a forward cue (``(due 11-24)``);
 * a parenthesis that holds only a date and attribution words (``(Phill 11-29 22:38)``, ``(see Standing, 11-29)``),
-  or a bare date followed at once by its speaker (``day one (11-30), he said``), says who ruled when and is no deadline;
+  or a bare date followed at once by its speaker (``On day one (11-30), he said``), says who ruled when and is no deadline;
   a forward cue inside it (``(due 11-24)``) keeps it;
 * text in backticks is skipped (a path like ```notes/2026-10-29-x``` names a folder).
 
@@ -45,7 +45,9 @@ a date glued to a word (``v11-01``, ``release-v2026-10-01``) is an identifier, n
 ``10-12`` before a short fixed list of nouns that are always counts (``10-12 people``, hours, weeks) is a count, a parenthesis longer than 200 characters is not read as a label's since-date, and a bare year after
 a month name is read only as 2020-2099 (``Dec 20 1500 words`` is a count; a year after a comma is any
 20xx). Also bounded, not fixed: a range that wraps a month (``Nov 30-2``), ``Nov 10: x`` (a colon after a lone
-day), ``10-12 days`` (a real date also reads that way) and the two-word reach of a negation before ``open-ended``.
+day), ``10-12 days`` (a real date also reads that way) and the two-word reach of a negation before ``open-ended``; in
+an attribution parenthesis, a backtick span or non-ASCII word inside it, a lowercase month name, a deadline word
+that sits inside an earlier parenthesis, and ``(Phill ruled 11-24)`` (``ruled`` is also a completed-act verb).
 
 It cannot tell a decision's date from a deadline unless a verb or stamp says which, so
 what it lists is a question for the reader ("is this still true?"), never a verdict.
@@ -286,6 +288,7 @@ _ATTRIB_WORDS = frozenset({"phill", "his", "her", "their", "per", "see", "standi
 _ATTRIB_DATE_RE = re.compile(_ANY_DATE)
 # a bare "(11-30)" is an attribution only when its speaker follows it at once: "(11-30), he said"
 _SAID_AFTER = re.compile(r"[ \t]*,?[ \t]+(?:he|she|they|phill)[ \t]+(?:said|ruled|wrote)\b", re.I)
+_OCCASION_BEFORE = re.compile(r"(?<![\w-])(?:on|at|in|during)\s+[^();]{0,50}$", re.I)
 _CUE_BEFORE_REACH = 20  # characters before "(" searched for a deadline word ("due (Phill 11-24)")
 
 
@@ -297,12 +300,14 @@ def _unattribute(text: str) -> str:
         inner = m.group(0)[1:-1]
         if not _ATTRIB_DATE_RE.search(inner) or _FORWARD_CUE.search(inner):
             return m.group(0)
-        if _FORWARD_CUE.search(text[max(0, m.start() - _CUE_BEFORE_REACH): m.start()]):
+        if _FORWARD_CUE.search(text, max(0, m.start() - _CUE_BEFORE_REACH), m.start()):
             return m.group(0)  # "due (Phill 11-24)": the deadline word outside still makes it a deadline
         words = re.findall(r"[A-Za-z][\w'-]*", _ATTRIB_DATE_RE.sub(" ", inner))
         if words:
             return " " if all(w.lower() in _ATTRIB_WORDS for w in words) else m.group(0)
-        return " " if _SAID_AFTER.match(text, m.end()) else m.group(0)
+        # a bare date is an attribution only in an "On <occasion> (11-30), he said" frame; "Go live (11-30), he said" is a deadline
+        occasion = _OCCASION_BEFORE.search(text, max(0, m.start() - 60), m.start())
+        return " " if occasion and _SAID_AFTER.match(text, m.end()) else m.group(0)
 
     return _PAREN_RE.sub(paren, text)
 

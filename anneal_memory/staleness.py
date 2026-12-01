@@ -82,7 +82,7 @@ _MONTHS = {
 # a date as an event or stamp names it: full, MM-DD or "Nov 1"
 _ANY_DATE = (
     rf"\d{{4}}-\d{{1,2}}-\d{{1,2}}(?![\d-])|\d{{1,2}}-\d{{1,2}}(?![\d-])|"
-    rf"{_MONTH_NAMES}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:[-–]\d{{1,2}}(?:st|nd|rd|th)?)?(?:,?\s+\d{{4}})?(?![\d-])"
+    rf"{_MONTH_NAMES}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:[-–]\d{{1,2}}(?:st|nd|rd|th)?)?(?:(?:,\s*|\s+)\d{{4}})?(?![\d-])"
 )
 
 # A date right after a verb that names a completed act records WHEN it happened.
@@ -199,7 +199,7 @@ def _open_end_after(rest: str) -> bool:
 
 
 def _explicit_year(token: str) -> bool:
-    return bool(re.match(r"\d{4}-|[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:[-–]\d{1,2}(?:st|nd|rd|th)?)?,?\s+\d{4}", token))
+    return bool(re.match(r"\d{4}-|[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:[-–]\d{1,2}(?:st|nd|rd|th)?)?(?:,\s*|\s+)\d{4}", token))
 
 
 def _strip_records(clause: str, today: date) -> str:

@@ -13,8 +13,8 @@ import pytest
 import anneal_memory
 from anneal_memory.server import Server
 from anneal_memory.staleness import (
-    _clauses,
     StaleLine,
+    _clauses,
     by_line,
     find_stale,
     format_report,
@@ -299,9 +299,36 @@ def test_a_count_after_a_month_day_is_not_the_year():
     assert latest_date("due Nov 1 2027", TODAY) == date(2027, 11, 1)  # so does a near year
 
 
+def test_a_month_name_range_is_no_second_numeric_date():
+    assert latest_date("due Sep 12-14 pending", TODAY) == date(2026, 9, 14)  # not Dec 14 from "12-14"
+    assert latest_date("due Mar 12-15, 2026", TODAY) == date(2026, 3, 15)
+    assert latest_date("due Nov 10-12, 2025", TODAY) == date(2025, 11, 12)
+    assert _stale("landed Nov 10-12, 2025 pending") == []  # a completed act, not a deadline
+
+
+def test_a_range_with_an_impossible_end_falls_back_to_its_first_day():
+    assert latest_date("due Nov 10-45 check", TODAY) == date(2026, 11, 10)
+    assert latest_date("due Jun 27-31 check", TODAY) == date(2026, 6, 27)  # June has 30 days
+    assert latest_date("due Nov 5 - 30 rows", TODAY) == date(2026, 11, 5)  # spaced dash is no range
+
+
+def test_a_range_before_a_colon_keeps_its_end_and_a_clock_time_still_vetoes():
+    assert latest_date("Nov 10-12: prep", date(2026, 11, 11)) == date(2026, 11, 12)
+    assert latest_date("Nov 12: prep", TODAY) == date(2026, 11, 12)
+    assert latest_date("Nov 12:30 prep", TODAY) is None
+
+
+def test_a_comma_makes_any_year_a_year_and_a_reversed_range_is_no_range():
+    assert latest_date("due Nov 5, 2000", TODAY) == date(2000, 11, 5)
+    assert latest_date("due Nov 5,2025", TODAY) == date(2025, 11, 5)
+    assert latest_date("due Nov 5, 0000", TODAY) is None  # year 0 is invalid, not "no year"
+    assert latest_date("due Nov 12-3 check", TODAY) == date(2026, 11, 12)
+    assert latest_date("due Nov 5 2037", TODAY) == date(2037, 11, 5)
+
+
 def test_many_clauses_on_one_line_cost_linear_time():
     import time
 
     t = time.monotonic()
-    list(_clauses("w; " * 40000))
-    assert time.monotonic() - t < 1.0
+    list(_clauses("w; " * 150000))  # the quadratic per-clause strip took about 20 s here
+    assert time.monotonic() - t < 5.0

@@ -17,8 +17,8 @@ cannot place:
   forward (it says something is due, pending, asked, unknown or still to do): a past
   date that only labels when something happened is a record, not a stale line. Dates are read
   as ``YYYY-MM-DD`` (also at the front of an ISO timestamp), ``MM-DD`` (the year nearest
-  to today), ``Nov 1`` / ``Nov 1st`` (the year nearest to today, or the year when one
-  follows: ``Nov 1, 2027``) and ``in November`` (that month's last day; a month that ended
+  to today), ``Nov 1`` / ``Nov 1st`` / ``Nov 10-12`` (a range runs to its last day; the year nearest
+  to today, or the year when one follows: ``Nov 1, 2027``) and ``in November`` (that month's last day; a month that ended
   more than a month ago is read as next year's);
 * a date that records when something happened or was true is no deadline and never
   makes a clause stale: one right after a completed-act verb (``landed 11-25``,
@@ -34,7 +34,10 @@ cannot place:
 Accepted limits, each a choice: a year-less date is read in the year nearest to today, so one
 more than about six months back reads as next year's and is not listed; month names are
 matched with a capital (``Nov 1``, not ``nov 1``); the completed-act verbs are a fixed list;
-a date glued to a word (``v11-01``, ``release-v2026-10-01``) is an identifier, not a date.
+a date glued to a word (``v11-01``, ``release-v2026-10-01``) is an identifier, not a date; a year
+written without a comma after the day (``Nov 5 2026``) counts only within five years back and twenty ahead, else
+it is a count (``Nov 5 2000 users``) and the date is read year-less; a plain ``10-12`` is read as MM-DD whether
+it is a date or a range of numbers.
 
 It cannot tell a decision's date from a deadline unless a verb or stamp says which, so
 what it lists is a question for the reader ("is this still true?"), never a verdict.
@@ -58,14 +61,14 @@ _MONTH_NAMES = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
     r"Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
 )
-# "Nov 1", "Dec 10th", "Nov 1, 2027": a month name (never a word that merely starts like one),
-# a day, and a year when one follows
+# "Nov 1", "Dec 10th", "Nov 10-12", "Nov 1, 2027": a month name (never a word that merely starts like one),
+# a day (or a range of days), and a year when one follows (see _YEAR_WINDOW for one with no comma)
 _MONTH_DAY_RE = re.compile(
     rf"\b(?P<mon>{_MONTH_NAMES})\.?\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?"
-    rf"(?:\s*[-–]\s*(?P<day2>\d{{1,2}})(?:st|nd|rd|th)?(?!\d))?"  # "Nov 10-12": the range runs to its last day
-    rf"(?:(?P<comma>,)?\s+(?P<year>\d{{4}})(?!\d)|(?![\d:]))"  # a year may be followed by a colon; a day may not (10:30)
+    rf"(?:[-–](?P<day2>\d{{1,2}})(?:st|nd|rd|th)?(?!\d))?"  # "Nov 10-12": the range runs to its last day
+    rf"(?:(?:(?P<comma>,)\s*|\s+)(?P<year>\d{{4}})(?!\d)|(?!\d|:\d))"  # only a clock time ("Nov 10:30") vetoes a day
 )
-_YEAR_WINDOW = (-5, 10)  # a year with no comma before it is a year only near today ("Nov 5 2000 users" is a count)
+_YEAR_WINDOW = (-5, 20)  # a year with no comma before it is a year only near today ("Nov 5 2000 users" is a count)
 _IN_MONTH_RE = re.compile(rf"\bin (?P<mon>{_MONTH_NAMES})\b(?!\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?!\d))")  # "in Nov 4" is a day, "in Nov 2026" is the month
 # the lookbehind keeps a long run of spaces linear (without it each space is a start point)
 _CLAUSE_SEP = re.compile(r"(?<=\S)[ \t]+·[ \t]+|(?<=\S);[ \t]+|(?<=\S)[ \t]+\|[ \t]+")
@@ -79,7 +82,7 @@ _MONTHS = {
 # a date as an event or stamp names it: full, MM-DD or "Nov 1"
 _ANY_DATE = (
     rf"\d{{4}}-\d{{1,2}}-\d{{1,2}}(?![\d-])|\d{{1,2}}-\d{{1,2}}(?![\d-])|"
-    rf"{_MONTH_NAMES}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:\s*[-–]\s*\d{{1,2}}(?:st|nd|rd|th)?)?(?:,?\s+\d{{4}})?(?![\d-])"
+    rf"{_MONTH_NAMES}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:[-–]\d{{1,2}}(?:st|nd|rd|th)?)?(?:,?\s+\d{{4}})?(?![\d-])"
 )
 
 # A date right after a verb that names a completed act records WHEN it happened.
@@ -165,29 +168,28 @@ def _dates(clause: str, today: date) -> list[date]:
             found.append(date(int(m.group(1)), int(m.group(2)), int(m.group(3))))
         except ValueError:
             pass
-    for m in _SHORT_DATE_RE.finditer(clause):
-        d = _nearest(today, int(m.group(1)), int(m.group(2)))
-        if d:
-            found.append(d)
+    rest = clause
     for m in _MONTH_DAY_RE.finditer(clause):
-        mon = _MONTHS[m.group("mon")[:3].lower()]
-        day = int(m.group("day2") or m.group("day"))
-        if m.group("day2") and int(m.group("day2")) < int(m.group("day")):
-            day = int(m.group("day"))  # "Nov 12-3" is no range
+        mon, day = _MONTHS[m.group("mon")[:3].lower()], int(m.group("day"))
         year = int(m.group("year")) if m.group("year") else None
         if year is not None and not m.group("comma") and not (
             today.year + _YEAR_WINDOW[0] <= year <= today.year + _YEAR_WINDOW[1]
         ):
-            year = None  # a count, not a year
-        if year:
+            year = None  # a count ("Nov 5 2000 users"), not a year
+        ends = [int(m.group("day2")), day] if m.group("day2") and int(m.group("day2")) > day else [day]
+        for d in ends:  # a range runs to its last day; an end that is no real day falls back to the first
             try:
-                found.append(date(year, mon, day))
+                got = date(year, mon, d) if year is not None else _nearest(today, mon, d)
             except ValueError:
-                pass
-        else:
-            d = _nearest(today, mon, day)
-            if d:
-                found.append(d)
+                got = None
+            if got:
+                found.append(got)
+                break
+        rest = rest[: m.start()] + " " * (m.end() - m.start()) + rest[m.end():]  # "10-12" in "Nov 10-12" is no MM-DD
+    for m in _SHORT_DATE_RE.finditer(rest):
+        d = _nearest(today, int(m.group(1)), int(m.group(2)))
+        if d:
+            found.append(d)
     return found
 
 
@@ -197,7 +199,7 @@ def _open_end_after(rest: str) -> bool:
 
 
 def _explicit_year(token: str) -> bool:
-    return bool(re.match(r"\d{4}-|[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}", token))
+    return bool(re.match(r"\d{4}-|[A-Za-z]+\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:[-–]\d{1,2}(?:st|nd|rd|th)?)?,?\s+\d{4}", token))
 
 
 def _strip_records(clause: str, today: date) -> str:

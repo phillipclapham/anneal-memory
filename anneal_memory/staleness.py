@@ -39,8 +39,10 @@ Accepted limits, each a choice: a year-less date is read in the year nearest to 
 more than about six months back reads as next year's and is not listed; month names are
 matched with a capital (``Nov 1``, not ``nov 1``); the completed-act verbs are a fixed list;
 a date glued to a word (``v11-01``, ``release-v2026-10-01``) is an identifier, not a date;
-``10-12`` before a short fixed list of nouns that are always counts (``10-12 people``, hours, weeks) is a count, a parenthesis longer than 200 characters is not read as a label's since-date, and the year after
-a month name is read only as 2020-2099 (``Dec 20 1500 words`` is a count).
+``10-12`` before a short fixed list of nouns that are always counts (``10-12 people``, hours, weeks) is a count, a parenthesis longer than 200 characters is not read as a label's since-date, and a bare year after
+a month name is read only as 2020-2099 (``Dec 20 1500 words`` is a count; a year after a comma is any
+20xx). Also bounded, not fixed: a range that wraps a month (``Nov 30-2``), ``Nov 10: x`` (a colon after a lone
+day), ``10-12 days`` (a real date also reads that way) and the two-word reach of a negation before ``open-ended``.
 
 It cannot tell a decision's date from a deadline unless a verb or stamp says which, so
 what it lists is a question for the reader ("is this still true?"), never a verdict.
@@ -94,7 +96,7 @@ _MONTHS = {
 _ANY_DATE = (
     rf"\d{{4}}-\d{{1,2}}-\d{{1,2}}(?![\d-])|\d{{1,2}}-\d{{1,2}}(?![\d-])|"
     rf"{_MONTH_NAMES}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:[-\u2013]\d{{1,2}}(?:st|nd|rd|th)?)?"
-    rf"(?:,\s+20\d{{2}}|\s+20[2-9]\d)?(?![\d-])"
+    rf"(?:,\s+20\d{{2}}|\s+20[2-9]\d)?(?!\d|-\d|:\d)"
 )
 
 # A date right after a verb that names a completed act records WHEN it happened.
@@ -186,7 +188,7 @@ def _dates(clause: str, today: date) -> list[date]:
         i = bisect.bisect_right(starts, m.start()) - 1
         if i >= 0 and m.end() <= month_days[i].end():
             continue  # the "10-12" of "Nov 10-12" is a day range, not October 12
-        if int(m.group(1)) < int(m.group(2)) and _COUNT_NOUN_RE.match(clause, m.end()):
+        if 10 <= int(m.group(1)) < int(m.group(2)) and _COUNT_NOUN_RE.match(clause, m.end()):
             continue
         d = _nearest(today, int(m.group(1)), int(m.group(2)))
         if d:

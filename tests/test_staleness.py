@@ -362,3 +362,8 @@ def test_l3_round_one_range_and_year_shapes():
 def test_extended_stays_a_deadline_unless_open_ended_later_in_the_clause():
     assert len(find_stale("extended 11-26, check", date(2026, 12, 1))) == 1
     assert find_stale("extended 11-26 (open-ended), check", date(2026, 12, 1)) == []
+
+
+def test_l3_round_two_event_year_hyphen_and_padded_month():
+    assert find_stale("landed Oct 10, 2025-see note, follow up", date(2026, 12, 1)) == []
+    assert latest_date("09-12 hours logged", date(2026, 12, 1)) == date(2026, 9, 12)

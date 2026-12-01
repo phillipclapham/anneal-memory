@@ -1,6 +1,6 @@
 """MCP tool integrity verification for anneal-memory.
 
-Generates and verifies SHA256 hashes of tool descriptions to detect
+Generates and verifies SHA256 hashes of tool definitions to detect
 description poisoning (malicious modification of tool descriptions
 that change LLM behavior without changing tool functionality).
 
@@ -853,7 +853,7 @@ def hash_tool(tool: dict[str, Any]) -> str:
 
 
 def generate_integrity_file(path: str | Path) -> Path:
-    """Generate tool-integrity.json with SHA256 hashes of all tool descriptions.
+    """Generate tool-integrity.json with SHA256 hashes of all tool definitions.
 
     Args:
         path: Path to write the integrity file.
@@ -874,7 +874,7 @@ def generate_integrity_file(path: str | Path) -> Path:
 
 
 def verify_integrity(path: str | Path) -> tuple[bool, list[str]]:
-    """Verify tool descriptions match their recorded hashes.
+    """Verify tool definitions match their recorded hashes.
 
     Args:
         path: Path to the tool-integrity.json file.

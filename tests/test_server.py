@@ -123,8 +123,14 @@ class TestResourcesRead:
         # hash includes its _meta, so a host that hashes description + inputSchema alone differs.
         assert all(word in manifest["covers"] for word in ("description", "inputSchema", "_meta"))
         # The recipe the two lines state, followed literally by a host, reproduces every hash:
-        # compact separators, sorted keys, non-ASCII as \uXXXX escapes.
+        # compact separators, sorted keys, non-ASCII as lowercase \uXXXX escapes.
         assert "ensure_ascii" in manifest["canonicalization"] and "separators" in manifest["canonicalization"]
+        # The escape shape the line claims, measured on CPython 3.13 on 2026-12-01: lowercase hex,
+        # and a character above U+FFFF written as its UTF-16 surrogate pair. The literal below is
+        # CPython's output for three characters, not a value the server computes.
+        assert "lowercase hex digits" in manifest["canonicalization"]
+        assert "surrogate pair" in manifest["canonicalization"]
+        assert json.dumps("é\U0001f600—", ensure_ascii=True) == '"\\u00e9\\ud83d\\ude00\\u2014"'
         import hashlib
         # Without a non-ASCII tool the escaping rule would go untested.
         assert any(not t["description"].isascii() for t in TOOLS)

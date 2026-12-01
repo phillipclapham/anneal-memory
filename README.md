@@ -329,7 +329,7 @@ The CLI equivalents are `anneal-memory verify`, `audit --since 7d` and `audit-re
 
 anneal-memory has not been tested against published memory-poisoning attacks, and none of the above stops a determined one.
 
-**Tool description integrity.** Tool descriptions can be changed without changing what a tool does, which alters how a model uses it. Two checks: a build-time manifest (`tool-integrity.json`, SHA-256 hashes of every tool description, shipped with the package and checked at server start), and the same hashes as the MCP resource `anneal://integrity/manifest`, so a host can compare the definitions it received from `tools/list` against the server's own. Each hash covers the tool's description and input schema, plus its `_meta` when it has one (the resource's `covers` and `canonicalization` lines give the exact recipe, including that non-ASCII characters are hashed as `\uXXXX` escapes).
+**Tool description integrity.** Tool descriptions can be changed without changing what a tool does, which alters how a model uses it. Two checks: a build-time manifest (`tool-integrity.json`, SHA-256 hashes of every tool definition, shipped with the package and checked at server start), and the same hashes as the MCP resource `anneal://integrity/manifest`, so a host can compare the definitions it received from `tools/list` against the server's own. Each hash covers the tool's description and input schema, plus its `_meta` when it has one (the resource's `covers` and `canonicalization` lines give the exact recipe, including that non-ASCII characters are hashed as lowercase `\uXXXX` escapes, and a character above U+FFFF as its UTF-16 surrogate pair).
 
 ```bash
 anneal-memory serve --generate-integrity   # regenerate the manifest after changing descriptions

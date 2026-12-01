@@ -476,7 +476,9 @@ class Server:
                 "algorithm": "SHA-256",
                 "canonicalization": (
                     "json.dumps(object, sort_keys=True, separators=(',', ':')) with ensure_ascii "
-                    "left on (every non-ASCII character is written as a \\uXXXX escape), then "
+                    "left on (every non-ASCII character is written as a \\uXXXX escape, with "
+                    "lowercase hex digits, and a character above U+FFFF as its UTF-16 surrogate "
+                    "pair), then "
                     "SHA-256 of the UTF-8 bytes, as lowercase hex"
                 ),
                 "covers": (

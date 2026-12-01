@@ -5438,7 +5438,7 @@
      "name": "read_continuity"
     },
     {
-     "description": "List the lines of the memory file that are past their date: a line whose latest date (a deadline, a due day, 'by Dec 10') is before today and that also looks forward (says something is due, pending, asked, unknown or still to do). A date right after a completed-act verb ('landed 11-25') does not count when it has a year that is not after today, or falls in the last 30 days; an older year-less one still does. An as-of stamp ('as of 11-28') never counts, and neither does a past date on a line that only records history. Read-only. The wrap does not use this reader; call this to check the file between wraps. A listed line is a question (is it still true?), not a verdict, and most listed lines are not stale.",
+     "description": "List the lines of the memory file that are past their date: a line whose latest date (a deadline, a due day, 'by Dec 10') is before today and that also looks forward (says something is due, pending, asked, unknown or still to do). A date right after a completed-act verb ('landed 11-25') does not count when it has a year that is not after today, or falls in the last 30 days; an older year-less one still does. A date after 'extended' stays a deadline unless the same clause says later on that the extension is open-ended. An as-of stamp ('as of 11-28') never counts, and neither does a past date on a line that only records history. Read-only. The wrap does not use this reader; call this to check the file between wraps. A listed line is a question (is it still true?), not a verdict, and most listed lines are not stale.",
      "inputSchema": {
       "properties": {
        "today": {

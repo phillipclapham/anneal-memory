@@ -44,7 +44,7 @@ matched with a capital (``Nov 1``, not ``nov 1``); the completed-act verbs are a
 a date glued to a word (``v11-01``, ``release-v2026-10-01``) is an identifier, not a date;
 ``10-12`` before a short fixed list of plural nouns that are always counts (``10-12 people``, hours, weeks) is a count, a parenthesis longer than 200 characters is not read as a label's since-date, and a bare year after
 a month name is read only as 2020-2099 (``Dec 20 1500 words`` is a count; a year after a comma is any
-20xx). Also bounded, not fixed: a deadline word AFTER an attribution parenthesis (``Invoice (his 11-24) pending``) or more than 20 characters before it; a speaker-after-date frame whose clause opens "On" but whose date is the deadline he gave; a range that wraps a month (``Nov 30-2``), ``Nov 10: x`` (a colon after a lone
+20xx). Also bounded, not fixed: the only speaker name the attribution rules know is one first name (``_SPEAKER_NAMES``), so ``(Alex 11-29)`` is listed; a deadline word AFTER an attribution parenthesis (``Invoice (his 11-24) pending``) or more than 20 characters before it; a speaker-after-date frame whose clause opens "On" but whose date is the deadline he gave; a range that wraps a month (``Nov 30-2``), ``Nov 10: x`` (a colon after a lone
 day), ``10-12 days`` (a real date also reads that way) and the two-word reach of a negation before ``open-ended``; in
 an attribution parenthesis, a backtick span or non-ASCII word inside it, a lowercase month name, a deadline word
 that sits inside an earlier parenthesis, and ``(Phill ruled 11-24)`` (``ruled`` is also a completed-act verb).
@@ -285,11 +285,17 @@ def latest_date(clause: str, today: date) -> date | None:
 
 # A parenthesis that only says WHO ruled WHEN is an attribution, never a deadline:
 # "(Phill 11-29 22:38; 11-30 14:05)", "(see Standing, 11-29)", "On day one (11-30), he said".
-_ATTRIB_WORDS = frozenset({"phill", "his", "her", "their", "per", "see", "standing", "ruling"})
+# The one first name the reader knows as a speaker: the memory file it was built for is written about one person.
+# Any other name in "(Alex 11-29)" is not an attribution here and the line is listed (fail-closed).
+# A caller-supplied list of speakers is the real fix (a public-API design call, not built).
+_SPEAKER_NAMES = ("phill",)
+_ATTRIB_WORDS = frozenset({*_SPEAKER_NAMES, "his", "her", "their", "per", "see", "standing", "ruling"})
 _ATTRIB_DATE_RE = re.compile(_ANY_DATE)
 # a bare "(11-30)" is an attribution only in a clause that opens "On ..." or "During ..." and has its
 # speaker right after it: "On day one (11-30), he said"
-_SAID_AFTER = re.compile(r"[ \t]*,?[ \t]+(?:he|she|they|phill)[ \t]+(?:said|ruled|wrote)\b", re.I)
+_SAID_AFTER = re.compile(
+    r"[ \t]*,?[ \t]+(?:he|she|they|" + "|".join(map(re.escape, _SPEAKER_NAMES)) + r")[ \t]+(?:said|ruled|wrote)\b", re.I
+)
 _OCCASION_BEFORE = re.compile(
     r"(?:^[ \t]*(?:[-*+>][ \t]+)*|[.;:!?][ \t]+)(?:On|During)[ \t]+[^();:.?!\n]{1,50}\Z", re.M
 )

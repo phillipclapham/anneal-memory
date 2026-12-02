@@ -34,7 +34,7 @@ cannot place:
   that ends in a colon (``**SOURCING RULE (08-21):**``) is a since-date, so a deadline
   written that way is not reported unless the parentheses hold a forward cue (``(due 11-24)``);
 * a parenthesis that holds only a date and attribution words (``(Phill 11-29 22:38)``, ``(see Standing, 11-29)``),
-  or a bare date followed at once by its speaker (``On day one (11-30), he said``), says who ruled when and is no deadline;
+  or a bare date in a clause that opens "On ..." or "During ..." and is followed at once by its speaker (``On day one (11-30), he said``), says who ruled when and is no deadline;
   a forward cue inside it (``(due 11-24)``) keeps it;
 * text in backticks is skipped (a path like ```notes/2026-10-29-x``` names a folder).
 
@@ -42,9 +42,9 @@ Accepted limits, each a choice: a year-less date is read in the year nearest to 
 more than about six months back reads as next year's and is not listed; month names are
 matched with a capital (``Nov 1``, not ``nov 1``); the completed-act verbs are a fixed list;
 a date glued to a word (``v11-01``, ``release-v2026-10-01``) is an identifier, not a date;
-``10-12`` before a short fixed list of nouns that are always counts (``10-12 people``, hours, weeks) is a count, a parenthesis longer than 200 characters is not read as a label's since-date, and a bare year after
+``10-12`` before a short fixed list of plural nouns that are always counts (``10-12 people``, hours, weeks) is a count, a parenthesis longer than 200 characters is not read as a label's since-date, and a bare year after
 a month name is read only as 2020-2099 (``Dec 20 1500 words`` is a count; a year after a comma is any
-20xx). Also bounded, not fixed: a range that wraps a month (``Nov 30-2``), ``Nov 10: x`` (a colon after a lone
+20xx). Also bounded, not fixed: a deadline word AFTER an attribution parenthesis (``Invoice (his 11-24) pending``) or more than 20 characters before it; a speaker-after-date frame whose clause opens "On" but whose date is the deadline he gave; a range that wraps a month (``Nov 30-2``), ``Nov 10: x`` (a colon after a lone
 day), ``10-12 days`` (a real date also reads that way) and the two-word reach of a negation before ``open-ended``; in
 an attribution parenthesis, a backtick span or non-ASCII word inside it, a lowercase month name, a deadline word
 that sits inside an earlier parenthesis, and ``(Phill ruled 11-24)`` (``ruled`` is also a completed-act verb).
@@ -68,10 +68,10 @@ __all__ = ["StaleLine", "latest_date", "find_stale", "by_line", "format_report"]
 _FULL_DATE_RE = re.compile(r"(?<![A-Za-z0-9-])(\d{4})-(\d{2})-(\d{2})(?![\d-])")
 # MM-DD, but not $10-12k, 10-12h, 10:30-11:00 or a part of a longer dash chain
 _SHORT_DATE_RE = re.compile(
-    r"(?<![A-Za-z0-9.:/$-])(\d{2})-(\d{2})(?![\d/-]|[A-Za-z%])"
+    r"(?<![A-Za-z0-9.:/$-])(\d{2})-(\d{2})(?![\d/-]|:\d|[A-Za-z%])"
 )
 # "10-12 people" is a count range, not October 12: an ascending pair before a noun that is always a count
-_COUNT_NOUN_RE = re.compile(r"\s+(?:people|persons?|hours?|minutes?|weeks?|months?|years?)\b", re.I)
+_COUNT_NOUN_RE = re.compile(r"\s+(?:people|persons|hours|minutes|weeks|months|years)(?![\w-])", re.I)
 _MONTH_NAMES = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
     r"Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
@@ -222,6 +222,7 @@ def _dates(clause: str, today: date) -> list[date]:
 
 def _open_end_marks(text: str) -> list[int]:
     """The start of every open-end marker in ``text`` that is not negated just before it."""
+    text = re.sub(r"`[^`\n]*`", lambda b: " " * len(b.group(0)), text)  # same length: offsets stay
     return [
         m.start() for m in _OPEN_ENDED.finditer(text)
         if not _NEGATED_BEFORE.search(text[max(0, m.start() - 200): m.start()])
@@ -283,19 +284,23 @@ def latest_date(clause: str, today: date) -> date | None:
 
 
 # A parenthesis that only says WHO ruled WHEN is an attribution, never a deadline:
-# "(Phill 11-29 22:38; 11-30 14:05)", "(see Standing, 11-29)", "day one (11-30) he said".
+# "(Phill 11-29 22:38; 11-30 14:05)", "(see Standing, 11-29)", "On day one (11-30), he said".
 _ATTRIB_WORDS = frozenset({"phill", "his", "her", "their", "per", "see", "standing", "ruling"})
 _ATTRIB_DATE_RE = re.compile(_ANY_DATE)
-# a bare "(11-30)" is an attribution only when its speaker follows it at once: "(11-30), he said"
+# a bare "(11-30)" is an attribution only in a clause that opens "On ..." or "During ..." and has its
+# speaker right after it: "On day one (11-30), he said"
 _SAID_AFTER = re.compile(r"[ \t]*,?[ \t]+(?:he|she|they|phill)[ \t]+(?:said|ruled|wrote)\b", re.I)
-_OCCASION_BEFORE = re.compile(r"(?<![\w-])(?:on|at|in|during)\s+[^();]{0,50}$", re.I)
+_OCCASION_BEFORE = re.compile(
+    r"(?:^[ \t]*(?:[-*][ \t]+)?|[.;:!?][ \t]+)(?:On|During)[ \t]+[^();.?!\n]{1,50}$", re.M
+)
 _CUE_BEFORE_REACH = 20  # characters before "(" searched for a deadline word ("due (Phill 11-24)")
 
 
 def _unattribute(text: str) -> str:
     """``text`` with the parentheses that hold a date and only attribution words blanked. A forward cue
     inside ("(due 11-24)") or just before the parenthesis ("due (Phill 11-24)") keeps it; a bare date counts only
-    when its speaker and a speech verb follow it at once ("(11-30), he said")."""
+    in a clause that opens "On ..." or "During ..." with its speaker and a speech verb right after it
+    ("On day one (11-30), he said")."""
     def paren(m: re.Match[str]) -> str:
         inner = m.group(0)[1:-1]
         if not _ATTRIB_DATE_RE.search(inner) or _FORWARD_CUE.search(inner):

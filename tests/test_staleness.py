@@ -407,3 +407,38 @@ def test_a_bare_date_before_its_speaker_with_a_comma_is_attribution():
 def test_a_bare_date_with_a_speaker_after_it_is_a_deadline_without_an_occasion():
     assert len(find_stale("Pending: go live (11-30), he said.", date(2026, 12, 1))) == 1
     assert len(find_stale("Avoid undue delays on rules (Phill 11-29), wait first.", date(2026, 12, 1))) == 0
+
+
+# --- day-close review fixes (12-01): shapes that hid a real deadline ---
+_T = date(2026, 12, 1)
+
+
+@pytest.mark.parametrize("line", [
+    "Pay the invoice in full (11-24), he said. Pending.",
+    "Waiting on the client (11-24), he said.",
+    "Deploy at once (11-24), Phill wrote, still pending",
+    "Pending: wait in (11-30), he said.",
+])
+def test_a_preposition_mid_sentence_is_no_occasion_frame(line):
+    assert len(find_stale(line, _T)) == 1
+
+
+@pytest.mark.parametrize("line", [
+    "pending: audit due 11-15 year-end close",
+    "pending: check 11-24 week of audit",
+    "pending: follow up 11-20 hour",
+])
+def test_a_date_before_a_singular_or_hyphenated_noun_is_a_date(line):
+    assert len(find_stale(line, _T)) == 1
+
+
+def test_a_plural_count_noun_still_makes_a_range_a_count():
+    assert find_stale("pending: 10-12 people", _T) == []
+
+
+def test_a_time_range_is_no_date():
+    assert find_stale("Meeting 10-12:30, ask Alice", _T) == []
+
+
+def test_open_ended_inside_backticks_does_not_close_an_extension():
+    assert len(find_stale("lease extended 11-26, marker literally `open-ended`, check again", _T)) == 1

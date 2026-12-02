@@ -288,6 +288,7 @@ def latest_date(clause: str, today: date) -> date | None:
 # The one first name the reader knows as a speaker: the memory file it was built for is written about one person.
 # Any other name in "(Alex 11-29)" is not an attribution here and the line is listed (fail-closed).
 # A caller-supplied list of speakers is the real fix (a public-API design call, not built).
+# Lowercase and never empty: _ATTRIB_WORDS compares lowercased words, and an empty list would make _SAID_AFTER match a bare speech verb.
 _SPEAKER_NAMES = ("phill",)
 _ATTRIB_WORDS = frozenset({*_SPEAKER_NAMES, "his", "her", "their", "per", "see", "standing", "ruling"})
 _ATTRIB_DATE_RE = re.compile(_ANY_DATE)

@@ -222,7 +222,7 @@ def _dates(clause: str, today: date) -> list[date]:
 
 def _open_end_marks(text: str) -> list[int]:
     """The start of every open-end marker in ``text`` that is not negated just before it."""
-    text = re.sub(r"`[^`\n]*`", lambda b: " " * len(b.group(0)), text)  # same length: offsets stay
+    text = re.sub(r"(`+)[^`\n]+?\1", lambda b: "_" * len(b.group(0)), text)  # same length, no gap: offsets stay, a negation cannot span a span
     return [
         m.start() for m in _OPEN_ENDED.finditer(text)
         if not _NEGATED_BEFORE.search(text[max(0, m.start() - 200): m.start()])
@@ -291,7 +291,7 @@ _ATTRIB_DATE_RE = re.compile(_ANY_DATE)
 # speaker right after it: "On day one (11-30), he said"
 _SAID_AFTER = re.compile(r"[ \t]*,?[ \t]+(?:he|she|they|phill)[ \t]+(?:said|ruled|wrote)\b", re.I)
 _OCCASION_BEFORE = re.compile(
-    r"(?:^[ \t]*(?:[-*][ \t]+)?|[.;:!?][ \t]+)(?:On|During)[ \t]+[^();.?!\n]{1,50}$", re.M
+    r"(?:^[ \t]*(?:[-*+>][ \t]+)*|[.;:!?][ \t]+)(?:On|During)[ \t]+[^();:.?!\n]{1,50}\Z", re.M
 )
 _CUE_BEFORE_REACH = 20  # characters before "(" searched for a deadline word ("due (Phill 11-24)")
 

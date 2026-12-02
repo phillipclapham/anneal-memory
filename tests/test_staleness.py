@@ -442,3 +442,19 @@ def test_a_time_range_is_no_date():
 
 def test_open_ended_inside_backticks_does_not_close_an_extension():
     assert len(find_stale("lease extended 11-26, marker literally `open-ended`, check again", _T)) == 1
+
+
+@pytest.mark.parametrize("line", [
+    "On billing: waiting on the client (11-24), he said.",
+    "lease extended 11-26, marker literally ``open-ended``, check again",
+])
+def test_round_two_edges_stay_listed(line):
+    assert len(find_stale(line, _T)) == 1
+
+
+def test_a_quoted_bullet_opens_an_occasion_frame():
+    assert find_stale("> On day one (11-24), he said it remains pending.", _T) == []
+
+
+def test_a_code_span_between_a_negation_and_open_ended_does_not_negate_it():
+    assert find_stale("lease extended 11-26, not `temporary` but open-ended, still pending", _T) == []

@@ -6,12 +6,12 @@
     "url": "https://github.com/phillipclapham/anneal-memory",
     "source": "github"
   },
-  "version": "4.0.5",
+  "version": "4.0.6.dev0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "anneal-memory",
-      "version": "4.0.5",
+      "version": "4.0.6.dev0",
       "transport": {
         "type": "stdio"
       },

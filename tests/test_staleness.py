@@ -457,7 +457,7 @@ def test_a_quoted_bullet_opens_an_occasion_frame():
 
 
 def test_a_code_span_counts_as_one_word_toward_a_negations_reach():
-    # "not `x` open-ended" reads exactly as "not x open-ended" (the span is one word, never a free gap); a second word is past the reach
+    # "not `x` open-ended" reads exactly as "not x open-ended": the span is one word, so with one word between them the negation reaches the marker and the date stays listed; two words between them are past the reach (the line below is not listed)
     span = find_stale("lease extended 11-26, not `x` open-ended, check", _T)
     plain = find_stale("lease extended 11-26, not x open-ended, check", _T)
     assert [d.date for d in span] == [d.date for d in plain] != []

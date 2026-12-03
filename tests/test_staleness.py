@@ -458,3 +458,24 @@ def test_a_quoted_bullet_opens_an_occasion_frame():
 
 def test_a_code_span_between_a_negation_and_open_ended_does_not_negate_it():
     assert find_stale("lease extended 11-26, not `temporary` but open-ended, still pending", _T) == []
+
+
+@pytest.mark.parametrize("sep", ["·", "|"])
+def test_an_occasion_frame_does_not_cross_a_clause_separator(sep):
+    line = f"On Monday {sep} client still waiting on invoice copy (11-24), he said"
+    assert len(find_stale(line, _T)) == 1
+
+
+@pytest.mark.parametrize("line", [
+    "lease extended 11-26, `x`open-ended, still pending",
+    "lease extended 11-26, open-ended`x`, still pending",
+])
+def test_a_marker_touching_a_code_span_still_counts(line):
+    assert find_stale(line, _T) == []
+
+
+def test_a_long_backtick_run_is_linear():
+    import time
+    t0 = time.monotonic()
+    find_stale("lease extended 11-26, " + "`" * 4000 + " open-ended", _T)
+    assert time.monotonic() - t0 < 1.0

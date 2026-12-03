@@ -222,7 +222,10 @@ def _dates(clause: str, today: date) -> list[date]:
 
 def _open_end_marks(text: str) -> list[int]:
     """The start of every open-end marker in ``text`` that is not negated just before it."""
-    text = re.sub(r"(`+)[^`\n]+?\1", lambda b: "_" * len(b.group(0)), text)  # same length, no gap: offsets stay, a negation cannot span a span
+    # A span of 1 to 4 ticks becomes one word, same length so offsets stay; the spaces at its edges keep a marker beside it a word of its own.
+    text = re.sub(
+        r"(?<!`)(`{1,4})(?!`)[^`\n]+?(?<!`)\1(?!`)", lambda b: " " + "_" * (len(b.group(0)) - 2) + " ", text
+    )
     return [
         m.start() for m in _OPEN_ENDED.finditer(text)
         if not _NEGATED_BEFORE.search(text[max(0, m.start() - 200): m.start()])
@@ -298,7 +301,7 @@ _SAID_AFTER = re.compile(
     r"[ \t]*,?[ \t]+(?:he|she|they|" + "|".join(map(re.escape, _SPEAKER_NAMES)) + r")[ \t]+(?:said|ruled|wrote)\b", re.I
 )
 _OCCASION_BEFORE = re.compile(
-    r"(?:^[ \t]*(?:[-*+>][ \t]+)*|[.;:!?][ \t]+)(?:On|During)[ \t]+[^();:.?!\n]{1,50}\Z", re.M
+    r"(?:^[ \t]*(?:[-*+>][ \t]+)*|[.;:!?][ \t]+)(?:On|During)[ \t]+[^();:.?!|·\n]{1,50}\Z", re.M
 )
 _CUE_BEFORE_REACH = 20  # characters before "(" searched for a deadline word ("due (Phill 11-24)")
 

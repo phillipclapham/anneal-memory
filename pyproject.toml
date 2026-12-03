@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "anneal-memory"
-version = "4.0.5.dev0"
+version = "4.0.5"
 description = "Memory you own for AI agents: a log of what happened, plus one file your own model rewrites a day at a time, every version kept."
 readme = "README.md"
 license = "MIT"

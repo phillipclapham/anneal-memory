@@ -4,6 +4,10 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [4.0.5] - 2026-12-03
+
+Patch release: the stale date reader's attribution, count and speaker-name rules, after three review rounds. No API changes.
+
 ### Fixed
 - **The attribution rules know one speaker name, and now say so.** `(Phill 11-29)` and `Phill said` read as attributions because the reader was built for one memory file; any other first name is listed, never hidden. The name lives in one constant (`_SPEAKER_NAMES` in `staleness.py`); a caller-supplied speaker list would be a public-API addition and is not built.
 - **The stale reader's attribution and count rules read narrower, so fewer real deadlines hide.** A bare date `(11-30), he said` is an attribution only in a frame that opens "On ..." or "During ..." (at the start of a line, bullet or quote, or right after `. `, `: `, `; `, `! ` or `? `) (4.0.4's notes listed `(11-30) he said` as never a deadline; that held only in such a clause). A count range like `10-12 people` is read as a count only before a plural count noun (`hours`, `weeks`, `years`), never before `year-end`; `10-12:30` is a time, not October 12; and `open-ended` inside backticks no longer closes an `extended` date.

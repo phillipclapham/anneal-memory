@@ -215,6 +215,10 @@ For Claude Code, Codex or Gemini CLI rather than a Python framework. These are r
 
 After upgrading the package, run `anneal-memory migrate check`. It proposes edits to your instructions so they do not drift from the package (it never edits your files). Then `anneal-memory migrate ack`.
 
+## Builders: start here
+
+The memory file is half of a working harness. [flow-core](https://github.com/phillipclapham/flow-core) is a reference harness built on anneal-memory for Claude Code: memory, lessons, a question band and orient, as an MCP server plus hooks. It is a worked example to read and borrow from, not a product. Start there if you are wiring anneal-memory into your own agent setup.
+
 ## Updated facts: supersession and state keys
 
 When a fact changes, the new episode can say which episode it replaces, and recall stops serving the old one. Nothing is deleted. The old episode stays in the store and in exports, and `include_superseded=True` (CLI `--include-superseded`) shows it, marked with what replaced it.

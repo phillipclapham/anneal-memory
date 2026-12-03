@@ -1,6 +1,6 @@
 """anneal-memory: Memory you own for AI agents: a log of what happened, plus one file your own model rewrites a day at a time, every version kept."""
 
-__version__ = "4.0.5.dev0"
+__version__ = "4.0.5"
 
 from .store import (
     AnnealMemoryError,

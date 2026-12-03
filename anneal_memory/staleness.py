@@ -34,7 +34,7 @@ cannot place:
   that ends in a colon (``**SOURCING RULE (08-21):**``) is a since-date, so a deadline
   written that way is not reported unless the parentheses hold a forward cue (``(due 11-24)``);
 * a parenthesis that holds only a date and attribution words (``(Phill 11-29 22:38)``, ``(see Standing, 11-29)``),
-  or a bare date in a clause that opens "On ..." or "During ..." and is followed at once by its speaker (``On day one (11-30), he said``), says who ruled when and is no deadline;
+  or a bare date in a frame that opens "On ..." or "During ..." (at the start of a line, bullet or quote, or right after ". ", ": ", "; ", "! " or "? ") and is followed at once by its speaker (``On day one (11-30), he said``), says who ruled when and is no deadline;
   a forward cue inside it (``(due 11-24)``) keeps it;
 * text in backticks is skipped (a path like ```notes/2026-10-29-x``` names a folder).
 
@@ -295,7 +295,7 @@ def latest_date(clause: str, today: date) -> date | None:
 _SPEAKER_NAMES = ("phill",)
 _ATTRIB_WORDS = frozenset({*_SPEAKER_NAMES, "his", "her", "their", "per", "see", "standing", "ruling"})
 _ATTRIB_DATE_RE = re.compile(_ANY_DATE)
-# a bare "(11-30)" is an attribution only in a clause that opens "On ..." or "During ..." and has its
+# a bare "(11-30)" is an attribution only in a frame that opens "On ..." or "During ..." (line, bullet or quote start, or after ". ", ": ", "; ", "! ", "? ") and has its
 # speaker right after it: "On day one (11-30), he said"
 _SAID_AFTER = re.compile(
     r"[ \t]*,?[ \t]+(?:he|she|they|" + "|".join(map(re.escape, _SPEAKER_NAMES)) + r")[ \t]+(?:said|ruled|wrote)\b", re.I
@@ -309,7 +309,7 @@ _CUE_BEFORE_REACH = 20  # characters before "(" searched for a deadline word ("d
 def _unattribute(text: str) -> str:
     """``text`` with the parentheses that hold a date and only attribution words blanked. A forward cue
     inside ("(due 11-24)") or just before the parenthesis ("due (Phill 11-24)") keeps it; a bare date counts only
-    in a clause that opens "On ..." or "During ..." with its speaker and a speech verb right after it
+    in a frame that opens "On ..." or "During ..." (see _OCCASION_BEFORE) with its speaker and a speech verb right after it
     ("On day one (11-30), he said")."""
     def paren(m: re.Match[str]) -> str:
         inner = m.group(0)[1:-1]

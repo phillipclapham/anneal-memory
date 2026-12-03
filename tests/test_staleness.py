@@ -456,7 +456,11 @@ def test_a_quoted_bullet_opens_an_occasion_frame():
     assert find_stale("> On day one (11-24), he said it remains pending.", _T) == []
 
 
-def test_a_code_span_between_a_negation_and_open_ended_does_not_negate_it():
+def test_a_code_span_counts_as_one_word_toward_a_negations_reach():
+    # "not `x` open-ended" reads exactly as "not x open-ended" (the span is one word, never a free gap); a second word is past the reach
+    span = find_stale("lease extended 11-26, not `x` open-ended, check", _T)
+    plain = find_stale("lease extended 11-26, not x open-ended, check", _T)
+    assert [d.date for d in span] == [d.date for d in plain] != []
     assert find_stale("lease extended 11-26, not `temporary` but open-ended, still pending", _T) == []
 
 

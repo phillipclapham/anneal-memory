@@ -891,10 +891,22 @@ def verify_integrity(path: str | Path) -> tuple[bool, list[str]]:
 
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as e:
+    # ValueError: bad JSON, non-UTF-8 bytes, an integer past the digit limit (3.11+);
+    # RecursionError: JSON nested past the recursion limit
+    except (ValueError, RecursionError, OSError) as e:
         return False, [f"Failed to read integrity file: {e}"]
 
+    if not isinstance(data, dict):
+        return False, [
+            "Failed to read integrity file: top level is "
+            f"{type(data).__name__}, expected an object"
+        ]
     stored_hashes = data.get("tools", {})
+    if not isinstance(stored_hashes, dict):
+        return False, [
+            "Failed to read integrity file: 'tools' is "
+            f"{type(stored_hashes).__name__}, expected an object"
+        ]
 
     for tool in TOOLS:
         name = tool["name"]

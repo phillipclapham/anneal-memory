@@ -171,6 +171,41 @@ class TestVerifyIntegrity:
         assert len(issues) == 1
         assert "Failed to read" in issues[0]
 
+    def test_top_level_list_fails_cleanly(self, tmp_path):
+        path = tmp_path / "integrity.json"
+        path.write_text(json.dumps([1, 2, 3]))
+        valid, issues = verify_integrity(path)
+        assert valid is False
+        assert len(issues) == 1
+        assert "Failed to read" in issues[0]
+
+    def test_non_dict_tools_fails_cleanly(self, tmp_path):
+        path = tmp_path / "integrity.json"
+        path.write_text(json.dumps({"version": 1, "tools": ["record"]}))
+        valid, issues = verify_integrity(path)
+        assert valid is False
+        assert len(issues) == 1
+        assert "Failed to read" in issues[0]
+
+    def test_non_utf8_fails_cleanly(self, tmp_path):
+        path = tmp_path / "integrity.json"
+        path.write_bytes(b'{"tools": {"record": "\xff\xfe"}}')
+        valid, issues = verify_integrity(path)
+        assert valid is False and "Failed to read" in issues[0]
+
+    def test_deeply_nested_json_fails_cleanly(self, tmp_path):
+        path = tmp_path / "integrity.json"
+        path.write_text("[" * 200_000)
+        valid, issues = verify_integrity(path)
+        assert valid is False and "recursion" in issues[0].lower()
+
+    def test_non_string_hash_values_are_mismatches_not_crashes(self, tmp_path):
+        path = tmp_path / "integrity.json"
+        path.write_text(json.dumps({"tools": {"record": 123, "status": {"a": 1}, "recall": True}}))
+        valid, issues = verify_integrity(path)
+        assert valid is False
+        assert any("record" in i and "mismatch" in i for i in issues)
+
     def test_tampered_hash_detected(self, tmp_path):
         path = tmp_path / "integrity.json"
         generate_integrity_file(path)

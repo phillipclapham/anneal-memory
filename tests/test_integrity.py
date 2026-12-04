@@ -1,6 +1,8 @@
 """Tests for anneal_memory.integrity — tool description integrity verification."""
 
 import json
+import sys
+
 import pytest
 from pathlib import Path
 
@@ -191,20 +193,36 @@ class TestVerifyIntegrity:
         path = tmp_path / "integrity.json"
         path.write_bytes(b'{"tools": {"record": "\xff\xfe"}}')
         valid, issues = verify_integrity(path)
-        assert valid is False and "Failed to read" in issues[0]
+        assert valid is False
+        assert len(issues) == 1
+        assert "Failed to read" in issues[0]
 
     def test_deeply_nested_json_fails_cleanly(self, tmp_path):
         path = tmp_path / "integrity.json"
         path.write_text("[" * 200_000)
         valid, issues = verify_integrity(path)
-        assert valid is False and "recursion" in issues[0].lower()
+        assert valid is False
+        assert len(issues) == 1
+        assert "Failed to read" in issues[0]
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 11), reason="integer digit limit exists from 3.11"
+    )
+    def test_integer_past_digit_limit_fails_cleanly(self, tmp_path):
+        path = tmp_path / "integrity.json"
+        path.write_text('{"tools": {"record": ' + "9" * 10_000 + "}}")
+        valid, issues = verify_integrity(path)
+        assert valid is False
+        assert len(issues) == 1
+        assert "Failed to read" in issues[0]
 
     def test_non_string_hash_values_are_mismatches_not_crashes(self, tmp_path):
         path = tmp_path / "integrity.json"
         path.write_text(json.dumps({"tools": {"record": 123, "status": {"a": 1}, "recall": True}}))
         valid, issues = verify_integrity(path)
         assert valid is False
-        assert any("record" in i and "mismatch" in i for i in issues)
+        for name in ("record", "status", "recall"):
+            assert any(name in i and "mismatch" in i for i in issues), name
 
     def test_tampered_hash_detected(self, tmp_path):
         path = tmp_path / "integrity.json"

@@ -4,6 +4,9 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+- **`verify_integrity` fails cleanly on a damaged integrity file.** A top level that is not an object, a `tools` value that is not an object, non-UTF-8 bytes, JSON nested past the recursion limit and an integer past the digit limit each return `(False, ["Failed to read integrity file: ..."])` instead of raising.
+
 ## [4.0.5] - 2026-12-03
 
 Patch release: the stale date reader's attribution, count and speaker-name rules, after three review rounds. No API changes.

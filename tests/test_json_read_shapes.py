@@ -67,7 +67,7 @@ def test_stdio_non_object_line_is_invalid_request_not_parse_error(tmp_path: Path
     ):
         server.run()
     lines = [json.loads(x) for x in out.getvalue().splitlines()]
-    assert [l["error"]["code"] for l in lines[:3]] == [-32600, -32600, -32700]
+    assert [ln["error"]["code"] for ln in lines[:3]] == [-32600, -32600, -32700]
     assert lines[3]["id"] == 1
 
 
@@ -88,7 +88,9 @@ def test_stdio_unhashable_method_does_not_end_the_server(tmp_path: Path, method:
 def test_load_meta_sidecar_odd_json_reads_as_defaults(tmp_path: Path, body: str) -> None:
     store = Store(str(tmp_path / "m.db"))
     store.meta_path.write_text(body)
-    assert store.load_meta() == store.load_meta()  # does not raise
+    fresh = Store(str(tmp_path / "fresh.db"))
+    assert store.load_meta() == fresh.load_meta()  # the defaults, not a raise
+    fresh.close()
     store.close()
 
 
@@ -110,12 +112,10 @@ def test_cli_import_nested_wrong_shape_has_no_traceback(
     db = str(tmp_path / "m.db")
     Store(db).close()
     args = Namespace(db=db, project_name="Agent", json=False, path=str(f))
-    try:
+    with pytest.raises(SystemExit) as exc:
         cmd_import(args)
-    except SystemExit as exc:
-        assert exc.code == 1
-    err = capsys.readouterr().err
-    assert "Traceback" not in err
+    assert exc.value.code == 1
+    assert capsys.readouterr().err.startswith("Error:")
 
 
 def test_cli_import_a_directory_is_a_clean_error(
@@ -128,3 +128,19 @@ def test_cli_import_a_directory_is_a_clean_error(
         cmd_import(args)
     assert exc.value.code == 1
     assert capsys.readouterr().err.startswith("Error:")
+
+
+def test_stdio_unhashable_method_without_id_is_still_answered(tmp_path: Path) -> None:
+    server = Server(Store(str(tmp_path / "s.db")))
+    out = io.StringIO()
+    with patch("sys.stdin", io.StringIO('{"jsonrpc": "2.0", "method": []}\n')), patch("sys.stdout", out):
+        server.run()
+    reply = json.loads(out.getvalue())
+    assert reply["id"] is None and reply["error"]["code"] == -32600
+
+
+@pytest.mark.parametrize("version", ["\u00b2", "9" * 4400])
+def test_migration_version_parse_survives_odd_digits(version: str) -> None:
+    from anneal_memory.migration import _version_tuple  # noqa: PLC0415
+
+    _version_tuple(version)  # does not raise

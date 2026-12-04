@@ -9702,9 +9702,9 @@ class Store:
             return None
         try:
             data = json.loads(latest["meta_json"])
-        except (TypeError, ValueError):
+            return json.dumps(data, sort_keys=True) if isinstance(data, dict) else None
+        except (TypeError, ValueError, RecursionError):
             return None
-        return json.dumps(data, sort_keys=True) if isinstance(data, dict) else None
 
     def _seed_identity_from_files(self) -> None:
         """Generation 2 -> 3: version 1 from the continuity file and its meta
@@ -10168,7 +10168,7 @@ class Store:
         if latest is not None:
             try:
                 data = json.loads(latest["meta_json"]) if latest["meta_json"] else None
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 data = None
             if not isinstance(data, dict):
                 return defaults

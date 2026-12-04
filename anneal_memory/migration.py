@@ -601,13 +601,16 @@ def _version_tuple(version: str) -> tuple[int, ...]:
     for chunk in version.strip().split("."):
         digits = ""
         for ch in chunk:
-            if ch.isdigit():
+            if ch in "0123456789":  # ASCII only: int("\u00b2") raises
                 digits += ch
             else:
                 break
         if not digits:
             break
-        parts.append(int(digits))
+        try:
+            parts.append(int(digits))
+        except ValueError:  # past the interpreter's int digit limit
+            break
         if len(digits) != len(chunk):
             # A partially-numeric chunk ("7rc1", "7+ubuntu") is a pre-release /
             # build-suffix boundary — stop the whole parse so a later dotted

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
@@ -18,17 +19,20 @@ from anneal_memory.migration import read_marker
 from anneal_memory.server import Server
 
 DEEP = "[" * 200_000
-HUGE_INT = '{"a": ' + "9" * 5000 + "}"
+_LIMIT = getattr(sys, "get_int_max_str_digits", lambda: 0)()
+# one digit past the interpreter's own limit; without a limit the case cannot fail
+HUGE_INT = '{"a": ' + "9" * (_LIMIT + 1) + "}"
+needs_limit = pytest.mark.skipif(_LIMIT == 0, reason="no int digit limit on this Python")
 
 
-@pytest.mark.parametrize("body", [DEEP, HUGE_INT, '"x"', "[]"], ids=["deep", "huge-int", "string", "list"])
+@pytest.mark.parametrize("body", [DEEP, pytest.param(HUGE_INT, marks=needs_limit), '"x"', "[]"], ids=["deep", "huge-int", "string", "list"])
 def test_read_marker_never_raises(tmp_path: Path, body: str) -> None:
     m = tmp_path / "memory.migrate.json"
     m.write_text(body)
     assert read_marker(m) is None
 
 
-@pytest.mark.parametrize("body", [DEEP, HUGE_INT, "[1, 2]"], ids=["deep", "huge-int", "list"])
+@pytest.mark.parametrize("body", [DEEP, pytest.param(HUGE_INT, marks=needs_limit), "[1, 2]"], ids=["deep", "huge-int", "list"])
 def test_meta_sidecar_reader_refuses_cleanly(tmp_path: Path, body: str) -> None:
     p = tmp_path / "x.continuity.meta.json"
     p.write_text(body)
@@ -36,7 +40,7 @@ def test_meta_sidecar_reader_refuses_cleanly(tmp_path: Path, body: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "payload", [b"[1, 2]", b"\xff\xfe", DEEP.encode(), HUGE_INT.encode()],
+    "payload", [b"[1, 2]", b"\xff\xfe", DEEP.encode(), pytest.param(HUGE_INT.encode(), marks=needs_limit)],
     ids=["list", "non-utf8", "deep", "huge-int"],
 )
 def test_cli_import_wrong_shape_is_a_clean_error(
@@ -80,7 +84,7 @@ def test_stdio_unhashable_method_does_not_end_the_server(tmp_path: Path, method:
     assert lines[1]["id"] == 1 and "result" in lines[1]
 
 
-@pytest.mark.parametrize("body", [DEEP, HUGE_INT])
+@pytest.mark.parametrize("body", [DEEP, pytest.param(HUGE_INT, marks=needs_limit)], ids=["deep", "huge-int"])
 def test_load_meta_sidecar_odd_json_reads_as_defaults(tmp_path: Path, body: str) -> None:
     store = Store(str(tmp_path / "m.db"))
     store.meta_path.write_text(body)
@@ -94,8 +98,9 @@ def test_load_meta_sidecar_odd_json_reads_as_defaults(tmp_path: Path, body: str)
         {"anneal_memory_export": True, "format_version": "2"},
         {"anneal_memory_export": True, "episodes": 5},
         {"anneal_memory_export": True, "episodes": [1, "ab"]},
+        {"anneal_memory_export": True, "episodes": [{"content": "x", "type": "observation"}, 7]},
     ],
-    ids=["version-str", "episodes-int", "episodes-non-dict"],
+    ids=["version-str", "episodes-int", "episodes-non-dict", "good-then-bad"],
 )
 def test_cli_import_nested_wrong_shape_has_no_traceback(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], doc: dict

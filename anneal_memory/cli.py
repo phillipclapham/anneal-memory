@@ -2184,6 +2184,10 @@ def cmd_import(args: argparse.Namespace) -> None:
     if not isinstance(episodes, list):
         print("Error: 'episodes' must be a list.", file=sys.stderr)
         sys.exit(1)
+    if not all(isinstance(e, dict) for e in episodes):
+        # before the store opens: a bad entry must not follow a committed one
+        print("Error: every entry in 'episodes' must be an object.", file=sys.stderr)
+        sys.exit(1)
     if not episodes:
         if policy_exported:
             # An empty export still warns (L1 + L2), through a read-only probe of an

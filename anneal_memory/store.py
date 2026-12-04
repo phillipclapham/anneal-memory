@@ -9685,11 +9685,12 @@ class Store:
         absent or not a JSON object."""
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
+            return json.dumps(data, sort_keys=True) if isinstance(data, dict) else None
         except (OSError, ValueError, RecursionError):
             # ValueError covers a bad decode, bad JSON and the int digit limit;
-            # RecursionError is JSON nested past the recursion limit
+            # RecursionError is JSON nested past the recursion limit (dumps
+            # recurses too, so it sits inside the try)
             return None
-        return json.dumps(data, sort_keys=True) if isinstance(data, dict) else None
 
     @staticmethod
     def _projectable_meta(latest: sqlite3.Row) -> str | None:

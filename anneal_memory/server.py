@@ -97,7 +97,8 @@ def _read_message() -> dict[str, Any] | object:
 
     Returns:
         Parsed dict on success, _EOF sentinel on stdin close,
-        or a string error message on parse failure.
+        or a string error message: ``_InvalidRequest`` for a line that parsed
+        to a non-object, a plain string for a parse failure or an oversized line.
     """
     while True:
         line = sys.stdin.readline()
@@ -384,7 +385,8 @@ class Server:
             if msg is _EOF:
                 break
             if isinstance(msg, str):
-                # Parse error — respond per JSON-RPC spec and continue
+                # An error string: -32600 for a parsed non-object, else -32700
+                # (JSON-RPC spec); respond and continue
                 code = _INVALID_REQUEST if isinstance(msg, _InvalidRequest) else _PARSE_ERROR
                 _write_message(_error_response(None, code, msg))
                 continue
@@ -402,6 +404,14 @@ class Server:
                 )
             method = msg.get("method", "")
             msg_id = msg.get("id")
+            if not isinstance(method, str):
+                # An unhashable method (``[]``, ``{}``) would raise out of the
+                # handler lookup below and end the server
+                if msg_id is not None:
+                    _write_message(
+                        _error_response(msg_id, _INVALID_REQUEST, "Invalid request: method must be a string")
+                    )
+                continue
 
             # Notifications (no id) don't get responses
             if msg_id is None:

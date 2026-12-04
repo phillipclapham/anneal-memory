@@ -2153,6 +2153,9 @@ def cmd_import(args: argparse.Namespace) -> None:
 
     try:
         data = json.loads(import_path.read_text(encoding="utf-8"))
+    except OSError as e:
+        print(f"Error: cannot read {import_path}: {e}", file=sys.stderr)
+        sys.exit(1)
     except (ValueError, RecursionError) as e:
         # ValueError covers bad JSON, a non-UTF-8 file and the int digit limit
         print(f"Error: invalid JSON: {e}", file=sys.stderr)
@@ -2165,6 +2168,9 @@ def cmd_import(args: argparse.Namespace) -> None:
     # Check format version compatibility
     _SUPPORTED_FORMAT_VERSION = 1
     file_version = data.get("format_version", 1)
+    if not isinstance(file_version, int) or isinstance(file_version, bool):
+        print("Error: 'format_version' must be an integer.", file=sys.stderr)
+        sys.exit(1)
     if file_version > _SUPPORTED_FORMAT_VERSION:
         print(
             f"Warning: export format version {file_version} is newer than supported version "
@@ -2175,6 +2181,9 @@ def cmd_import(args: argparse.Namespace) -> None:
     policy_exported = data.get("consolidate_requires_baton") is True
 
     episodes = data.get("episodes", [])
+    if not isinstance(episodes, list):
+        print("Error: 'episodes' must be a list.", file=sys.stderr)
+        sys.exit(1)
     if not episodes:
         if policy_exported:
             # An empty export still warns (L1 + L2), through a read-only probe of an
@@ -2273,7 +2282,7 @@ def cmd_import(args: argparse.Namespace) -> None:
             except Exception as e:
                 errors += 1
                 if not args.json:
-                    print(f"  Error importing episode {ep_data.get('id', '?')}: {e}", file=sys.stderr)
+                    print(f"  Error importing episode {ep_data.get('id', '?') if isinstance(ep_data, dict) else '?'}: {e}", file=sys.stderr)
 
         if args.json:
             _print_json({"imported": imported, "skipped": skipped, "errors": errors,

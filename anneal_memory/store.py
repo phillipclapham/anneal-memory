@@ -10191,7 +10191,7 @@ class Store:
             ) from exc
         try:
             data = json.loads(raw)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # bad JSON, the int digit limit, deep nesting
             return defaults
         if not isinstance(data, dict):
             return defaults

@@ -65,3 +65,61 @@ def test_stdio_non_object_line_is_invalid_request_not_parse_error(tmp_path: Path
     lines = [json.loads(x) for x in out.getvalue().splitlines()]
     assert [l["error"]["code"] for l in lines[:3]] == [-32600, -32600, -32700]
     assert lines[3]["id"] == 1
+
+
+@pytest.mark.parametrize("method", ["[]", "{}"])
+def test_stdio_unhashable_method_does_not_end_the_server(tmp_path: Path, method: str) -> None:
+    server = Server(Store(str(tmp_path / "s.db")))
+    bad = '{"jsonrpc": "2.0", "id": 7, "method": ' + method + "}"
+    ping = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    out = io.StringIO()
+    with patch("sys.stdin", io.StringIO(bad + "\n" + ping + "\n")), patch("sys.stdout", out):
+        server.run()
+    lines = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert lines[0]["id"] == 7 and lines[0]["error"]["code"] == -32600
+    assert lines[1]["id"] == 1 and "result" in lines[1]
+
+
+@pytest.mark.parametrize("body", [DEEP, HUGE_INT])
+def test_load_meta_sidecar_odd_json_reads_as_defaults(tmp_path: Path, body: str) -> None:
+    store = Store(str(tmp_path / "m.db"))
+    store.meta_path.write_text(body)
+    assert store.load_meta() == store.load_meta()  # does not raise
+    store.close()
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        {"anneal_memory_export": True, "format_version": "2"},
+        {"anneal_memory_export": True, "episodes": 5},
+        {"anneal_memory_export": True, "episodes": [1, "ab"]},
+    ],
+    ids=["version-str", "episodes-int", "episodes-non-dict"],
+)
+def test_cli_import_nested_wrong_shape_has_no_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], doc: dict
+) -> None:
+    f = tmp_path / "in.json"
+    f.write_text(json.dumps(doc))
+    db = str(tmp_path / "m.db")
+    Store(db).close()
+    args = Namespace(db=db, project_name="Agent", json=False, path=str(f))
+    try:
+        cmd_import(args)
+    except SystemExit as exc:
+        assert exc.code == 1
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+
+
+def test_cli_import_a_directory_is_a_clean_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = str(tmp_path / "m.db")
+    Store(db).close()
+    args = Namespace(db=db, project_name="Agent", json=False, path=str(tmp_path))
+    with pytest.raises(SystemExit) as exc:
+        cmd_import(args)
+    assert exc.value.code == 1
+    assert capsys.readouterr().err.startswith("Error:")

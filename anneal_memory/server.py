@@ -88,6 +88,10 @@ _MAX_MESSAGE_SIZE = 10 * 1024 * 1024
 _EOF = object()
 
 
+class _InvalidRequest(str):
+    """A line that parsed but is not a JSON object: answered -32600, not -32700."""
+
+
 def _read_message() -> dict[str, Any] | object:
     """Read a JSON-RPC message from stdin (newline-delimited).
 
@@ -114,7 +118,9 @@ def _read_message() -> dict[str, Any] | object:
             return f"JSON parse error: {e}"
         if not isinstance(msg, dict):
             # A JSON-RPC batch or a bare value: this server answers objects only
-            return f"Invalid message: expected a JSON object, got {type(msg).__name__}"
+            return _InvalidRequest(
+                f"Invalid message: expected a JSON object, got {type(msg).__name__}"
+            )
         return msg
 
 
@@ -379,7 +385,8 @@ class Server:
                 break
             if isinstance(msg, str):
                 # Parse error — respond per JSON-RPC spec and continue
-                _write_message(_error_response(None, _PARSE_ERROR, msg))
+                code = _INVALID_REQUEST if isinstance(msg, _InvalidRequest) else _PARSE_ERROR
+                _write_message(_error_response(None, code, msg))
                 continue
 
             # After the EOF + str guards, _read_message() guarantees a

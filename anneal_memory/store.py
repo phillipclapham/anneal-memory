@@ -9685,7 +9685,9 @@ class Store:
         absent or not a JSON object."""
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        except (OSError, ValueError, RecursionError):
+            # ValueError covers a bad decode, bad JSON and the int digit limit;
+            # RecursionError is JSON nested past the recursion limit
             return None
         return json.dumps(data, sort_keys=True) if isinstance(data, dict) else None
 

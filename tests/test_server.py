@@ -1480,7 +1480,7 @@ class TestReadMessageShape:
         with patch("sys.stdin", stdin), patch("sys.stdout", output):
             server.run()
         lines = [json.loads(x) for x in output.getvalue().splitlines()]
-        assert [l["error"]["code"] for l in lines[:2]] == [-32700, -32700]
+        assert [l["error"]["code"] for l in lines[:2]] == [-32600, -32700]
         assert lines[2]["id"] == 1 and "result" in lines[2]
 
 

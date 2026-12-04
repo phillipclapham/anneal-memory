@@ -2153,11 +2153,12 @@ def cmd_import(args: argparse.Namespace) -> None:
 
     try:
         data = json.loads(import_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as e:
+    except (ValueError, RecursionError) as e:
+        # ValueError covers bad JSON, a non-UTF-8 file and the int digit limit
         print(f"Error: invalid JSON: {e}", file=sys.stderr)
         sys.exit(1)
 
-    if not data.get("anneal_memory_export"):
+    if not isinstance(data, dict) or not data.get("anneal_memory_export"):
         print("Error: file is not an anneal-memory export (missing 'anneal_memory_export' key).", file=sys.stderr)
         sys.exit(1)
 

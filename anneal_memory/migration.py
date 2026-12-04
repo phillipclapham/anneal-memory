@@ -711,7 +711,7 @@ def read_marker(marker_path: Path) -> str | None:
         return None
     try:
         data = json.loads(raw)
-    except (json.JSONDecodeError, ValueError):
+    except (ValueError, RecursionError):  # RecursionError: JSON nested past the limit
         return None
     if not isinstance(data, dict):
         return None

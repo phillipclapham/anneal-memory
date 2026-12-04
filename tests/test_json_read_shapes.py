@@ -1,0 +1,67 @@
+"""A file or line that parses badly (deep nesting, a huge integer, a wrong
+shape) is a clean refusal at each reader, never an escaping exception
+(Diogenes 12-04: the json.loads sibling sites 5221312 left unaudited)."""
+
+from __future__ import annotations
+
+import io
+import json
+from argparse import Namespace
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from anneal_memory import Store
+from anneal_memory.cli import cmd_import
+from anneal_memory.migration import read_marker
+from anneal_memory.server import Server
+
+DEEP = "[" * 200_000
+HUGE_INT = '{"a": ' + "9" * 5000 + "}"
+
+
+@pytest.mark.parametrize("body", [DEEP, HUGE_INT, '"x"', "[]"], ids=["deep", "huge-int", "string", "list"])
+def test_read_marker_never_raises(tmp_path: Path, body: str) -> None:
+    m = tmp_path / "memory.migrate.json"
+    m.write_text(body)
+    assert read_marker(m) is None
+
+
+@pytest.mark.parametrize("body", [DEEP, HUGE_INT, "[1, 2]"], ids=["deep", "huge-int", "list"])
+def test_meta_sidecar_reader_refuses_cleanly(tmp_path: Path, body: str) -> None:
+    p = tmp_path / "x.continuity.meta.json"
+    p.write_text(body)
+    assert Store._read_meta_file_json(p) is None
+
+
+@pytest.mark.parametrize(
+    "payload", [b"[1, 2]", b"\xff\xfe", DEEP.encode(), HUGE_INT.encode()],
+    ids=["list", "non-utf8", "deep", "huge-int"],
+)
+def test_cli_import_wrong_shape_is_a_clean_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], payload: bytes
+) -> None:
+    f = tmp_path / "in.json"
+    f.write_bytes(payload)
+    db = str(tmp_path / "m.db")
+    Store(db).close()
+    args = Namespace(db=db, project_name="Agent", json=False, path=str(f))
+    with pytest.raises(SystemExit) as exc:
+        cmd_import(args)
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("Error:"), err
+
+
+def test_stdio_non_object_line_is_invalid_request_not_parse_error(tmp_path: Path) -> None:
+    server = Server(Store(str(tmp_path / "s.db")))
+    ping = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    out = io.StringIO()
+    with patch("sys.stdin", io.StringIO("[1, 2]\n42\n" + DEEP + "\n" + ping + "\n")), patch(
+        "sys.stdout", out
+    ):
+        server.run()
+    lines = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert [l["error"]["code"] for l in lines[:3]] == [-32600, -32600, -32700]
+    assert lines[3]["id"] == 1

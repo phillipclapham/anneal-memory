@@ -8,6 +8,7 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 - **The MCP server no longer dies on a deeply nested line or a non-object message.** One stdin line of `[` repeated past the recursion limit raised `RecursionError` out of the read loop, and a JSON array (a batch) raised `TypeError`; both ended the server. Each now gets a JSON-RPC parse error reply and the server keeps serving.
 - **The 4.0.5 note on the speaker name overstated it.** `(Phill 11-29)` is an attribution anywhere; `Phill said` suppresses a date only inside an "On ..." or "During ..." frame such as `On day one (11-30), Phill said ...`. Elsewhere `Phill said 11-29` still lists the date.
 - **`verify_integrity` fails cleanly on a damaged integrity file.** A top level that is not an object, a `tools` value that is not an object, non-UTF-8 bytes, JSON nested past the recursion limit and an integer past the digit limit each return `(False, ["Failed to read integrity file: ..."])` instead of raising.
+- **Three more file readers and the stdio server stop leaking on odd JSON.** `migrate`'s marker reader (documented never-raises), the meta sidecar reader and `anneal-memory import` now refuse JSON nested past the recursion limit, an integer past the digit limit, and a wrong top-level shape (an import file that is a list gave a traceback, a non-UTF-8 one too) with their usual clean refusal. The stdio server answers a line that parses to a non-object with `-32600` (invalid request), as the remote server does, not `-32700` (parse error).
 
 ## [4.0.5] - 2026-12-03
 
@@ -15,7 +16,7 @@ Patch release: the stale date reader's attribution, count and speaker-name rules
 
 ### Fixed
 - **The attribution rules know one speaker name, and now say so.** `(Phill 11-29)` and `Phill said` read as attributions because the reader was built for one memory file; any other first name is listed, never hidden. The name lives in one constant (`_SPEAKER_NAMES` in `staleness.py`); a caller-supplied speaker list would be a public-API addition and is not built.
-- **The stale reader's attribution and count rules read narrower, so fewer real deadlines hide.** A bare date `(11-30), he said` is an attribution only in a frame that opens "On ..." or "During ..." (at the start of a line, bullet or quote, or right after `. `, `: `, `; `, `! ` or `? `) (4.0.4's notes listed `(11-30) he said` as never a deadline; that held only in such a clause). A count range like `10-12 people` is read as a count only before a plural count noun (`hours`, `weeks`, `years`), never before `year-end`; `10-12:30` is a time, not October 12; and `open-ended` inside backticks no longer closes an `extended` date.
+- **The stale reader's attribution and count rules read narrower, so fewer real deadlines hide.** A bare date `(11-30), he said` is an attribution only in a frame that opens "On ..." or "During ..." (at the start of a line, bullet or quote, or right after `. `, `: `, `; `, `! ` or `? `) (4.0.4's notes listed `(11-30) he said` as never a deadline; that held only in a frame like that). A count range like `10-12 people` is read as a count only before a plural count noun (`hours`, `weeks`, `years`), never before `year-end`; `10-12:30` is a time, not October 12; and `open-ended` inside backticks no longer closes an `extended` date.
 
 ## [4.0.4] - 2026-12-01
 

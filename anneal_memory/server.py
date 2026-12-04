@@ -107,9 +107,15 @@ def _read_message() -> dict[str, Any] | object:
             return f"Message too large ({len(line)} bytes, max {_MAX_MESSAGE_SIZE})"
 
         try:
-            return json.loads(line)
-        except (json.JSONDecodeError, ValueError) as e:
+            msg = json.loads(line)
+        # JSONDecodeError is a ValueError; RecursionError is JSON nested past
+        # the recursion limit (a short line of brackets reaches it)
+        except (ValueError, RecursionError) as e:
             return f"JSON parse error: {e}"
+        if not isinstance(msg, dict):
+            # A JSON-RPC batch or a bare value: this server answers objects only
+            return f"Invalid message: expected a JSON object, got {type(msg).__name__}"
+        return msg
 
 
 def _write_message(msg: dict[str, Any]) -> None:

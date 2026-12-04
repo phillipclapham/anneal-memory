@@ -217,7 +217,7 @@ After upgrading the package, run `anneal-memory migrate check`. It proposes edit
 
 ## Builders: start here
 
-The memory file is half of a working harness. [flow-core](https://github.com/phillipclapham/flow-core) is a reference harness built on anneal-memory for Claude Code: memory, lessons, a question band and orient, as an MCP server plus hooks. It is a worked example to read and borrow from, not a product. Start there if you are wiring anneal-memory into your own agent setup.
+The memory file is half of a working harness. [flow-core](https://github.com/phillipclapham/flow-core) is a reference harness built on anneal-memory for Claude Code: memory, lessons, a question band and orient, wired in through Claude Code hooks and a command-line tool. It is a worked example to read and borrow from, not a product. Start there if you are wiring anneal-memory into your own agent setup.
 
 ## Updated facts: supersession and state keys
 

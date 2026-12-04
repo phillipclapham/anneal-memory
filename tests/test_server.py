@@ -1457,6 +1457,33 @@ class TestReadMessageBombGuard:
         assert result["method"] == "ping"
 
 
+class TestReadMessageShape:
+    """A line that parses but is not a JSON object, or cannot be parsed deep enough, is an error reply, never a dead server."""
+
+    @pytest.mark.parametrize("line", ["[1, 2]", "42", '"x"', "null"])
+    def test_non_object_is_an_error_string(self, line):
+        with patch("sys.stdin", _make_stdin(line)):
+            result = _read_message()
+        assert isinstance(result, str)
+        assert "expected a JSON object" in result
+
+    def test_deeply_nested_line_is_a_parse_error(self):
+        with patch("sys.stdin", _make_stdin("[" * 200_000)):
+            result = _read_message()
+        assert isinstance(result, str)
+        assert "JSON parse error" in result
+
+    def test_run_answers_a_batch_and_keeps_serving(self, server):
+        ping = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        stdin = io.StringIO("[1, 2]\n" + "[" * 200_000 + "\n" + ping + "\n")
+        output = io.StringIO()
+        with patch("sys.stdin", stdin), patch("sys.stdout", output):
+            server.run()
+        lines = [json.loads(x) for x in output.getvalue().splitlines()]
+        assert [l["error"]["code"] for l in lines[:2]] == [-32700, -32700]
+        assert lines[2]["id"] == 1 and "result" in lines[2]
+
+
 class TestNotificationHandling:
     """Tests for MCP notification path (messages without id)."""
 

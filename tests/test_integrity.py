@@ -205,12 +205,13 @@ class TestVerifyIntegrity:
         assert len(issues) == 1
         assert "Failed to read" in issues[0]
 
-    @pytest.mark.skipif(
-        sys.version_info < (3, 11), reason="integer digit limit exists from 3.11"
-    )
     def test_integer_past_digit_limit_fails_cleanly(self, tmp_path):
+        # the limit is on 3.11+ and backported to late 3.7-3.10 patch releases
+        limit = getattr(sys, "get_int_max_str_digits", lambda: 0)()
+        if limit == 0:
+            pytest.skip("integer digit limit is absent or disabled on this Python")
         path = tmp_path / "integrity.json"
-        path.write_text('{"tools": {"record": ' + "9" * 10_000 + "}}")
+        path.write_text('{"tools": {"record": ' + "9" * (limit + 1) + "}}")
         valid, issues = verify_integrity(path)
         assert valid is False
         assert len(issues) == 1
@@ -223,6 +224,14 @@ class TestVerifyIntegrity:
         assert valid is False
         for name in ("record", "status", "recall"):
             assert any(name in i and "mismatch" in i for i in issues), name
+
+    @pytest.mark.parametrize("bad", [0, False, "", [], {}])
+    def test_falsy_non_string_hash_is_a_mismatch_not_missing(self, tmp_path, bad):
+        path = tmp_path / "integrity.json"
+        path.write_text(json.dumps({"tools": {"record": bad}}))
+        valid, issues = verify_integrity(path)
+        assert valid is False
+        assert any("'record'" in i and "mismatch" in i for i in issues)
 
     def test_tampered_hash_detected(self, tmp_path):
         path = tmp_path / "integrity.json"

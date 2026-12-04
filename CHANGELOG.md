@@ -5,6 +5,8 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 ## [Unreleased]
 
 ### Fixed
+- **The MCP server no longer dies on a deeply nested line or a non-object message.** One stdin line of `[` repeated past the recursion limit raised `RecursionError` out of the read loop, and a JSON array (a batch) raised `TypeError`; both ended the server. Each now gets a JSON-RPC parse error reply and the server keeps serving.
+- **The 4.0.5 note on the speaker name overstated it.** `(Phill 11-29)` is an attribution anywhere; `Phill said` suppresses a date only inside an "On ..." or "During ..." frame such as `On day one (11-30), Phill said ...`. Elsewhere `Phill said 11-29` still lists the date.
 - **`verify_integrity` fails cleanly on a damaged integrity file.** A top level that is not an object, a `tools` value that is not an object, non-UTF-8 bytes, JSON nested past the recursion limit and an integer past the digit limit each return `(False, ["Failed to read integrity file: ..."])` instead of raising.
 
 ## [4.0.5] - 2026-12-03

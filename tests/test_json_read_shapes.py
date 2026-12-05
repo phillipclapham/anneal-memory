@@ -131,16 +131,60 @@ def test_cli_import_a_directory_is_a_clean_error(
 
 
 def test_stdio_unhashable_method_without_id_is_still_answered(tmp_path: Path) -> None:
-    server = Server(Store(str(tmp_path / "s.db")))
+    store = Store(str(tmp_path / "s.db"))
+    server = Server(store)
     out = io.StringIO()
     with patch("sys.stdin", io.StringIO('{"jsonrpc": "2.0", "method": []}\n')), patch("sys.stdout", out):
         server.run()
     reply = json.loads(out.getvalue())
     assert reply["id"] is None and reply["error"]["code"] == -32600
+    store.close()
 
 
-@pytest.mark.parametrize("version", ["\u00b2", "9" * 4400])
-def test_migration_version_parse_survives_odd_digits(version: str) -> None:
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        ("\u00b2", ()),
+        ("\u0663.\u0664", ()),
+        pytest.param("9" * (_LIMIT + 1), (), marks=needs_limit),
+        pytest.param("1." + "9" * (_LIMIT + 1), (1,), marks=needs_limit),
+        ("4.0.6.dev0", (4, 0, 6)),
+    ],
+)
+def test_migration_version_parse_survives_odd_digits(version: str, expected: tuple) -> None:
     from anneal_memory.migration import _version_tuple  # noqa: PLC0415
 
-    _version_tuple(version)  # does not raise
+    assert _version_tuple(version) == expected
+
+
+@pytest.mark.parametrize("body", [DEEP, pytest.param(HUGE_INT, marks=needs_limit)], ids=["deep", "huge-int"])
+def test_load_meta_database_row_odd_json_reads_as_defaults(tmp_path: Path, body: str) -> None:
+    """The identity row's meta_json (not the sidecar) is what load_meta reads once a version exists."""
+    import sqlite3
+    from anneal_memory.store import register_writer_schema
+
+    from anneal_memory import EpisodeType, prepare_wrap, validated_save_continuity  # noqa: PLC0415
+
+    fresh = Store(str(tmp_path / "fresh.db"))
+    defaults = fresh.load_meta()
+    fresh.close()
+    store = Store(str(tmp_path / "m.db"))
+    store.record("first episode", EpisodeType.OBSERVATION)
+    wrap = prepare_wrap(store)
+    cont = (
+        "# Scratch \u2014 Memory (v1)\n\n## State\nx.\n\n"
+        "## Patterns\n{p:\n  thought: a | 1x (2026-10-14)\n}\n\n"
+        "## Decisions\n[decided(rationale: \"r\", on: \"2026-10-14\")] d\n\n## Context\nc.\n"
+    )
+    validated_save_continuity(store, cont, wrap_token=wrap["wrap_token"])
+    assert store.load_meta() != defaults  # the row's meta is what is read
+    conn = sqlite3.connect(str(store.path))
+    register_writer_schema(conn)
+    n = conn.execute(
+        "UPDATE identity_versions SET meta_json = ? WHERE version = "
+        "(SELECT MAX(version) FROM identity_versions)", (body,)).rowcount
+    conn.commit()
+    conn.close()
+    assert n == 1  # an identity row exists, so the database branch is the one read
+    assert store.load_meta() == defaults
+    store.close()

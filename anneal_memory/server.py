@@ -407,7 +407,7 @@ class Server:
             if not isinstance(method, str):
                 # An unhashable method (``[]``, ``{}``) would raise out of the
                 # handler lookup below and end the server
-                # an invalid request is answered even without an id (id null)
+                # a non-string method is answered even without an id (id null)
                 _write_message(
                     _error_response(msg_id, _INVALID_REQUEST, "Invalid request: method must be a string")
                 )

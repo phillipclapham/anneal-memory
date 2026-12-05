@@ -596,6 +596,9 @@ def _version_tuple(version: str) -> tuple[int, ...]:
     ``"0.4.7+ubuntu.1"`` -> ``(0, 4, 7)``, ``"0.5"`` -> ``(0, 5)``. A version
     that starts non-numeric (``""``, ``"garbage"``, ``"v1.2"``) yields ``()``
     (sorts before every real version), so it degrades rather than raising.
+    Only ASCII digits count (a Unicode digit such as ``"\u00b2"`` or ``"\u0663"``
+    stops the parse), and a chunk past the interpreter's int digit limit stops
+    it without being added, so ``"1.<4400 nines>"`` -> ``(1,)``.
     """
     parts: list[int] = []
     for chunk in version.strip().split("."):

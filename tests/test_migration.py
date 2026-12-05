@@ -583,3 +583,13 @@ def test_durable_facts_entry_keyed_at_0_9_27() -> None:
                    "set_section_schema", "pending change"):
         assert phrase in entry["summary"], phrase
     assert "prepare_wrap" in entry["suggested_edit"]
+
+
+@pytest.mark.parametrize("digit", ["²", "٣"])
+def test_ack_key_final_release_test_is_ascii(digit: str) -> None:
+    # A Unicode digit is not a release number: it ranks as a pre-release, like "x"
+    assert _ack_key("4.0.5" + digit) == _ack_key("4.0.5x")
+    assert _ack_key("4.0.5" + digit) != _ack_key("4.0.5")
+    assert _ack_key("4.0.5.post" + digit) == _ack_key("4.0.5.postx")
+    assert pending_migrations("4.0.0" + digit, current_version="4.0.5") == pending_migrations(
+        "4.0.0x", current_version="4.0.5")

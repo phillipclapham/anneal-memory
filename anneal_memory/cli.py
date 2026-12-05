@@ -2185,7 +2185,8 @@ def cmd_import(args: argparse.Namespace) -> None:
         print("Error: 'episodes' must be a list.", file=sys.stderr)
         sys.exit(1)
     if not all(isinstance(e, dict) for e in episodes):
-        # before the store opens: a bad entry must not follow a committed one
+        # a non-object entry is refused before the store opens; any other bad
+        # entry is counted in `errors` per episode, after earlier ones committed
         print("Error: every entry in 'episodes' must be an object.", file=sys.stderr)
         sys.exit(1)
     if not episodes:

@@ -101,15 +101,31 @@ def _read_message() -> dict[str, Any] | object:
         to a non-object, a plain string for a parse failure or an oversized line.
     """
     while True:
-        line = sys.stdin.readline()
-        if not line:
-            return _EOF
+        # Read bytes and decode one line at a time: a text-mode readline decodes
+        # a whole buffered chunk, so one invalid byte would end the server and
+        # lose the reply to a good line read in the same chunk. A stdin without
+        # a byte layer (a StringIO in tests) is already decoded.
+        raw_stream = getattr(sys.stdin, "buffer", None)
+        if raw_stream is not None:
+            raw = raw_stream.readline()
+            if not raw:
+                return _EOF
+            size = len(raw.strip())  # the stripped line, as the text path counts it
+            try:
+                line = raw.decode("utf-8")
+            except UnicodeDecodeError as e:
+                return f"JSON parse error: line is not valid UTF-8: {e}"
+        else:
+            line = sys.stdin.readline()
+            if not line:
+                return _EOF
+            size = len(line.strip())
         line = line.strip()
         if not line:
             continue  # Skip blank lines
 
-        if len(line) > _MAX_MESSAGE_SIZE:
-            return f"Message too large ({len(line)} bytes, max {_MAX_MESSAGE_SIZE})"
+        if size > _MAX_MESSAGE_SIZE:
+            return f"Message too large ({size} bytes, max {_MAX_MESSAGE_SIZE})"
 
         try:
             msg = json.loads(line)

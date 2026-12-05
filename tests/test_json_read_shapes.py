@@ -188,3 +188,35 @@ def test_load_meta_database_row_odd_json_reads_as_defaults(tmp_path: Path, body:
     assert n == 1  # an identity row exists, so the database branch is the one read
     assert store.load_meta() == defaults
     store.close()
+
+
+def test_stdio_invalid_utf8_line_costs_only_itself(tmp_path: Path) -> None:
+    """A real subprocess on a byte pipe: a text-mode readline decoded the whole
+    chunk, so one 0xFF byte ended the server and lost the earlier good reply."""
+    import subprocess
+
+    ping = lambda i: json.dumps({"jsonrpc": "2.0", "id": i, "method": "ping"}).encode()
+    stdin = ping(1) + b"\n\xff\n" + ping(2) + b"\n"
+    proc = subprocess.run(
+        [sys.executable, "-m", "anneal_memory.server", "--db", str(tmp_path / "m.db"),
+         "--no-audit", "--skip-integrity"],
+        input=stdin, capture_output=True, timeout=60,
+        cwd=Path(__file__).resolve().parent.parent,
+    )
+    lines = [json.loads(x) for x in proc.stdout.decode().splitlines()]
+    assert proc.returncode == 0, proc.stderr.decode()[-500:]
+    assert lines[0]["id"] == 1 and "result" in lines[0]
+    assert lines[1]["error"]["code"] == -32700
+    assert lines[2]["id"] == 2 and "result" in lines[2]
+
+
+@pytest.mark.parametrize("extra,ok", [(0, True), (1, False)])
+def test_stdio_size_limit_counts_stripped_bytes(extra: int, ok: bool) -> None:
+    from anneal_memory.server import _MAX_MESSAGE_SIZE, _read_message
+
+    head = b'{"jsonrpc": "2.0", "method": "ping", "pad": "'
+    body = head + b"a" * (_MAX_MESSAGE_SIZE - len(head) - 2 + extra) + b'"}'
+    assert len(body) == _MAX_MESSAGE_SIZE + extra
+    with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(body + b"\r\n"), encoding="utf-8")):
+        got = _read_message()
+    assert isinstance(got, dict) if ok else "too large" in str(got)

@@ -622,7 +622,7 @@ def _version_tuple(version: str) -> tuple[int, ...]:
     return tuple(parts)
 
 
-_POST_OR_LOCAL = re.compile(r"(?:\.post\d+)?(?:\+[0-9A-Za-z]+(?:[._-][0-9A-Za-z]+)*)?$")
+_POST_OR_LOCAL = re.compile(r"(?:\.post[0-9]+)?(?:\+[0-9A-Za-z]+(?:[._-][0-9A-Za-z]+)*)?$")
 
 
 def _ack_key(version: str) -> tuple[tuple[int, ...], int]:
@@ -635,7 +635,9 @@ def _ack_key(version: str) -> tuple[tuple[int, ...], int]:
     suffix is the release itself.
     """
     core = _POST_OR_LOCAL.sub("", version.strip())
-    final = bool(core) and core.replace(".", "").isdigit()
+    digits = core.replace(".", "")
+    # ASCII only, as _version_tuple: str.isdigit() accepts "²" and "٣"
+    final = bool(digits) and digits.isascii() and digits.isdigit()
     return (_version_tuple(version), 1 if final else 0)
 
 

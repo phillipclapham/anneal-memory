@@ -1524,6 +1524,7 @@ class TestNotificationHandling:
         replies = [json.loads(line) for line in output.getvalue().splitlines()]
         assert [r["id"] for r in replies] == [None, None, 7]
         assert replies[0]["error"]["code"] == -32600
+        assert replies[1]["error"]["code"] == -32600
         assert store.status().total_episodes == 0
 
 

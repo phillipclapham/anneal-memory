@@ -4507,11 +4507,24 @@ def test_deeply_nested_metadata_prints_on_one_line(tmp_path, depth, command):
     run = subprocess.run(
         [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), *args],
         capture_output=True, text=True, timeout=60,
+        # Run against this checkout, not an installed copy of the package.
+        cwd=Path(__file__).resolve().parent.parent,
     )
     assert run.returncode == 0, run.stderr[-500:]
     text = out.read_text(encoding="utf-8") if command[-1] == "--output" else run.stdout
     assert len(text.strip().splitlines()) == 1
     assert "[" * depth in text
+
+
+def test_indent_boundary_is_more_than_100_containers():
+    """100 nested containers stay indented; 101 go on one line."""
+    def nest(n):
+        value: list = []
+        for _ in range(n - 1):
+            value = [value]
+        return value
+    assert _json_text(nest(100)).count("\n") > 0
+    assert _json_text(nest(101)).count("\n") == 0
 
 
 def test_shallow_json_output_stays_indented():

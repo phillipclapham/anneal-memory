@@ -175,9 +175,44 @@ def parse_duration(value: str) -> str:
 
 # -- Output formatting --
 
+# Output nested deeper than this is written on one line. Indenting it raises
+# RecursionError on Python 3.12 and grows with the square of the depth, and
+# episode metadata an agent recorded can be nested that deep.
+_MAX_INDENT_DEPTH = 100
+
+
+def _nested_past(data: Any, limit: int) -> bool:
+    """True when ``data`` holds containers nested more than ``limit`` deep.
+    Walks with its own stack of iterators: a recursive walk would fail on the
+    input it is looking for, and the stack holds one entry per level, not per
+    item."""
+    stack = [iter((data,))]
+    while stack:
+        for value in stack[-1]:
+            if isinstance(value, dict):
+                children: Any = value.values()
+            elif isinstance(value, (list, tuple)):
+                children = value
+            else:
+                continue
+            if len(stack) > limit:
+                return True
+            stack.append(iter(children))
+            break
+        else:
+            stack.pop()
+    return False
+
+
+def _json_text(data: Any) -> str:
+    """``data`` as the CLI prints it: indented, or on one line when too deep."""
+    indent = None if _nested_past(data, _MAX_INDENT_DEPTH) else 2
+    return json.dumps(data, indent=indent, default=str)
+
+
 def _print_json(data: Any) -> None:
     """Print JSON to stdout."""
-    print(json.dumps(data, indent=2, default=str))
+    print(_json_text(data))
 
 
 def _format_timestamp(ts: str | None) -> str:
@@ -2076,7 +2111,7 @@ def cmd_export(args: argparse.Namespace) -> None:
             }
             if args.output:
                 out = Path(args.output)
-                _write_text_no_clobber(json.dumps(export_data, indent=2, default=str), out)
+                _write_text_no_clobber(_json_text(export_data), out)
                 if args.json:
                     _print_json({"format": "json", "path": str(out), "episodes": len(episodes)})
                 else:

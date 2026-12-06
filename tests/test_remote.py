@@ -557,3 +557,15 @@ def test_a_request_id_too_long_to_echo_is_refused(served):
     fits = "i" * (remote.MAX_ID_BYTES - 2)
     _s, r = call(f"/mcp/{a}", {**_tool("read_continuity"), "id": fits})
     assert r["id"] == fits and "remote test state" in _text(r)
+
+
+def test_null_id_is_refused_and_not_run(served_outbox):
+    call, a, _b, _t, tmp_path = served_outbox
+    msg = _tool("capture", {"content": "never queued", "episode_type": "observation"})
+    msg["id"] = None
+    status, reply = call("/mcp", msg, f"Bearer {a}")
+    assert status == 200
+    assert reply["id"] is None
+    assert reply["error"]["code"] == -32600
+    outbox = tmp_path / "outbox" / "outbox.jsonl"
+    assert not outbox.exists() or not outbox.read_text()

@@ -429,9 +429,20 @@ class Server:
                 )
                 continue
 
-            # Notifications (no id) don't get responses
-            if msg_id is None:
+            # Notifications (no "id" member) don't get responses
+            if "id" not in msg:
                 logger.debug("Notification: %s", method)
+                continue
+            if msg_id is None:
+                # An explicit "id": null is not a notification (JSON-RPC 2.0
+                # section 4.1: a Notification is a Request "without an id
+                # member"), and MCP forbids it ("the ID MUST NOT be null"):
+                # refuse it without running it. A message with no "method" but
+                # a "result" or "error" is a response, and is not answered.
+                if "method" in msg or not ("result" in msg or "error" in msg):
+                    _write_message(
+                        _error_response(None, _INVALID_REQUEST, "Invalid request: id must not be null")
+                    )
                 continue
 
             handler = self._handlers.get(method)

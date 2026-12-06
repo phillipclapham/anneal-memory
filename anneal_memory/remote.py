@@ -921,6 +921,9 @@ class RemoteSession:
             return _rpc_error(msg_id if "id" in msg else None, -32600, "Invalid request")
         if "id" not in msg:
             return None
+        if msg_id is None:
+            # MCP forbids a null request id; the stdio server refuses it too.
+            return _rpc_error(None, -32600, "Invalid request: id must not be null")
         params = msg.get("params") or {}
         if not isinstance(params, dict):
             return _rpc_error(msg_id, -32602, "params must be an object")

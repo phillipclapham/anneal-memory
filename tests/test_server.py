@@ -1503,6 +1503,29 @@ class TestNotificationHandling:
         # No output should have been written for the notification
         assert output.getvalue() == ""
 
+    def test_null_id_is_refused_not_dropped(self, server, store):
+        """``"id": null`` is not a notification: refused with -32600, the call
+        not run. A response carrying a null id gets no answer."""
+        lines = [
+            {"jsonrpc": "2.0", "id": None, "method": "tools/call", "params": {
+                "name": "record",
+                "arguments": {"content": "never stored", "episode_type": "observation"}}},
+            {"jsonrpc": "2.0", "id": None, "result": {}},
+            {"jsonrpc": "2.0", "id": None},
+            {"jsonrpc": "2.0", "id": 7, "method": "ping"},
+        ]
+        mock_stdin = io.StringIO("".join(json.dumps(m) + "\n" for m in lines))
+        output = io.StringIO()
+
+        with patch("sys.stdin", mock_stdin):
+            with patch("sys.stdout", output):
+                server.run()
+
+        replies = [json.loads(line) for line in output.getvalue().splitlines()]
+        assert [r["id"] for r in replies] == [None, None, 7]
+        assert replies[0]["error"]["code"] == -32600
+        assert store.status().total_episodes == 0
+
 
 # -- Spore tools (prospective-intention layer) --
 

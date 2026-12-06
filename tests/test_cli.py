@@ -22,6 +22,7 @@ import pytest
 
 from anneal_memory import Store, __version__
 from anneal_memory.cli import (
+    _json_text,
     _open_store,
     build_parser,
     cmd_audit,
@@ -4484,3 +4485,36 @@ def test_db_path_naming_an_unknown_user_refuses_without_a_traceback():
     assert result.returncode == 1, (result.stdout, result.stderr)
     assert "Traceback" not in result.stderr, result.stderr
     assert any(text in result.stderr for text in said), result.stderr
+
+
+@pytest.mark.parametrize("command", [["export"], ["export", "--output"], ["episodes", "--json"]])
+@pytest.mark.parametrize("depth", [150, 1200])
+def test_deeply_nested_metadata_prints_on_one_line(tmp_path, depth, command):
+    """Metadata an agent recorded about a thousand deep raised RecursionError
+    out of ``export`` and ``episodes --json`` on Python 3.12 (indented output).
+    The shallow case runs on every Python."""
+    nested: list = []
+    for _ in range(depth):
+        nested = [nested]
+    db = tmp_path / "deep.db"
+    try:
+        with Store(db) as s:
+            s.record("deep", "observation", metadata={"a": nested})
+    except RecursionError:
+        pytest.skip("this Python cannot store metadata nested this deep")
+    out = tmp_path / "export.json"
+    args = [*command, str(out)] if command[-1] == "--output" else command
+    run = subprocess.run(
+        [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), *args],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert run.returncode == 0, run.stderr[-500:]
+    text = out.read_text(encoding="utf-8") if command[-1] == "--output" else run.stdout
+    assert len(text.strip().splitlines()) == 1
+    assert "[" * depth in text
+
+
+def test_shallow_json_output_stays_indented():
+    assert _json_text({"a": [{"b": 1}]}).count("\n") > 0
+    wide = {"a": [0] * 1000, "b": [[1]] * 1000}
+    assert _json_text(wide).count("\n") > 0

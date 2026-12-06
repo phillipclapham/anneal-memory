@@ -220,3 +220,17 @@ def test_stdio_size_limit_counts_stripped_bytes(extra: int, ok: bool) -> None:
     with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(body + b"\r\n"), encoding="utf-8")):
         got = _read_message()
     assert isinstance(got, dict) if ok else "too large" in str(got)
+
+
+def test_stdio_size_limit_counts_bytes_without_a_byte_layer() -> None:
+    """A stdin with no byte layer (the text fallback) counts UTF-8 bytes too: 6 million
+    e-acute is 6,000,000 characters (under the 10 MiB limit) but about 12 million bytes (over it).
+    The fallback counted characters before 12-06, so this line was accepted."""
+    from anneal_memory.server import _InvalidRequest, _MAX_MESSAGE_SIZE, _read_message
+
+    line = '"' + "é" * 6_000_000 + '"'
+    assert len(line) < _MAX_MESSAGE_SIZE < len(line.encode("utf-8"))
+    with patch("sys.stdin", io.StringIO(line + "\n")):
+        got = _read_message()
+    assert not isinstance(got, _InvalidRequest), got
+    assert "too large" in str(got), got

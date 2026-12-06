@@ -149,6 +149,43 @@ class TestParseDuration:
         assert abs(delta.days - 3) <= 1
 
 
+# Each row: the arguments after the database, and the words its one-line refusal must say.
+BAD_DURATION_CALLS = [
+    pytest.param(["episodes", "--since", "5x"], "Invalid duration", id="episodes-since-5x"),
+    pytest.param(["episodes", "--until", "5x"], "Invalid duration", id="episodes-until-5x"),
+    pytest.param(["episodes", "--since", "99999999999d"], "too large", id="episodes-since-overflow"),
+    pytest.param(["episodes", "--since", "9" * 5000 + "d"], "too large", id="episodes-since-5000-digits"),
+    pytest.param(["episodes", "--since", "9" * 4000 + "d"], "too large", id="episodes-since-4000-digits"),
+    pytest.param(["episodes", "--since", "9" * 4000 + "x"], "Invalid duration", id="episodes-since-4000-invalid"),
+    pytest.param(["episodes", "--since", "\x01" * 300 + "x"], "Invalid duration", id="episodes-since-control-chars"),
+    pytest.param(["search", "probe", "--since", "5x"], "Invalid duration", id="search-since-5x"),
+    pytest.param(["audit", "--since", "5x"], "Invalid duration", id="audit-since-5x"),
+]
+
+
+@pytest.mark.parametrize("command,words", BAD_DURATION_CALLS)
+def test_bad_duration_flag_is_one_line_not_a_traceback(tmp_path, command, words):
+    """Found by real runs 12-06 on a scratch store: `episodes --since 5x` raised ValueError,
+    `--since 99999999999d` raised OverflowError, and a 5000-digit amount raised ValueError from
+    int(); `search --since` and `audit --since` took the same path. Each is now one `Error:`
+    line and exit 1. The store here has no audit files (the sidecars are removed), so the audit
+    row also covers the early return in the audit reader: the duration check must come first."""
+    db = tmp_path / "m.db"
+    Store(db).close()
+    for sidecar in tmp_path.glob("m.audit*"):
+        sidecar.unlink()
+    run = subprocess.run(
+        [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), *command],
+        capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+        cwd=Path(__file__).resolve().parent.parent,
+    )
+    assert run.returncode == 1, run.stderr[-300:]
+    assert "Traceback" not in run.stderr, run.stderr[-300:]
+    assert "Error: " in run.stderr and words in run.stderr, run.stderr[-300:]
+    # One short line: a long value is cut in the message, never echoed whole
+    assert len(run.stderr.strip().splitlines()) == 1 and len(run.stderr) < 200, run.stderr[-300:]
+
+
 # -- cmd_init tests --
 
 class TestCmdInit:

@@ -149,10 +149,22 @@ _TIME_UNITS = {
 }
 
 
+def _quoted_for_error(value: str) -> str:
+    """The user's value, quoted for an error message. The cut is on the rendered
+    form (repr expands a control character to four characters), so a pasted
+    amount of thousands of digits or control characters cannot fill the terminal."""
+    rendered = repr(value)
+    if len(rendered) > 42:
+        rendered = rendered[:42] + "..." + rendered[0]  # close with the same quote repr opened with
+    return rendered
+
+
 def parse_duration(value: str) -> str:
     """Parse a human duration like '3d', '24h', '1w' into ISO 8601 UTC timestamp.
 
-    Returns an ISO timestamp representing (now - duration).
+    Returns an ISO timestamp representing (now - duration). A value that is
+    neither a duration nor an ISO timestamp raises ValueError, and so does a
+    duration too large to represent.
     """
     match = _TIME_PATTERN.match(value.strip().lower())
     if not match:
@@ -162,15 +174,33 @@ def parse_duration(value: str) -> str:
             return value
         except ValueError:
             raise ValueError(
-                f"Invalid duration: {value!r}. "
+                f"Invalid duration: {_quoted_for_error(value)}. "
                 f"Use format like '3d', '24h', '1w', or an ISO 8601 timestamp."
             )
 
-    amount = int(match.group(1))
-    unit = _TIME_UNITS[match.group(2)]
-    delta = timedelta(**{unit: amount})
-    since = datetime.now(timezone.utc) - delta
+    try:
+        # The pattern matched digits, so int() refuses only a string past Python's
+        # integer digit limit: a too-large amount, not a malformed one
+        amount = int(match.group(1))
+    except ValueError:
+        raise ValueError("Duration too large. Use a smaller amount.") from None
+    try:
+        unit = _TIME_UNITS[match.group(2)]
+        delta = timedelta(**{unit: amount})
+        since = datetime.now(timezone.utc) - delta
+    except OverflowError:
+        raise ValueError(f"Duration too large: {_quoted_for_error(value)}. Use a smaller amount.") from None
     return since.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _duration_or_exit(value: str) -> str:
+    """``parse_duration`` for a command flag: a bad or too-large value is a
+    one-line refusal and exit 1, not a traceback."""
+    try:
+        return parse_duration(value)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 
 # -- Output formatting --
@@ -590,8 +620,8 @@ def cmd_status(args: argparse.Namespace) -> None:
 def cmd_episodes(args: argparse.Namespace) -> None:
     """List and filter episodes."""
     with _open_store(args, read_only=True) as store:
-        since = parse_duration(args.since) if args.since else None
-        until = parse_duration(args.until) if args.until else None
+        since = _duration_or_exit(args.since) if args.since else None
+        until = _duration_or_exit(args.until) if args.until else None
         ep_type = args.type if args.type else None
 
         result = store.recall(
@@ -828,7 +858,7 @@ def cmd_trust(args: argparse.Namespace) -> None:
 def cmd_search(args: argparse.Namespace) -> None:
     """Search episodes by keyword."""
     with _open_store(args, read_only=True) as store:
-        since = parse_duration(args.since) if args.since else None
+        since = _duration_or_exit(args.since) if args.since else None
         ep_type = args.type if args.type else None
 
         result = store.recall(
@@ -2624,11 +2654,12 @@ def _read_audit_entries(
                     "(a rotation may be in progress); output may be incomplete."
                 )
 
+    # Parse since filter before the early return, so a bad value is refused on a
+    # store with no audit files too (the only caller is cmd_audit, which always has it)
+    since_ts = _duration_or_exit(args.since) if args.since else None
+
     if not files_to_read:
         return [], anchor_trusted, False, warnings, consistent, _frozen(names)
-
-    # Parse since filter
-    since_ts = parse_duration(args.since) if args.since else None
 
     # Read and filter entries
     entries: list[dict] = []

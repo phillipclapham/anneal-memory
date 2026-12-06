@@ -110,7 +110,7 @@ def _read_message() -> dict[str, Any] | object:
             raw = raw_stream.readline()
             if not raw:
                 return _EOF
-            size = len(raw.strip())  # the stripped line, as the text path counts it
+            size = len(raw.strip())  # bytes of the stripped line, as the fallback below counts them
             try:
                 line = raw.decode("utf-8")
             except UnicodeDecodeError as e:
@@ -119,7 +119,9 @@ def _read_message() -> dict[str, Any] | object:
             line = sys.stdin.readline()
             if not line:
                 return _EOF
-            size = len(line.strip())
+            # Bytes of the stripped line, counted as the byte path does (bytes.strip,
+            # not str.strip): the 10 MiB limit is a byte limit.
+            size = len(line.encode("utf-8", "surrogatepass").strip())
         line = line.strip()
         if not line:
             continue  # Skip blank lines

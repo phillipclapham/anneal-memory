@@ -11,6 +11,7 @@ the subtraction overflows before year 1.
 from __future__ import annotations
 
 import argparse
+import numbers
 from datetime import datetime, timedelta, timezone
 
 MAX_RETENTION_DAYS = 365000
@@ -18,8 +19,9 @@ MAX_RETENTION_DAYS = 365000
 
 def check_retention_days(days: int, name: str = "days") -> int:
     """Return ``days`` if it is a whole number from 0 to MAX_RETENTION_DAYS."""
-    if isinstance(days, bool) or not isinstance(days, int):
+    if isinstance(days, bool) or not isinstance(days, numbers.Integral):
         raise ValueError(f"{name} must be a whole number of days, got {days!r}")
+    days = int(days)
     if not 0 <= days <= MAX_RETENTION_DAYS:
         raise ValueError(f"{name} must be from 0 to {MAX_RETENTION_DAYS}, got {days}")
     return days

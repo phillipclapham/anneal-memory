@@ -3208,6 +3208,8 @@ class Store:
         self._read_only: bool = read_only
         if retention_days is not None:
             check_retention_days(retention_days, "retention_days")
+        if audit_retention_days is not None:
+            check_retention_days(audit_retention_days, "audit retention_days")
         self._retention_days = retention_days
         self._keep_tombstones = keep_tombstones
         self._project_name = project_name or "Agent"

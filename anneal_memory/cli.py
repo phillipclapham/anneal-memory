@@ -210,15 +210,14 @@ def parse_duration(value: str) -> str:
 def _prune_days(value: str) -> int:
     """argparse type for ``prune --older-than``: whole days from 0 to 365000.
     Past about 739000 the cutoff falls before year 1 (OverflowError) and a
-    negative raised ValueError; and the cutoff strings (here and in
-    ``Store.prune``) use an unpadded ``%Y`` on glibc, so a cutoff before year
-    1000 would sort after "2026-" and match every episode. 365000 days keeps
-    the cutoff in year 1000 or later, which stays four digits."""
+    negative raised ValueError. The bound and the cutoff builder (which pads
+    the year, since glibc's ``%Y`` does not) live in ``_retention``; this only
+    words the usage error for the flag."""
     try:
-        days = int(value)
+        int(value)
     except ValueError:
         raise argparse.ArgumentTypeError(f"invalid day count: {_quoted_for_error(value)}") from None
-    return retention_days_arg(str(days))
+    return retention_days_arg(value)
 
 
 def _duration_or_exit(value: str) -> str:

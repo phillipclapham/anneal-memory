@@ -21,7 +21,7 @@ from anneal_memory.audit import AuditTrail
 ROOT = Path(__file__).resolve().parent.parent
 
 
-@pytest.mark.parametrize("days", [MAX_RETENTION_DAYS + 1, 99999999999, -1])
+@pytest.mark.parametrize("days", [MAX_RETENTION_DAYS + 1, 400000, 670000, 99999999999, -1, 1.5])
 def test_store_prune_refuses_a_day_count_outside_the_bound(tmp_path, days):
     store = Store(tmp_path / "m.db")
     try:
@@ -39,7 +39,7 @@ def test_store_prune_accepts_the_bound(tmp_path):
         store.close()
 
 
-@pytest.mark.parametrize("days", [MAX_RETENTION_DAYS + 1, -1])
+@pytest.mark.parametrize("days", [MAX_RETENTION_DAYS + 1, 400000, -1])
 def test_configured_retention_days_are_bounded_at_construction(tmp_path, days):
     with pytest.raises(ValueError, match="retention_days"):
         Store(tmp_path / "m.db", retention_days=days)
@@ -47,6 +47,8 @@ def test_configured_retention_days_are_bounded_at_construction(tmp_path, days):
         AuditTrail(tmp_path / "a.db", retention_days=days)
     with pytest.raises(ValueError, match="retention_days"):
         Store(tmp_path / "m2.db", audit_retention_days=days)
+    with pytest.raises(ValueError, match="retention_days"):
+        Store(tmp_path / "m3.db", audit=False, audit_retention_days=days)
 
 
 def test_audit_cleanup_cutoff_never_loses_its_year_digits():

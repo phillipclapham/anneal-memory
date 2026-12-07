@@ -70,6 +70,7 @@ _WRAP_TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
 from ._sqlkeys import json_each_available, key_list
 from ._fsdir import _fsync_dir
 from .audit import AuditTrail
+from ._retention import check_retention_days, retention_cutoff
 from .origin import ORIGIN_KEY_CHECK_SQL, validate_origin_key
 
 #: SQLite's own write-lock message grammar, for the Python 3.10 fallback in
@@ -3205,6 +3206,8 @@ class Store:
         # the DB-setup branch below skips ALL init writes, so a per-prompt open can't
         # contend with a concurrent single-writer wrap. See the schema_init block.
         self._read_only: bool = read_only
+        if retention_days is not None:
+            check_retention_days(retention_days, "retention_days")
         self._retention_days = retention_days
         self._keep_tombstones = keep_tombstones
         self._project_name = project_name or "Agent"
@@ -9454,12 +9457,7 @@ class Store:
         days = older_than_days if older_than_days is not None else self._retention_days
         if days is None:
             return 0
-        if days < 0:
-            raise ValueError(f"older_than_days must be >= 0, got {days}")
-
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime(
-            "%Y-%m-%dT%H:%M:%S.%fZ"
-        )
+        cutoff = retention_cutoff(days, "older_than_days")
         # Only a prune at least as aggressive as the configured retention can
         # say retention has caught up; a wider override leaves 7..N-day-old
         # episodes in place.

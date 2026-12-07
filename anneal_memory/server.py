@@ -26,6 +26,7 @@ from typing import Any, TypeVar, cast
 
 from . import __version__
 from . import sessions
+from ._retention import retention_days_arg
 from .staleness import find_stale, format_report as format_stale_report
 from .continuity import (
     format_wrap_package_text,
@@ -1845,7 +1846,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--audit-retention-days",
-        type=int,
+        type=retention_days_arg,
         default=0,
         help="Auto-cleanup rotated audit files older than N days (default: 0=keep forever)",
     )

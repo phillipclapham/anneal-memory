@@ -2499,7 +2499,7 @@
       "metavar": null,
       "nargs": null,
       "required": false,
-      "type": "int"
+      "type": "anneal_memory._retention.retention_days_arg"
      },
      {
       "action": "_StoreTrueAction",

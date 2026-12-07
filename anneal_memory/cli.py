@@ -55,6 +55,7 @@ from typing import Any, NoReturn, cast
 from . import __version__
 from . import sessions
 from ._fsdir import _fsync_dir
+from ._retention import retention_cutoff, retention_days_arg
 from .audit import (
     AuditTrail,
     _CORRUPT_MANIFEST as _CORRUPT_AUDIT_MANIFEST,
@@ -217,9 +218,7 @@ def _prune_days(value: str) -> int:
         days = int(value)
     except ValueError:
         raise argparse.ArgumentTypeError(f"invalid day count: {_quoted_for_error(value)}") from None
-    if not 0 <= days <= 365000:
-        raise argparse.ArgumentTypeError("must be a whole number of days from 0 to 365000")
-    return days
+    return retention_days_arg(str(days))
 
 
 def _duration_or_exit(value: str) -> str:
@@ -1111,11 +1110,8 @@ def cmd_prune(args: argparse.Namespace) -> None:
     """Prune old episodes."""
     with _open_store(args) as store:
         if args.dry_run:
-            # Use the same timestamp calculation as store.prune() for accuracy.
-            # store.prune uses: datetime.now(utc) - timedelta(days=N)
-            cutoff = (datetime.now(timezone.utc) - timedelta(days=args.older_than)).strftime(
-                "%Y-%m-%dT%H:%M:%S.%fZ"
-            )
+            # The same cutoff builder as store.prune().
+            cutoff = retention_cutoff(args.older_than, "--older-than")
             # prune() deletes superseded episodes too, so count them.
             result = store.recall(until=cutoff, include_superseded=True)
             count = result.total_matching
@@ -4087,7 +4083,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--no-audit", action="store_true", help="Disable audit trail")
     sub.add_argument("--generate-integrity", action="store_true", help="Generate tool-integrity.json and exit")
     sub.add_argument("--verify-audit", action="store_true", help="Verify audit trail and exit")
-    sub.add_argument("--audit-retention-days", type=int, default=0, help="Auto-cleanup rotated audit files")
+    sub.add_argument("--audit-retention-days", type=retention_days_arg, default=0, help="Auto-cleanup rotated audit files")
     sub.add_argument(
         "--session-id",
         help="The session this server wraps as (default: $ANNEAL_MEMORY_SESSION_ID). "

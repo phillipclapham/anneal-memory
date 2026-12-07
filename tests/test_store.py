@@ -2704,7 +2704,7 @@ class TestPruneEdgeCases:
         assert store.status().total_episodes == 0
 
     def test_prune_negative_days_raises(self, store):
-        with pytest.raises(ValueError, match="must be >= 0"):
+        with pytest.raises(ValueError, match="from 0 to 365000"):
             store.prune(older_than_days=-1)
 
 

@@ -1871,7 +1871,7 @@
       "metavar": null,
       "nargs": null,
       "required": true,
-      "type": "int"
+      "type": "anneal_memory.cli._prune_days"
      }
     ],
     "subcommands": {},

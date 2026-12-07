@@ -42,11 +42,12 @@ import time
 import zlib
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator, NamedTuple
 
 from ._fsdir import _fsync_dir
+from ._retention import check_retention_days, retention_cutoff
 
 try:  # POSIX advisory locking; absent on Windows (see AuditTrail._manifest_lock).
     import fcntl
@@ -663,6 +664,8 @@ class AuditTrail:
         on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self._db_path = Path(db_path)
+        if retention_days is not None:
+            check_retention_days(retention_days, "audit retention_days")
         self._retention_days = retention_days
         self._on_event = on_event
 
@@ -4323,8 +4326,7 @@ class AuditTrail:
                 _log(logging.WARNING, "Skipping audit retention cleanup: %s", e)
                 return 0
 
-        cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
-        cutoff_str = cutoff.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        cutoff_str = retention_cutoff(retention_days, "audit retention_days")
 
         removed = 0
         removed_last_hash = ""

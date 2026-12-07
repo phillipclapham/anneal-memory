@@ -149,6 +149,59 @@ class TestParseDuration:
         assert abs(delta.days - 3) <= 1
 
 
+@pytest.mark.parametrize("amount,words", [
+    ("99999999999", "0 to 700000"), ("700001", "0 to 700000"), ("-1", "0 to 700000"), ("x", "invalid day count"),
+])
+def test_prune_older_than_out_of_range_is_a_usage_error_not_a_traceback(tmp_path, amount, words):
+    """Day-close L1 12-06: `prune --older-than 99999999999 --dry-run` raised OverflowError,
+    `1000000` raised 'date value out of range', `-1` raised ValueError. Same class as the
+    --since fix; argparse now refuses (exit 2) before the store opens."""
+    db = tmp_path / "m.db"
+    Store(db).close()
+    run = subprocess.run(
+        [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), "prune", "--older-than=" + amount, "--dry-run"],
+        capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+        cwd=Path(__file__).resolve().parent.parent,
+    )
+    assert run.returncode == 2 and "Traceback" not in run.stderr and words in run.stderr, run.stderr[-300:]
+
+
+def test_prune_older_than_boundary_values_run(tmp_path):
+    db = tmp_path / "m.db"
+    Store(db).close()
+    for amount in ("0", "700000"):
+        run = subprocess.run(
+            [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), "prune", "--older-than", amount, "--dry-run"],
+            capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+            cwd=Path(__file__).resolve().parent.parent,
+        )
+        assert run.returncode == 0, (amount, run.stderr[-300:])
+
+
+def test_duration_before_year_1000_keeps_a_four_digit_year():
+    """Day-close L3 12-06: strftime %Y is unpadded on glibc, so `--since 735000d` (year 14)
+    printed '14-...' and sorted after '2026-...' as a string (the filter matched nothing).
+    The year is padded in parse_duration itself, so this holds on any platform."""
+    from anneal_memory.cli import parse_duration
+    got = parse_duration("735000d")
+    assert got[:5] == "0014-" and len(got.split("-")[0]) == 4, got
+    assert got < "2026-"
+
+
+@pytest.mark.parametrize("value", ["\x01" * 300, "\\" * 300, "'" * 300, "é\U0001F600" * 300])
+def test_quoted_for_error_cuts_between_escapes(value):
+    """Day-close L3 12-06: a cut at a fixed index split an escape ('\\x01' cut to a dangling
+    backslash before the dots). The cut now lands between characters and stays bounded."""
+    from anneal_memory.cli import _quoted_for_error
+    got = _quoted_for_error(value)
+    assert got.endswith("..." + got[0]) and len(got) <= 46, got
+    body = got[1:-4]
+    assert not body.endswith("\\") or body.endswith("\\\\") or body.endswith("\\'"), got
+    # every backslash run before the dots has an even length, or is an escape we wrote whole
+    import re
+    assert re.fullmatch(r"(?:\\x[0-9a-f]{2}|\\\\|\\'|[^\\])*", body), got
+
+
 # Each row: the arguments after the database, and the words its one-line refusal must say.
 BAD_DURATION_CALLS = [
     pytest.param(["episodes", "--since", "5x"], "Invalid duration", id="episodes-since-5x"),

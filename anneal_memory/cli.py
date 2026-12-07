@@ -154,9 +154,20 @@ def _quoted_for_error(value: str) -> str:
     form (repr expands a control character to four characters), so a pasted
     amount of thousands of digits or control characters cannot fill the terminal."""
     rendered = repr(value)
-    if len(rendered) > 42:
-        rendered = rendered[:42] + "..." + rendered[0]  # close with the same quote repr opened with
-    return rendered
+    if len(rendered) <= 42:
+        return rendered
+    # Cut between characters, never inside an escape (a cut at index 42 of
+    # '\x01\x01...' would end on a dangling backslash)
+    quote = rendered[0]
+    body = ""
+    for ch in value:
+        piece = repr(ch)[1:-1]
+        if ch == quote:
+            piece = "\\" + ch
+        if len(body) + len(piece) > 41:
+            break
+        body += piece
+    return quote + body + "..." + quote  # close with the same quote repr opened with
 
 
 def parse_duration(value: str) -> str:
@@ -190,7 +201,22 @@ def parse_duration(value: str) -> str:
         since = datetime.now(timezone.utc) - delta
     except OverflowError:
         raise ValueError(f"Duration too large: {_quoted_for_error(value)}. Use a smaller amount.") from None
-    return since.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    # %Y is not zero-padded on glibc, so a year before 1000 would print as "700-..."
+    # and sort after "2026-..." as a string; pad the year here
+    return f"{since.year:04d}" + since.strftime("-%m-%dT%H:%M:%S.%fZ")
+
+
+def _prune_days(value: str) -> int:
+    """argparse type for ``prune --older-than``: whole days from 0 to 700000
+    (about 1900 years; past that the cutoff date falls before year 1 and the
+    date arithmetic raised OverflowError, and a negative raised ValueError)."""
+    try:
+        days = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid day count: {_quoted_for_error(value)}") from None
+    if not 0 <= days <= 700000:
+        raise argparse.ArgumentTypeError("must be a whole number of days from 0 to 700000")
+    return days
 
 
 def _duration_or_exit(value: str) -> str:
@@ -3874,7 +3900,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # -- prune --
     sub = subparsers.add_parser("prune", help="Prune old episodes", parents=[json_parent])
-    sub.add_argument("--older-than", type=int, required=True, help="Prune episodes older than N days")
+    sub.add_argument("--older-than", type=_prune_days, required=True, help="Prune episodes older than N days")
     sub.add_argument("--dry-run", action="store_true", help="Show what would be pruned without pruning")
     sub.set_defaults(func=cmd_prune)
 

@@ -120,7 +120,9 @@ def _read_message() -> dict[str, Any] | object:
             if not line:
                 return _EOF
             # Bytes of the stripped line, counted as the byte path does (bytes.strip,
-            # not str.strip): the 10 MiB limit is a byte limit.
+            # not str.strip): the 10 MiB limit is a byte limit. A stdin decoded with
+            # errors="surrogateescape" counts each undecodable byte as 3, so the count
+            # can run high there (it refuses early, never admits an oversize line).
             size = len(line.encode("utf-8", "surrogatepass").strip())
         line = line.strip()
         if not line:

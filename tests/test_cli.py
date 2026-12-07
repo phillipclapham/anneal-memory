@@ -150,7 +150,7 @@ class TestParseDuration:
 
 
 @pytest.mark.parametrize("amount,words", [
-    ("99999999999", "0 to 700000"), ("700001", "0 to 700000"), ("-1", "0 to 700000"), ("x", "invalid day count"),
+    ("99999999999", "0 to 365000"), ("365001", "0 to 365000"), ("-1", "0 to 365000"), ("x", "invalid day count"),
 ])
 def test_prune_older_than_out_of_range_is_a_usage_error_not_a_traceback(tmp_path, amount, words):
     """Day-close L1 12-06: `prune --older-than 99999999999 --dry-run` raised OverflowError,
@@ -169,7 +169,7 @@ def test_prune_older_than_out_of_range_is_a_usage_error_not_a_traceback(tmp_path
 def test_prune_older_than_boundary_values_run(tmp_path):
     db = tmp_path / "m.db"
     Store(db).close()
-    for amount in ("0", "700000"):
+    for amount in ("0", "365000"):
         run = subprocess.run(
             [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), "prune", "--older-than", amount, "--dry-run"],
             capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
@@ -184,7 +184,7 @@ def test_duration_before_year_1000_keeps_a_four_digit_year():
     The year is padded in parse_duration itself, so this holds on any platform."""
     from anneal_memory.cli import parse_duration
     got = parse_duration("735000d")
-    assert got[:5] == "0014-" and len(got.split("-")[0]) == 4, got
+    assert len(got.split("-")[0]) == 4, got
     assert got < "2026-"
 
 

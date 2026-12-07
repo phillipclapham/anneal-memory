@@ -154,8 +154,8 @@ def _quoted_for_error(value: str) -> str:
     form (repr expands a control character to four characters), so a pasted
     amount of thousands of digits or control characters cannot fill the terminal."""
     rendered = repr(value)
-    if len(rendered) <= 42:
-        return rendered
+    if len(rendered) <= 46:
+        return rendered  # the cut below yields at most 46, so a shorter value is kept whole
     # Cut between characters, never inside an escape (a cut at index 42 of
     # '\x01\x01...' would end on a dangling backslash)
     quote = rendered[0]
@@ -207,15 +207,18 @@ def parse_duration(value: str) -> str:
 
 
 def _prune_days(value: str) -> int:
-    """argparse type for ``prune --older-than``: whole days from 0 to 700000
-    (about 1900 years; past that the cutoff date falls before year 1 and the
-    date arithmetic raised OverflowError, and a negative raised ValueError)."""
+    """argparse type for ``prune --older-than``: whole days from 0 to 365000.
+    Past about 739000 the cutoff falls before year 1 (OverflowError) and a
+    negative raised ValueError; and the cutoff strings (here and in
+    ``Store.prune``) use an unpadded ``%Y`` on glibc, so a cutoff before year
+    1000 would sort after "2026-" and match every episode. 365000 days keeps
+    the cutoff in year 1000 or later, which stays four digits."""
     try:
         days = int(value)
     except ValueError:
         raise argparse.ArgumentTypeError(f"invalid day count: {_quoted_for_error(value)}") from None
-    if not 0 <= days <= 700000:
-        raise argparse.ArgumentTypeError("must be a whole number of days from 0 to 700000")
+    if not 0 <= days <= 365000:
+        raise argparse.ArgumentTypeError("must be a whole number of days from 0 to 365000")
     return days
 
 

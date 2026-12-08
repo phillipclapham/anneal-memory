@@ -55,7 +55,7 @@ from typing import Any, NoReturn, cast
 from . import __version__
 from . import sessions
 from ._fsdir import _fsync_dir
-from ._retention import retention_cutoff, retention_days_arg
+from ._retention import retention_days_arg
 from .audit import (
     AuditTrail,
     _CORRUPT_MANIFEST as _CORRUPT_AUDIT_MANIFEST,
@@ -1105,11 +1105,8 @@ def cmd_prune(args: argparse.Namespace) -> None:
     """Prune old episodes."""
     with _open_store(args) as store:
         if args.dry_run:
-            # The same cutoff builder as store.prune().
-            cutoff = retention_cutoff(args.older_than, "--older-than")
-            # prune() deletes superseded episodes too, so count them.
-            result = store.recall(until=cutoff, include_superseded=True)
-            count = result.total_matching
+            # The prune's own selection (cutoff and team-protection clause).
+            count = store._count_prunable(args.older_than)
             if args.json:
                 _print_json({"would_prune": count, "older_than_days": args.older_than})
             else:

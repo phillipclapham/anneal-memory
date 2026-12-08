@@ -9462,7 +9462,9 @@ class Store:
         days = older_than_days if older_than_days is not None else self._retention_days
         if days is None:
             return 0
-        cutoff = retention_cutoff(days, "older_than_days")
+        label = "older_than_days" if older_than_days is not None else "retention_days"
+        days = check_retention_days(days, label)
+        cutoff = retention_cutoff(days, label)
         # Only a prune at least as aggressive as the configured retention can
         # say retention has caught up; a wider override leaves 7..N-day-old
         # episodes in place.

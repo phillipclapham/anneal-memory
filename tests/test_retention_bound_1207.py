@@ -96,3 +96,38 @@ def test_prune_removes_only_the_old_episodes_and_the_dry_run_counts_the_same(tmp
         assert store.recall().total_matching == 1
     finally:
         store.close()
+
+
+def test_an_integral_that_is_not_an_int_is_normalised_through_prune_and_audit(tmp_path):
+    import numbers
+
+    class Days(numbers.Integral):
+        """A minimal Integral (what numpy ints register as) that is not an int."""
+        def __init__(self, n): self.n = n
+        def __int__(self): return self.n
+        __index__ = __int__
+        def __repr__(self): return f"Days({self.n})"
+        # The abstract surface is unused by the code under test.
+        def __getattr__(self, name):
+            raise AttributeError(name)
+    for abstract in numbers.Integral.__abstractmethods__ - {"__int__", "__index__"}:
+        setattr(Days, abstract, lambda self, *a, **k: NotImplemented)
+    Days.__abstractmethods__ = frozenset()
+    store = Store(tmp_path / "m.db")
+    try:
+        store.record("old", "observation", timestamp="2020-01-01T00:00:00Z")
+        assert store.prune(older_than_days=Days(30)) == 1
+        assert store.status().audit_write_failures == 0
+    finally:
+        store.close()
+
+
+def test_a_huge_integer_is_refused_with_the_range_message_not_a_digit_limit_error():
+    with pytest.raises(ValueError, match="from 0 to 365000"):
+        retention_cutoff(10**5000, "older_than_days")
+    import argparse
+    from anneal_memory._retention import retention_days_arg
+    with pytest.raises(argparse.ArgumentTypeError, match="from 0 to 365000"):
+        retention_days_arg("9" * 5000)
+    with pytest.raises(argparse.ArgumentTypeError, match="not a whole number"):
+        retention_days_arg("abc")

@@ -34,7 +34,10 @@ def test_store_prune_refuses_a_day_count_outside_the_bound(tmp_path, days):
 def test_store_prune_accepts_the_bound(tmp_path):
     store = Store(tmp_path / "m.db")
     try:
-        assert store.prune(older_than_days=MAX_RETENTION_DAYS) == 0
+        store.record("ancient", "observation", timestamp="1001-01-01T00:00:00Z")
+        store.record("recent", "observation")
+        assert store.prune(older_than_days=MAX_RETENTION_DAYS) == 1
+        assert store.recall().total_matching == 1
     finally:
         store.close()
 
@@ -51,9 +54,11 @@ def test_configured_retention_days_are_bounded_at_construction(tmp_path, days):
         Store(tmp_path / "m3.db", audit=False, audit_retention_days=days)
 
 
-def test_audit_cleanup_cutoff_never_loses_its_year_digits():
-    # The cutoff builder the audit cleanup calls: at the bound the year is four digits.
+def test_retention_cutoff_year_is_four_digits_at_the_bound_and_value_is_normalised():
+    # Within the bound the year is four digits (the explicit padding is
+    # defence for a platform whose %Y is unpadded; it cannot be reached here).
     assert retention_cutoff(MAX_RETENTION_DAYS)[4] == "-"
+    assert retention_cutoff(0)[4] == "-"
     with pytest.raises(ValueError):
         retention_cutoff(MAX_RETENTION_DAYS + 1)
 
@@ -91,3 +96,38 @@ def test_prune_removes_only_the_old_episodes_and_the_dry_run_counts_the_same(tmp
         assert store.recall().total_matching == 1
     finally:
         store.close()
+
+
+def test_an_integral_that_is_not_an_int_is_normalised_through_prune_and_audit(tmp_path):
+    import numbers
+
+    class Days(numbers.Integral):
+        """A minimal Integral (what numpy ints register as) that is not an int."""
+        def __init__(self, n): self.n = n
+        def __int__(self): return self.n
+        __index__ = __int__
+        def __repr__(self): return f"Days({self.n})"
+        # The abstract surface is unused by the code under test.
+        def __getattr__(self, name):
+            raise AttributeError(name)
+    for abstract in numbers.Integral.__abstractmethods__ - {"__int__", "__index__"}:
+        setattr(Days, abstract, lambda self, *a, **k: NotImplemented)
+    Days.__abstractmethods__ = frozenset()
+    store = Store(tmp_path / "m.db")
+    try:
+        store.record("old", "observation", timestamp="2020-01-01T00:00:00Z")
+        assert store.prune(older_than_days=Days(30)) == 1
+        assert store.status().audit_write_failures == 0
+    finally:
+        store.close()
+
+
+def test_a_huge_integer_is_refused_with_the_range_message_not_a_digit_limit_error():
+    with pytest.raises(ValueError, match="from 0 to 365000"):
+        retention_cutoff(10**5000, "older_than_days")
+    import argparse
+    from anneal_memory._retention import retention_days_arg
+    with pytest.raises(argparse.ArgumentTypeError, match="from 0 to 365000"):
+        retention_days_arg("9" * 5000)
+    with pytest.raises(argparse.ArgumentTypeError, match="not a whole number"):
+        retention_days_arg("abc")

@@ -213,11 +213,7 @@ def _prune_days(value: str) -> int:
     negative raised ValueError. The bound and the cutoff builder (which pads
     the year, since glibc's ``%Y`` does not) live in ``_retention``; this only
     words the usage error for the flag."""
-    try:
-        int(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"invalid day count: {_quoted_for_error(value)}") from None
-    return retention_days_arg(value)
+    return retention_days_arg(value, f"invalid day count: {_quoted_for_error(value)}")
 
 
 def _duration_or_exit(value: str) -> str:

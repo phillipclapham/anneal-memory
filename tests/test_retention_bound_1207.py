@@ -1,8 +1,8 @@
 """Retention day counts are bounded where the cutoff string is built (Diogenes 12-07).
 
 The cutoff is compared as a string against stored timestamps and ``%Y`` is
-unpadded on glibc, so a cutoff before year 1000 sorts after "2026-" and looks
-older than everything. The bound lives in ``_retention``; ``Store.prune``, the
+unpadded on glibc, so a cutoff before year 1000 can sort after "2026-" (it does
+for some year strings, not all) and then looks older than everything. The bound lives in ``_retention``; ``Store.prune``, the
 audit cleanup and every flag go through it.
 """
 

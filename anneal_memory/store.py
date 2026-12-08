@@ -9443,6 +9443,22 @@ class Store:
             [(eff.get(i, DEFAULT_TRUST), i) for i in episode_ids],
         )
 
+    def _count_prunable(self, older_than_days: int) -> int:
+        """How many episodes ``prune(older_than_days)`` would remove right now.
+
+        The same cutoff and the same WHERE clause as :meth:`prune` (team
+        episodes an active snapshot key enforces are kept), read only; backs
+        ``prune --dry-run``.
+        """
+        days = check_retention_days(older_than_days, "older_than_days")
+        cutoff = retention_cutoff(days, "older_than_days")
+        with self._db_boundary("prune"):
+            row = self._conn.execute(
+                "SELECT COUNT(*) FROM episodes WHERE timestamp < ? AND id NOT IN "
+                f"({_PROTECTED_TEAM_EPISODES})", (cutoff,)
+            ).fetchone()
+        return int(row[0])
+
     def prune(self, older_than_days: int | None = None) -> int:
         """Prune old episodes, optionally creating tombstones.
 

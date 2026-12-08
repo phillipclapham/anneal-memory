@@ -491,6 +491,36 @@ def test_s30_s32_retention_keeps_enforced_and_non_final_removals_heal(tmp_path):
         s.close()
 
 
+def test_prune_dry_run_counts_what_prune_removes_with_team_episodes_enforced(
+        tmp_path, monkeypatch, capsys):
+    """Diogenes 12-08: the dry run counted the two enforced team episodes
+    (would_prune 2) while the real prune removed none."""
+    import json
+    import sys
+
+    from anneal_memory.cli import main
+    a = ledger("alice", [{**RULING, "ts": "2026-01-01T00:00:00Z"}])[0]
+    b = ledger("bob", [{"type": "retire", "supersedes": [A0], "ts": "2026-01-02T00:00:00Z"}])[0]
+    db = tmp_path / "dry.db"
+    s = Store(db, project_name="p", audit=False)
+    try:
+        import_ledger(s, v3([(a, True, []), (b, True, [A0])]))
+        s.record("plain old", "observation", timestamp="2020-01-01T00:00:00Z")
+        assert s.team_snapshot_status()["protected_episodes"] == 2
+    finally:
+        s.close()
+
+    def run(*extra):
+        monkeypatch.setattr(sys, "argv", ["anneal-memory", "--db", str(db), "prune",
+                                          "--older-than", "30", "--json", *extra])
+        main()
+        return json.loads(capsys.readouterr().out)
+
+    would = run("--dry-run")["would_prune"]
+    assert would == 1  # the unprotected old episode only
+    assert run()["pruned"] == would
+
+
 def test_s34_only_an_operator_delete_is_final(store, tmp_path, monkeypatch, capsys):
     a, b = lines()
     import_ledger(store, v3([(a, True, []), (b, True, [A0])]))

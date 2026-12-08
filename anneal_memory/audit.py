@@ -665,7 +665,7 @@ class AuditTrail:
     ) -> None:
         self._db_path = Path(db_path)
         if retention_days is not None:
-            check_retention_days(retention_days, "audit retention_days")
+            retention_days = check_retention_days(retention_days, "audit retention_days")
         self._retention_days = retention_days
         self._on_event = on_event
 

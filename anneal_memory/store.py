@@ -3134,7 +3134,8 @@ class Store:
 
     Args:
         path: Path to the SQLite database file. Created if it doesn't exist.
-        retention_days: Optional. Prune episodes older than N days. None = keep all.
+        retention_days: Optional. Prune episodes older than N days (a whole
+            number from 0 to 365000, else ValueError). None = keep all.
         keep_tombstones: When pruning or deleting, preserve a tombstone row
             (episode ID, original timestamp, episode type, and a content hash
             keyed by the store's salt, ``hmac-sha256:...``; see :meth:`delete`)
@@ -3143,7 +3144,9 @@ class Store:
             stay in ``team_entries`` (see :meth:`import_team_entries`).
         project_name: Name for the continuity file header. Default "Agent".
         audit: Enable hash-chained JSONL audit trail. Default True.
-        audit_retention_days: Auto-cleanup for rotated audit files. None = keep forever.
+        audit_retention_days: Auto-cleanup for rotated audit files, in days (a
+            whole number from 0 to 365000, else ValueError; 0 removes every
+            rotated file older than now). None = keep forever.
         on_audit_event: Optional callback receiving each audit entry dict after write.
         read_only: Open a pure-reader handle for per-turn recall consumers (e.g. a
             recall hook firing on every prompt). The connection rejects writes
@@ -3207,9 +3210,9 @@ class Store:
         # contend with a concurrent single-writer wrap. See the schema_init block.
         self._read_only: bool = read_only
         if retention_days is not None:
-            check_retention_days(retention_days, "retention_days")
+            retention_days = check_retention_days(retention_days, "retention_days")
         if audit_retention_days is not None:
-            check_retention_days(audit_retention_days, "audit retention_days")
+            audit_retention_days = check_retention_days(audit_retention_days, "audit retention_days")
         self._retention_days = retention_days
         self._keep_tombstones = keep_tombstones
         self._project_name = project_name or "Agent"

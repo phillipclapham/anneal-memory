@@ -29,7 +29,7 @@ def check_retention_days(days: int, name: str = "days") -> int:
 
 def retention_cutoff(days: int, name: str = "days") -> str:
     """The ``%Y-%m-%dT%H:%M:%S.%fZ`` cutoff ``days`` ago, year always four digits."""
-    check_retention_days(days, name)
+    days = check_retention_days(days, name)
     since = datetime.now(timezone.utc) - timedelta(days=days)
     return f"{since.year:04d}" + since.strftime("-%m-%dT%H:%M:%S.%fZ")
 

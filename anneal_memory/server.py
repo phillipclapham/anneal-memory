@@ -93,6 +93,53 @@ class _InvalidRequest(str):
     """A line that parsed but is not a JSON object: answered -32600, not -32700."""
 
 
+# Bytes per readline call while reading a line: the read holds at most
+# _MAX_MESSAGE_SIZE bytes of a line plus one chunk, however long the line is
+_READ_CHUNK = 64 * 1024
+
+
+def _read_line_bounded(read: Callable[[int], bytes]) -> bytes | int | None:
+    """Read one line in chunks, holding at most _MAX_MESSAGE_SIZE bytes of it.
+
+    ``read(n)`` returns up to n bytes, ending at a newline. Returns the line
+    stripped of ASCII whitespace (``bytes.strip``), None at EOF before any byte,
+    or, for a line whose stripped length passes _MAX_MESSAGE_SIZE, that length
+    as an int, after reading the rest of the line and discarding it so the next
+    read starts on the next line. ``bytes.strip`` only removes ASCII bytes,
+    which never occur inside a UTF-8 sequence, so a cut is never mid-character
+    in what is returned.
+    """
+    buf = bytearray()
+    got_any = False
+    count = 0  # bytes read after the leading whitespace
+    size = 0  # bytes up to the last non-whitespace byte: the stripped length
+    while True:
+        chunk = read(_READ_CHUNK)
+        if not chunk:
+            break
+        got_any = True
+        if not count:
+            chunk = chunk.lstrip()
+        body = chunk.rstrip()
+        if body:
+            size = count + len(body)
+        if count < _MAX_MESSAGE_SIZE:
+            # A byte past the limit is either trailing whitespace (stripped
+            # anyway) or makes the line too large: neither is kept
+            buf += chunk[: _MAX_MESSAGE_SIZE - count]
+        count += len(chunk)
+        if chunk.endswith(b"\n"):
+            break
+    if not got_any:
+        return None
+    if size > _MAX_MESSAGE_SIZE:
+        return size
+    # Trim in place: a slice, then bytes(), would hold two more copies of a
+    # near-limit line
+    del buf[size:]
+    return bytes(buf)
+
+
 def _read_message() -> dict[str, Any] | object:
     """Read a JSON-RPC message from stdin (newline-delimited).
 
@@ -104,33 +151,32 @@ def _read_message() -> dict[str, Any] | object:
     while True:
         # Read bytes and decode one line at a time: a text-mode readline decodes
         # a whole buffered chunk, so one invalid byte would end the server and
-        # lose the reply to a good line read in the same chunk. A stdin without
-        # a byte layer (a StringIO in tests) is already decoded.
+        # lose the reply to a good line read in the same chunk. The line is read
+        # in bounded chunks, so an oversized line is refused without being held
+        # in memory. A stdin without a byte layer (a StringIO in tests) is
+        # already decoded: its chunks are encoded so the limit counts bytes too.
         raw_stream = getattr(sys.stdin, "buffer", None)
         if raw_stream is not None:
-            raw = raw_stream.readline()
-            if not raw:
-                return _EOF
-            size = len(raw.strip())  # bytes of the stripped line, as the fallback below counts them
-            try:
-                line = raw.decode("utf-8")
-            except UnicodeDecodeError as e:
-                return f"JSON parse error: line is not valid UTF-8: {e}"
+            raw = _read_line_bounded(raw_stream.readline)
         else:
-            line = sys.stdin.readline()
-            if not line:
-                return _EOF
-            # Bytes of the stripped line, counted as the byte path does (bytes.strip,
-            # not str.strip): the 10 MiB limit is a byte limit. A stdin decoded with
-            # errors="surrogateescape" counts each undecodable byte as 3, so the count
-            # can run high there (it refuses early, never admits an oversize line).
-            size = len(line.encode("utf-8", "surrogatepass").strip())
+            # errors="surrogatepass": a stdin decoded with surrogateescape counts
+            # each undecodable byte as 3, so the count can run high there (it
+            # refuses early, never admits an oversize line)
+            text_readline = sys.stdin.readline
+            raw = _read_line_bounded(
+                lambda n: text_readline(n).encode("utf-8", "surrogatepass")
+            )
+        if raw is None:
+            return _EOF
+        if isinstance(raw, int):
+            return f"Message too large ({raw} bytes, max {_MAX_MESSAGE_SIZE})"
+        try:
+            line = raw.decode("utf-8", "strict" if raw_stream is not None else "surrogatepass")
+        except UnicodeDecodeError as e:
+            return f"JSON parse error: line is not valid UTF-8: {e}"
         line = line.strip()
         if not line:
             continue  # Skip blank lines
-
-        if size > _MAX_MESSAGE_SIZE:
-            return f"Message too large ({size} bytes, max {_MAX_MESSAGE_SIZE})"
 
         try:
             msg = json.loads(line)

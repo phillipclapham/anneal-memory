@@ -168,8 +168,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "read_continuity",
         "description": (
-            "Read the memory file: the one document the wrap keeps current, "
-            "the compressed state of everything recorded so far. Call this at "
+            "Read the memory file: the one document the wrap keeps current; "
+            "the episodes hold the rest. Call this at "
             "session start to load it. Returns its text, or says there is none "
             "yet (a store gets one at its first completed wrap)."
         ),

@@ -43,7 +43,7 @@ def test_the_prompt_is_the_measured_prompt():
     """The prompt text is the product: a change to it is a change to the method."""
     system, user = rolling.build_prompt("MEM", rolling.Step("2026-01-02", ["a"], "LOG", 0, 1))
     assert hashlib.sha256(system.encode()).hexdigest() == (
-        "789588a94f01aca255055bf4dbc43890191f5b7a87cc7de7c8af051107c3a3f6"
+        "83f6a3fe3dde1e057a732b12412a71947c3cde30f52d811fa5dcfb3596821465"
     )
     assert hashlib.sha256(user.encode()).hexdigest() == (
         "af2b9b511e7e091a3506cf33a2f8c26e541f4adb53cfc6a90ce059580433806d"

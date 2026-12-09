@@ -1,6 +1,6 @@
 ---
 name: anneal-memory
-description: Agent memory via anneal-memory: recall before decisions, record as you work, wrap at session end. Use in a project wired for it (`ANNEAL_MEMORY_DB`, an `anneal://continuity` resource, or `recall` / `prepare_wrap` in its instructions).
+description: Agent memory via anneal-memory. Recall before decisions, record as you work, wrap at session end. Use in a project wired for it (`ANNEAL_MEMORY_DB`, an `anneal://continuity` resource, or `recall` / `prepare_wrap` in its instructions).
 license: MIT
 ---
 
@@ -60,11 +60,11 @@ Report what you find naturally: "in an earlier session there was a tension betwe
 
 ## One store per entity
 
-A store is one entity's memory. There is no tenant scoping inside it, so give each agent its own store path. One `Store` object is not thread-safe or reentrant; use one per thread. Several processes of the same entity (a CLI beside an MCP server) may record into one store: SQLite serializes the episodes and the audit trail serializes its appends with a cross-process lock, provided every writer runs a version that takes it. Windows has no such lock, so keep to one writer at a time there.
+A store is one entity's memory. There is no tenant scoping inside it, so give each agent its own store path. One `Store` object is not thread-safe or reentrant; use one per thread. Several processes of the same entity (a CLI beside an MCP server) may record into one store; Windows has no cross-process audit lock, so keep to one writer at a time there.
 
 ## Commands
 
-Set `ANNEAL_MEMORY_DB` (or pass `--db`) for the CLI; the MCP server is set up in your harness's MCP config. `anneal-memory --help` lists the commands. The MCP tools: `read_continuity` · `stale` · `recall` · `record` · `prepare_wrap` · `save_continuity` · `status` · `delete_episode` · `wrap_cancel`, and the spore family `spore_add` · `spore_list` · `spore_get` · `spore_surface` · `spore_touch` · `spore_update` · `spore_descend` · `spore_ascend`, which `intention_add` · `intention_list` · `intention_get` · `intention_surface` · `intention_touch` · `intention_update` · `intention_close` · `intention_promote` repeat under the other name.
+Set `ANNEAL_MEMORY_DB` (or pass `--db`) for the CLI; the MCP server is set up in your harness's MCP config. `anneal-memory --help` lists the commands. **Operator-only** (CLI, never on your own initiative): `stats` · `history` · `diff` · `audit` · `verify` · `export` / `import` · `prune` · `revert-wrap`. The MCP tools: `read_continuity` · `stale` · `recall` · `record` · `prepare_wrap` · `save_continuity` · `status` · `delete_episode` · `wrap_cancel`, and the spore family `spore_add` · `spore_list` · `spore_get` · `spore_surface` · `spore_touch` · `spore_update` · `spore_descend` · `spore_ascend`, which `intention_add` · `intention_list` · `intention_get` · `intention_surface` · `intention_touch` · `intention_update` · `intention_close` · `intention_promote` repeat under the other name.
 
 **A stuck wrap.** If `prepare_wrap` ran but its save never happened, the next `prepare_wrap` refuses. `wrap_cancel` (CLI `anneal-memory wrap-cancel`) clears it and deletes no episode. Over MCP, call `status` first: a wrap that began moments ago is probably a live peer session still working. If the wrap is yours, pass its `wrap_token`; the refusals say what else a cancel needs. A wrap prepared under the baton is cancelled without its token only by the session that prepared it, or with `force`, which is the operator's decision.
 

@@ -5341,7 +5341,7 @@
         "type": "string"
        },
        "state_key": {
-        "description": "A state slot, e.g. 'user.home_city': a newer episode with the same key replaces this one.",
+        "description": "A state slot, e.g. 'user.home_city'; case and spacing are ignored. A newer episode with the same key replaces this one with no word-overlap check: the shared key is your claim that the facts fill one slot.",
         "type": "string"
        },
        "supersedes": {
@@ -5396,7 +5396,7 @@
         "type": "string"
        },
        "limit": {
-        "description": "Maximum episodes. Ranked by relevance: up to 20 (stopping at 24,000 characters); 100 otherwise. Ranked word by word, the default is 10.",
+        "description": "Maximum episodes. Ranked by relevance: up to 20 (stopping at about 24,000 characters); 100 otherwise. Ranked word by word, the default is 10. 0 returns nothing.",
         "type": "integer"
        },
        "offset": {
@@ -5438,7 +5438,7 @@
      "name": "read_continuity"
     },
     {
-     "description": "List the lines of the memory file that are past their date: a line whose latest date (a deadline, a due day, 'by Dec 10') is before today and that also looks forward (says something is due, pending, asked, unknown or still to do). A completed-act date ('landed 11-25'), an as-of stamp and a past date on a line that only records history do not count. Read-only; the wrap does not use it, so call it to check the file between wraps. A listed line is a question (is it still true?), not a verdict: most are not stale.",
+     "description": "List the lines of the memory file that are past their date: a line whose latest date (a deadline, a due day, 'by Dec 10') is before today and that also looks forward (says something is due, pending, asked, unknown or still to do). A completed-act date ('landed 11-25'), an as-of stamp and a past date on a line that only records history usually do not count. Read-only; the wrap does not use it, so call it to check the file between wraps. A listed line is a question (is it still true?), not a verdict: most are not stale.",
      "inputSchema": {
       "properties": {
        "today": {
@@ -5496,11 +5496,11 @@
      "name": "save_continuity"
     },
     {
-     "description": "Abandon a wrap that is in progress so a fresh prepare_wrap can run. Call this when prepare_wrap refuses with 'a wrap is already in progress' and that wrap is NOT going to be finished. Episodes are NOT deleted: the next prepare_wrap picks them all up. Check who owns the wrap before cancelling it. One server process runs per client session against a shared store, so the wrap may belong to another session that is still running and part-way through composing its compression; cancelling makes that session's save fail and throws its work away. Call `status` first — it reports when the wrap started, and one opened moments ago is probably a live peer rather than a corpse. Prefer finishing a wrap you opened yourself, and do not cancel to get past a save_continuity refusal: fix the text and save again. Pass the wrap_token prepare_wrap gave you if the wrap is yours; omit it to cancel whatever is current. A refusal says what else the call needs.",
+     "description": "Abandon a wrap that is in progress so a fresh prepare_wrap can run. Call this when prepare_wrap refuses with 'a wrap is already in progress' and that wrap is NOT going to be finished. Episodes are NOT deleted: the next prepare_wrap picks them all up. Check who owns the wrap before cancelling it. One server process runs per client session against a shared store, so the wrap may belong to another session that is still running and part-way through composing its compression; cancelling makes that session's save fail and throws its work away. Call `status` first — it reports when the wrap started, and one opened moments ago is probably a live peer rather than a corpse. Prefer finishing a wrap you opened yourself, and do not cancel to get past a save_continuity refusal you can fix by editing the text: save again. Pass the wrap_token prepare_wrap gave you if the wrap is yours; omit it to cancel whatever is current. A refusal says what else the call needs.",
      "inputSchema": {
       "properties": {
        "force": {
-        "description": "The operator's call: end a wrap whose preparer is gone. Discards its compression.",
+        "description": "The operator's call: end a gated or token-bound wrap without its token when its preparer is gone. Discards its compression.",
         "type": "boolean"
        },
        "partial": {
@@ -5556,7 +5556,7 @@
         "type": "string"
        },
        "next": {
-        "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM.",
+        "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM, server-local time.",
         "type": "string"
        },
        "pointer": {
@@ -5666,7 +5666,7 @@
      "name": "spore_touch"
     },
     {
-     "description": "Change fields of an open spore; an empty string clears next, pointer or domain. add_note appends a dated note.",
+     "description": "Change fields of an open spore; an empty string clears next, pointer or domain. add_note appends a dated note. Does not bump `seen`: use spore_touch for engagement.",
      "inputSchema": {
       "properties": {
        "add_note": {
@@ -5787,7 +5787,7 @@
         "type": "string"
        },
        "next": {
-        "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM.",
+        "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM, server-local time.",
         "type": "string"
        },
        "pointer": {
@@ -5897,7 +5897,7 @@
      "name": "intention_touch"
     },
     {
-     "description": "Change fields of an open intention; an empty string clears next, pointer or domain. add_note appends a dated note.",
+     "description": "Change fields of an open intention; an empty string clears next, pointer or domain. add_note appends a dated note. Does not bump `seen`: use intention_touch for engagement.",
      "inputSchema": {
       "properties": {
        "add_note": {
@@ -6463,7 +6463,7 @@
      "type": "string"
     },
     "next": {
-     "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM.",
+     "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM, server-local time.",
      "type": "string"
     },
     "pointer": {
@@ -6697,7 +6697,7 @@
      "type": "string"
     },
     "limit": {
-     "description": "Maximum episodes. Ranked by relevance: up to 20 (stopping at 24,000 characters); 100 otherwise. Ranked word by word, the default is 10.",
+     "description": "Maximum episodes. Ranked by relevance: up to 20 (stopping at about 24,000 characters); 100 otherwise. Ranked word by word, the default is 10. 0 returns nothing.",
      "type": "integer"
     },
     "offset": {
@@ -6763,7 +6763,7 @@
      "type": "string"
     },
     "state_key": {
-     "description": "A state slot, e.g. 'user.home_city': a newer episode with the same key replaces this one.",
+     "description": "A state slot, e.g. 'user.home_city'; case and spacing are ignored. A newer episode with the same key replaces this one with no word-overlap check: the shared key is your claim that the facts fill one slot.",
      "type": "string"
     },
     "supersedes": {
@@ -6820,7 +6820,7 @@
      "type": "string"
     },
     "next": {
-     "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM.",
+     "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM, server-local time.",
      "type": "string"
     },
     "pointer": {
@@ -7029,7 +7029,7 @@
   "wrap_cancel": {
    "properties": {
     "force": {
-     "description": "The operator's call: end a wrap whose preparer is gone. Discards its compression.",
+     "description": "The operator's call: end a gated or token-bound wrap without its token when its preparer is gone. Discards its compression.",
      "type": "boolean"
     },
     "partial": {

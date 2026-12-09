@@ -208,7 +208,7 @@ def test_the_report_says_when_nothing_is_past():
 
 
 def test_the_wrap_prompt_is_untouched_by_the_reader():
-    """The replay of the dated-state prompt failed its verdict, so the wrap prompt is the 4.0 one: no block, no Dates rule."""
+    """The replay of the dated-state prompt failed its verdict, so the wrap prompt carries no stale-line block and no Dates rule."""
     from anneal_memory import rolling
 
     system, user = rolling.build_prompt("- due 11-01", rolling.Step("2026-11-29", ["a"], "LOG LINE", 0, 1))

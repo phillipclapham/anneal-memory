@@ -6,7 +6,7 @@ keeps loading as fact until a rewrite happens to drop it. This module finds thos
 lines, with no model call and no dependency, so an operator or a host can read them
 (``anneal-memory stale``, the ``stale`` MCP tool, ``find_stale``). The wrap prompt does
 not use it: a replay of a prompt that listed these lines to the model did not beat the
-4.0 prompt (see the CHANGELOG), so the measured wrap prompt is unchanged.
+4.0 prompt (see the CHANGELOG), so the wrap prompt carries no stale-line block and no date rule.
 
 The reader is deliberately small and fails to the side of staying quiet about a date it
 cannot place:

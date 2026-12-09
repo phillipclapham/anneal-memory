@@ -82,7 +82,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "state_key": {
                     "type": "string",
-                    "description": "A state slot, e.g. 'user.home_city': a newer episode with the same key replaces this one.",
+                    "description": "A state slot, e.g. 'user.home_city'; case and spacing are ignored. A newer episode with the same key replaces this one with no word-overlap check: the shared key is your claim that the facts fill one slot.",
                 },
                 "derived_from": {
                     "type": "array",
@@ -141,7 +141,7 @@ TOOLS: list[dict[str, Any]] = [
                     "type": "integer",
                     "description": (
                         "Maximum episodes. Ranked by relevance: up to 20 (stopping "
-                        "at 24,000 characters); 100 otherwise. Ranked word by word, the default is 10."
+                        "at about 24,000 characters); 100 otherwise. Ranked word by word, the default is 10. 0 returns nothing."
                     ),
                 },
                 "order": {
@@ -186,7 +186,7 @@ TOOLS: list[dict[str, Any]] = [
             "before today and that also looks forward (says something is due, "
             "pending, asked, unknown or still to do). A completed-act date "
             "('landed 11-25'), an as-of stamp and a past date on a line that "
-            "only records history do not count. Read-only; the wrap does not "
+            "only records history usually do not count. Read-only; the wrap does not "
             "use it, so call it to check the file between wraps. A listed line "
             "is a question (is it still true?), not a verdict: most are not stale."
         ),
@@ -278,7 +278,7 @@ TOOLS: list[dict[str, Any]] = [
             "reports when the wrap started, and one opened moments ago is "
             "probably a live peer rather than a corpse. Prefer finishing a wrap "
             "you opened yourself, and do not cancel to get past a "
-            "save_continuity refusal: fix the text and save again. "
+            "save_continuity refusal you can fix by editing the text: save again. "
             "Pass the wrap_token prepare_wrap gave you if the wrap is yours; "
             "omit it to cancel whatever is current. A refusal says what else "
             "the call needs."
@@ -297,7 +297,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "force": {
                     "type": "boolean",
-                    "description": "The operator's call: end a wrap whose preparer is gone. Discards its compression.",
+                    "description": "The operator's call: end a gated or token-bound wrap without its token when its preparer is gone. Discards its compression.",
                 },
                 "partial": {
                     "type": "boolean",
@@ -385,7 +385,7 @@ TOOLS: list[dict[str, Any]] = [
                     "enum": ["hot", "warm", "cold", "parked"],
                 },
                 "salience": {"type": "integer", "minimum": 0, "maximum": 3},
-                "next": {"type": "string", "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM."},
+                "next": {"type": "string", "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM, server-local time."},
                 "pointer": {"type": "string"},
             },
             "required": ["type", "text"],
@@ -429,7 +429,8 @@ TOOLS: list[dict[str, Any]] = [
         "name": "spore_update",
         "description": (
             "Change fields of an open spore; an empty string clears next, "
-            "pointer or domain. add_note appends a dated note."
+            "pointer or domain. add_note appends a dated note. Does not bump "
+            "`seen`: use spore_touch for engagement."
         ),
         "inputSchema": {
             "type": "object",
@@ -521,7 +522,7 @@ TOOLS: list[dict[str, Any]] = [
                     "enum": ["hot", "warm", "cold", "parked"],
                 },
                 "salience": {"type": "integer", "minimum": 0, "maximum": 3},
-                "next": {"type": "string", "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM."},
+                "next": {"type": "string", "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM, server-local time."},
                 "pointer": {"type": "string"},
             },
             "required": ["type", "text"],
@@ -565,7 +566,8 @@ TOOLS: list[dict[str, Any]] = [
         "name": "intention_update",
         "description": (
             "Change fields of an open intention; an empty string clears next, "
-            "pointer or domain. add_note appends a dated note."
+            "pointer or domain. add_note appends a dated note. Does not bump "
+            "`seen`: use intention_touch for engagement."
         ),
         "inputSchema": {
             "type": "object",

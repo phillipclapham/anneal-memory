@@ -1553,6 +1553,21 @@ class TestReadMessageBoundedRead:
             assert _read_message()["id"] == 2
             assert _read_message() is _EOF
 
+    def test_no_read_after_eof_when_stdin_ends_on_a_blank_line(self):
+        """A blank line then EOF is one EOF, not a second read after it (a TTY
+        would wait for another Ctrl-D)."""
+        from types import SimpleNamespace
+
+        reads = [b"  \n", b""]
+
+        class Once:
+            def readline(self, limit=-1):
+                assert reads, "read after EOF"
+                return reads.pop(0)
+
+        with patch("sys.stdin", SimpleNamespace(buffer=Once())):
+            assert _read_message() is _EOF
+
     @pytest.mark.parametrize("unit", [" ".encode(), b"\x1c"])
     def test_oversized_non_ascii_whitespace_line_is_refused_not_skipped(self, unit):
         """str.strip drops U+00A0 and 0x1C-0x1F, bytes.strip keeps them: a line of

@@ -99,8 +99,7 @@ _READ_CHUNK = 64 * 1024
 
 
 def _read_line_bounded(read: Callable[[int], bytes]) -> bytes | int | None:
-    """Read one line (a whitespace-only line reads on to the next) in chunks,
-    holding at most _MAX_MESSAGE_SIZE bytes of it.
+    """Read one line in chunks, holding at most _MAX_MESSAGE_SIZE bytes of it.
 
     ``read(n)`` returns up to n bytes, ending at a newline. Returns the line
     stripped of ASCII whitespace (``bytes.strip``), None at EOF before any byte,
@@ -119,6 +118,7 @@ def _read_line_bounded(read: Callable[[int], bytes]) -> bytes | int | None:
         if not chunk:
             break
         got_any = True
+        ended = chunk.endswith(b"\n")  # before the strip below drops it
         if not count:
             chunk = chunk.lstrip()
         body = chunk.rstrip()
@@ -129,7 +129,7 @@ def _read_line_bounded(read: Callable[[int], bytes]) -> bytes | int | None:
             # anyway) or makes the line too large: neither is kept
             buf += chunk[: _MAX_MESSAGE_SIZE - count]
         count += len(chunk)
-        if chunk.endswith(b"\n"):
+        if ended:
             break
     if not got_any:
         return None

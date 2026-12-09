@@ -2991,6 +2991,9 @@ _PROTECTED_TEAM_EPISODES = (
     "JOIN team_snapshot ts ON ts.key = se.key AND ts.active = 1"
 )
 
+# The one selection prune() deletes by and prune --dry-run counts by (one bind: the cutoff).
+_PRUNABLE_WHERE = f"timestamp < ? AND id NOT IN ({_PROTECTED_TEAM_EPISODES})"
+
 
 def connect(
     path: str | Path, *, must_exist: bool = False, read_only: bool = False, **kwargs: Any
@@ -9454,8 +9457,7 @@ class Store:
         cutoff = retention_cutoff(days, "older_than_days")
         with self._db_boundary("prune"):
             row = self._conn.execute(
-                "SELECT COUNT(*) FROM episodes WHERE timestamp < ? AND id NOT IN "
-                f"({_PROTECTED_TEAM_EPISODES})", (cutoff,)
+                f"SELECT COUNT(*) FROM episodes WHERE {_PRUNABLE_WHERE}", (cutoff,)
             ).fetchone()
         return int(row[0])
 
@@ -9499,8 +9501,7 @@ class Store:
             # linker or target, owned or not (an
             # explicit delete stays the operator's act).
             rows = self._conn.execute(
-                "SELECT * FROM episodes WHERE timestamp < ? AND id NOT IN "
-                f"({_PROTECTED_TEAM_EPISODES})", (cutoff,)
+                f"SELECT * FROM episodes WHERE {_PRUNABLE_WHERE}", (cutoff,)
             ).fetchall()
 
             if not rows:

@@ -1555,10 +1555,14 @@ class TestReadMessageBoundedRead:
 
     def test_no_read_after_eof_when_stdin_ends_on_a_blank_line(self):
         """A blank line then EOF is one EOF, not a second read after it (a TTY
-        would wait for another Ctrl-D)."""
+        would wait for another Ctrl-D), with or without the final newline."""
+        for first in (b"  \n", b"  "):
+            self._eof_once(first)
+
+    def _eof_once(self, first):
         from types import SimpleNamespace
 
-        reads = [b"  \n", b""]
+        reads = [first, b""]
 
         class Once:
             def readline(self, limit=-1):

@@ -102,7 +102,7 @@ def _read_line_bounded(read: Callable[[int], bytes]) -> bytes | int | None:
     """Read one line in chunks, holding at most _MAX_MESSAGE_SIZE bytes of it.
 
     ``read(n)`` returns up to n bytes, ending at a newline. Returns the line
-    stripped of ASCII whitespace (``bytes.strip``), None at EOF before any byte,
+    stripped of ASCII whitespace (``bytes.strip``), None at EOF before any non-whitespace byte,
     or, for a line whose stripped length passes _MAX_MESSAGE_SIZE, that length
     as an int, after reading the rest of the line and discarding it so the next
     read starts on the next line. ``bytes.strip`` only removes ASCII bytes,
@@ -110,14 +110,13 @@ def _read_line_bounded(read: Callable[[int], bytes]) -> bytes | int | None:
     in what is returned.
     """
     buf = bytearray()
-    got_any = False
+    ended = False
     count = 0  # bytes read after the leading whitespace
     size = 0  # bytes up to the last non-whitespace byte: the stripped length
     while True:
         chunk = read(_READ_CHUNK)
         if not chunk:
             break
-        got_any = True
         ended = chunk.endswith(b"\n")  # before the strip below drops it
         if not count:
             chunk = chunk.lstrip()
@@ -131,8 +130,8 @@ def _read_line_bounded(read: Callable[[int], bytes]) -> bytes | int | None:
         count += len(chunk)
         if ended:
             break
-    if not got_any:
-        return None
+    if not size and not ended:
+        return None  # EOF with nothing but whitespace read: one EOF, no second read
     if size > _MAX_MESSAGE_SIZE:
         return size
     # Trim in place: a slice, then bytes(), would hold two more copies of a

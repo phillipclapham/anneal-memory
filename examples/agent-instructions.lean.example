@@ -22,8 +22,8 @@ resource). A note that there is no memory file yet means a first session.
 
 **During work:** `record` decisions, observations, tensions, questions,
 outcomes and context as they happen: the *reasoning*, not just the fact
-("chose X because Y"). Record proactively; aim for 5-15 episodes a
-session. When a fact changes, record the new one with `supersedes` (the
+("chose X because Y"). Aim for 5-15 episodes a session. Don't record code changes (git has them), transient debugging
+or what the docs say: record what would change a decision. When a fact changes, record the new one with `supersedes` (the
 old episode's id) or a `state_key`. Plant a spore (`spore_add`) the moment
 a loop opens.
 
@@ -31,18 +31,8 @@ a loop opens.
 decided and use what comes back. If it returns nothing, go ahead and say
 so. A store that is never read before deciding is dead.
 
-**Wrap (at "wrap up" / "save memory" / "we're done"):**
-1. `prepare_wrap` opens one step (the oldest unwrapped day) and returns a
-   wrap token and a prompt.
-2. Run that prompt in a FRESH context with nothing else (in Claude Code, a
-   subagent given only the prompt text). Not in this conversation.
-3. `save_continuity` with the model's whole reply and the token.
-If episodes from later days are still waiting, prepare again and repeat.
-A refused save writes nothing; run the step again. If `prepare_wrap`
-downgrades to capture-only, nothing is lost: tell your human what it
-says (episodes waiting, and the one claim command). Consolidating is the
-operator's act; never try to claim the baton.
+**Wrap (at "wrap up" / "save memory" / "we're done"):** call `prepare_wrap`
+and do what its reply says.
 
 **Staying current:** after upgrading the package, run `anneal-memory
-migrate check`. It proposes edits to *these* instructions so they don't
-drift from the package (it never edits your files). Then `migrate ack`.
+migrate check` and do what it says.

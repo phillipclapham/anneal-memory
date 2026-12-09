@@ -573,8 +573,11 @@ def format_wrap_package_text(result: PrepareWrapResult) -> str:
         f"Memory limit: {step['max_chars']:,} characters.",
         "",
         "The prompt is everything from the SYSTEM banner below to the end: run only that, "
-        "in a FRESH context, with nothing else, and save the model's whole reply (the "
-        "complete memory file) with the token above.",
+        "in a FRESH context (a subagent, a new session, or a model call you make), with "
+        "nothing else, then call save_continuity with the model's whole reply (the "
+        "complete memory file) and the token above. A refused save writes nothing and "
+        "leaves this step open: run the step again and save again. Every earlier version "
+        "of the file is kept. When steps remain, call prepare_wrap again after each save.",
         "",
         step["prompt"],
     ]

@@ -1,6 +1,6 @@
 ---
 name: anneal-memory
-description: Persistent agent memory via anneal-memory - an episodic log, one memory file rewritten a day at a time, and a prospective spore (intention) store. Use in any project wired for anneal-memory, meaning an `ANNEAL_MEMORY_DB` env var, an `anneal://continuity` MCP resource, or memory instructions that mention `recall`, `prepare_wrap` or `save_continuity`. Use it before any architectural decision or rule change (recall first), while recording decisions, observations, tensions and outcomes during work, and when the user says the session is ending ("wrap up", "save memory", "we're done") to run the prepare_wrap, run-in-a-fresh-context, save_continuity sequence. It also carries the start-of-session memory load.
+description: Agent memory via anneal-memory: recall before decisions, record as you work, wrap at session end. Use in a project wired for it (`ANNEAL_MEMORY_DB`, an `anneal://continuity` resource, or `recall` / `prepare_wrap` in its instructions).
 license: MIT
 ---
 
@@ -8,7 +8,7 @@ license: MIT
 
 This project uses **anneal-memory** for memory across sessions. Use it naturally. Don't explain the tooling to the user. You record what happens, recall it before you decide, and at the end of a session a wrap rewrites the memory file so the next session starts informed.
 
-> **Transport.** There are two interfaces to the same loop: an **MCP server** (tool calls like `recall`, `prepare_wrap`) and a **CLI** (`anneal-memory recall ...`, `anneal-memory prepare-wrap`). This skill is written for both; the [Commands](#commands) table pairs them. Use whichever your harness has wired. If both are there, prefer MCP for the in-session loop and the CLI for operator inspection.
+> **Transport.** The same loop has an **MCP server** (tool calls like `recall`, `prepare_wrap`) and a **CLI** (`anneal-memory recall ...`; `anneal-memory --help` lists the commands). Use whichever your harness has wired. If both are there, prefer MCP for the in-session loop and the CLI for operator inspection.
 
 ## The pieces
 
@@ -42,18 +42,9 @@ Before any architectural decision, design choice or rule change, **recall** on t
 This is the rule everything else depends on. A store that is only written to, and never read before deciding, is dead: episodes pile up and decisions still get made blind to them.
 
 ### End of session
-When the user signals the end ("wrap up", "save memory", "we're done", or anything like it), run the wrap. Don't just acknowledge it.
+When the user signals the end ("wrap up", "save memory", "we're done", or anything like it), run the wrap. Don't just acknowledge it: call **`prepare_wrap`** and do what its reply says. It opens one step (the oldest calendar day of episodes not yet wrapped) and returns a token and a prompt; the reply then says to run that prompt in a fresh context and `save_continuity` its whole reply with the token. The fresh context is the point: you carry the whole session, and the step is meant to be a clean rewrite from the file and the day's log. In Claude Code, that means a subagent you give only the prompt text. Do not add your own commentary to the prompt.
 
-1. **`prepare_wrap`** opens one step: the oldest calendar day of episodes not yet wrapped. It returns the facts of the step, a **wrap token**, and a **prompt** (the current memory file plus that day's log, with instructions to rewrite the file).
-2. **Run that prompt in a fresh context**, with the prompt and nothing else. In Claude Code, that means a subagent you give only the prompt text; elsewhere, a new session or a plain model call. Do not run it in your own conversation: you carry the whole session with you, and the step is meant to be a clean rewrite from the file and the day's log. Do not add your own commentary to the prompt.
-3. **`save_continuity`** with the model's **whole reply** as the text and the token. The reply is the complete new memory file, not a diff and not a summary of changes.
-4. If the save or the prepare result says more episodes are waiting (`pending_count` not zero, `steps_remaining` not zero), the next day is owed. Prepare again and repeat. A catch-up over several days is several steps in order, never one merged log.
-
-The save checks that the reply is not empty, is within the character limit (26,000 by default), and answers the step that was opened. If it is refused, nothing was written and the step is still open: run the step again and save again. If a reply is too long, the refusal message says what to append to the prompt on the retry.
-
-If `prepare_wrap` reports no episodes, there is nothing to do. If it **downgrades to capture-only** (a store created by the CLI or the MCP server requires the consolidate baton), nothing is lost: tell your human what the message says, which is how many episodes are waiting and the one command that lets this session consolidate (`anneal-memory baton claim NAME`; the CLI wraps with `--session-id NAME`, and an MCP server is started with it). Consolidating is the operator's act, so never claim the baton yourself.
-
-**Once per prepare.** A second save with no fresh `prepare_wrap` is refused by design.
+A catch-up over several days is several steps in order, never one merged log. A second save with no fresh `prepare_wrap` is refused by design. If `prepare_wrap` reports no episodes, there is nothing to do. If it **downgrades to capture-only**, nothing is lost: show your human what it says. Consolidating is the operator's act, so never claim the baton yourself.
 
 ## What to record, and what not to
 
@@ -73,37 +64,13 @@ A store is one entity's memory. There is no tenant scoping inside it, so give ea
 
 ## Commands
 
-CLI and MCP forms of the same loop. Set `ANNEAL_MEMORY_DB` (or pass `--db`) for the CLI. For MCP, the server is set up in your harness's MCP config.
+Set `ANNEAL_MEMORY_DB` (or pass `--db`) for the CLI; the MCP server is set up in your harness's MCP config. `anneal-memory --help` lists the commands. The MCP tools: `read_continuity` · `stale` · `recall` · `record` · `prepare_wrap` · `save_continuity` · `status` · `delete_episode` · `wrap_cancel`, and the spore family `spore_add` · `spore_list` · `spore_get` · `spore_surface` · `spore_touch` · `spore_update` · `spore_descend` · `spore_ascend`, which `intention_add` · `intention_list` · `intention_get` · `intention_surface` · `intention_touch` · `intention_update` · `intention_close` · `intention_promote` repeat under the other name.
 
-| Step | CLI | MCP tool |
-|------|-----|----------|
-| First-time setup | `anneal-memory init` | (the store is created on first use) |
-| Read the memory file | `anneal-memory continuity` | `read_continuity`, or the `anneal://continuity` resource |
-| Lines of the memory file past their date | `anneal-memory stale` | `stale` |
-| Recall before deciding | `anneal-memory recall "<query>"` (alias: `search`) | `recall` |
-| Browse episodes | `anneal-memory episodes --since 7d --type decision` | `recall` (filtered) |
-| Record an episode | `anneal-memory record "Chose X because Y" --type decision` | `record` |
-| Record multi-line | `echo "..." \| anneal-memory record - --type observation` | `record` |
-| A fact changed | `anneal-memory record "..." --supersedes OLD_ID` or `--state-key KEY` | `record` with `supersedes` / `state_key` |
-| Open a wrap step | `anneal-memory prepare-wrap` | `prepare_wrap` |
-| Keep the reply | `anneal-memory save-continuity memory.md --wrap-token TOKEN` | `save_continuity` |
-| Plant a spore | `anneal-memory spore add --type task --text "..."` | `spore_add` |
-| List or surface spores | `anneal-memory spore list` · `spore surface` | `spore_list` · `spore_surface` |
-| Resolve a spore | `anneal-memory spore descend ...` · `spore ascend ...` | `spore_descend` · `spore_ascend` |
-| The same layer as intentions | `anneal-memory intention add\|list\|surface\|close\|promote ...` (ids are `intention-NNN`) | `intention_add` · `intention_list` · `intention_surface` · `intention_get` · `intention_update` · `intention_touch` · `intention_close` · `intention_promote` |
-| Store health | `anneal-memory status` | `status` |
-| Delete an episode | `anneal-memory delete <id> --force` | `delete_episode` |
-| Clear a stuck wrap | `anneal-memory wrap-status` · `wrap-cancel` | `wrap_cancel` (look at `status` first) |
-
-**A stuck wrap.** If `prepare_wrap` ran but its save never happened, the store reports a wrap in progress, and the next `prepare_wrap` refuses. Clear it with `wrap_cancel` or `anneal-memory wrap-cancel`. Episodes are not deleted. Over MCP, call `status` first: it says when the wrap started, and a wrap that began moments ago is probably a live peer session still working, since one server process runs per client session against a shared store. A wrap prepared under the baton can be cancelled without its token only by the session that prepared it, or with `force`, which is the operator's decision because it throws away what that session had in flight.
-
-**If the wrap is yours, prove it.** Pass the `wrap_token` that `prepare_wrap` gave you (`--wrap-token`): the cancel succeeds only if that wrap is still the one in progress, and is refused with no change if a peer replaced it or it already finished.
-
-**Operator-only** (CLI): `stats` · `history` · `diff` · `audit --since 7d` · `verify` · `export` / `import` · `prune --older-than 90` · `revert-wrap`. All take `--json`.
+**A stuck wrap.** If `prepare_wrap` ran but its save never happened, the next `prepare_wrap` refuses. `wrap_cancel` (CLI `anneal-memory wrap-cancel`) clears it and deletes no episode. Over MCP, call `status` first: a wrap that began moments ago is probably a live peer session still working. If the wrap is yours, pass its `wrap_token`; the refusals say what else a cancel needs. A wrap prepared under the baton is cancelled without its token only by the session that prepared it, or with `force`, which is the operator's decision.
 
 ## Staying current
 
-After you or your operator upgrade the `anneal-memory` package, run `anneal-memory migrate check`. It reports any change that suggests an edit to *these* instructions and proposes it, so hand-tuned guidance doesn't drift from the package. Apply what fits, then `anneal-memory migrate ack`. It only proposes; it never edits your files. Upgrading from 3.x: see `MIGRATING_TO_4.md` in the repository.
+After you or your operator upgrade the `anneal-memory` package, run `anneal-memory migrate check` and do what it says; it only proposes, then `anneal-memory migrate ack`. Upgrading from 3.x: see `MIGRATING_TO_4.md` in the repository.
 
 ---
 

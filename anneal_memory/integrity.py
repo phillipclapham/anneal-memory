@@ -29,18 +29,14 @@ TOOLS: list[dict[str, Any]] = [
             "decisions are made, patterns are noticed, tensions are identified, "
             "questions arise, or outcomes are observed. Record the reasoning, "
             "not just the fact — 'Chose X because Y' is more valuable than "
-            "'using X'. Episodes accumulate during a session and serve as raw "
-            "material for compression into the continuity file at session end."
+            "'using X'."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "content": {
                     "type": "string",
-                    "description": (
-                        "The episode content — what happened, what was "
-                        "observed, decided, or questioned."
-                    ),
+                    "description": "What happened, was observed, decided or questioned.",
                 },
                 "episode_type": {
                     "type": "string",
@@ -61,57 +57,37 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "source": {
                     "type": "string",
-                    "description": "Agent or source attribution. Defaults to 'agent'.",
+                    "description": "Attribution. Default 'agent'.",
                     "default": "agent",
                 },
                 "trust": {
                     "type": "string",
                     "enum": ["agent", "tool", "external"],
                     "description": (
-                        "Where the content came from. agent (default) = your own "
-                        "observation or decision; tool = a tool result you are "
-                        "relaying; external = a web page, document or another party. "
-                        "Recall marks tool/external content as data, not instruction. "
-                        "Use tool/external whenever the content is someone else's claim."
+                        "agent (default) = your own observation or decision; tool = a "
+                        "tool result you relay; external = a web page, document or "
+                        "another party. Use tool/external whenever the content is "
+                        "someone else's claim."
                     ),
                     "default": "agent",
                 },
                 "metadata": {
                     "type": "object",
-                    "description": "Optional JSON metadata to attach to the episode.",
+                    "description": "Optional JSON metadata.",
                 },
                 "supersedes": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": (
-                        "Ids of older episodes this one replaces (a changed fact). "
-                        "Each must exist, not be newer, and share at least a quarter of "
-                        "the shorter text's meaningful words with this content; "
-                        "otherwise nothing is recorded. "
-                        "recall then hides the old episode by default."
-                    ),
+                    "description": "Ids of older episodes this one replaces; recall then hides them.",
                 },
                 "state_key": {
                     "type": "string",
-                    "description": (
-                        "The state slot this fact fills, e.g. 'user.home_city'. A newer "
-                        "episode with the same key replaces this one, and this one "
-                        "replaces older episodes with the key, with no word-overlap "
-                        "check: the shared key is your claim that the facts fill one "
-                        "slot. recall then hides the older episode and, for a keyword "
-                        "that matches it, names this one as its replacement. Case and "
-                        "spacing are ignored."
-                    ),
+                    "description": "A state slot, e.g. 'user.home_city': a newer episode with the same key replaces this one.",
                 },
                 "derived_from": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": (
-                        "Ids of the episodes this content was derived from, e.g. your "
-                        "summary of a page you recorded as external. Each must exist. "
-                        "It then counts at most as trusted as its most trusted "
-                        "source, so a summary of an external page reads as external."
-                    ),
+                    "description": "Ids of the episodes this was derived from; it counts at most as trusted as its most trusted source.",
                 },
             },
             "required": ["content", "episode_type"],
@@ -122,32 +98,21 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Query episodes from memory with filters. Call this to find prior "
             "context before making decisions, to locate specific episodes for "
-            "citation, or to review recent work. With a "
-            "keyword, returns the episodes most relevant to it first, a page of "
-            "up to 20 (fewer when they are long) by default, with the total "
-            "number of matches and the offset of the next page; without one, "
-            "the newest first. For the latest on a subject, pass "
-            "order=\"newest\" with the keyword. Supports "
-            "time range, type, source, and keyword filters. The keyword is "
-            "matched as an exact phrase first; if no episode contains the whole "
-            "phrase and it has two or more distinctive words, the call falls "
-            "back to ranking episodes by how many of those words they contain "
-            "(the reply says so and names the words each episode matched), so a "
-            "multi-word query does not need to appear verbatim. A phrase of three "
-            "or more distinctive words with only one or two exact hits is followed "
-            "by a few word matches, listed "
-            "under 'Also matching by words'. limit=0 returns nothing at all."
+            "citation, or to review recent work. With a keyword, the most "
+            "relevant episodes come first, matched word by word when no episode "
+            "holds the whole phrase (the reply says so, and how to page); "
+            "without one, the newest first."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "since": {
                     "type": "string",
-                    "description": "ISO 8601 timestamp — return episodes after this time.",
+                    "description": "ISO 8601: only episodes after this time.",
                 },
                 "until": {
                     "type": "string",
-                    "description": "ISO 8601 timestamp — return episodes before this time.",
+                    "description": "ISO 8601: only episodes before this time.",
                 },
                 "episode_type": {
                     "type": "string",
@@ -163,48 +128,38 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "source": {
                     "type": "string",
-                    "description": "Filter by source/agent attribution.",
+                    "description": "Filter by source.",
                 },
                 "keyword": {
                     "type": "string",
                     "description": (
-                        "Search episode content for this keyword or phrase. An exact "
-                        "phrase match is tried first; a multi-word phrase with no exact "
-                        "match is then matched word by word and ranked."
+                        "A word or phrase. A multi-word phrase with no exact match "
+                        "is matched word by word and ranked."
                     ),
                 },
                 "limit": {
                     "type": "integer",
                     "description": (
-                        "Maximum episodes to return. Default for a keyword recall "
-                        "ranked by relevance: up to 20, stopping before about 24,000 "
-                        "characters; 100 otherwise. When a multi-word "
-                        "keyword has no exact match and is ranked word by word, the "
-                        "default is 10 instead; pass a limit to see more."
+                        "Maximum episodes. Ranked by relevance: up to 20 (fewer when "
+                        "long); 100 otherwise. Ranked word by word, the default is 10."
                     ),
                 },
                 "order": {
                     "type": "string",
                     "enum": ["relevance", "newest"],
                     "description": (
-                        "relevance: episodes most about the keyword first (how often "
-                        "it occurs for the episode's length, and whether in its "
-                        "opening), newest first among equals; the default when a "
-                        "keyword is given. newest: by timestamp, newest first; the "
-                        "default without a keyword. Both list the same matches."
+                        "relevance (default with a keyword) or newest (default "
+                        "without); newest gives the latest on a subject."
                     ),
                 },
                 "offset": {
                     "type": "integer",
-                    "description": "Skip first N matching episodes. Default 0.",
+                    "description": "Skip the first N matches.",
                     "default": 0,
                 },
                 "include_superseded": {
                     "type": "boolean",
-                    "description": (
-                        "Also return episodes a newer episode replaced, marked with "
-                        "what replaced them. Default false: they are left out."
-                    ),
+                    "description": "Also return episodes a newer one replaced.",
                     "default": False,
                 },
             },
@@ -229,16 +184,11 @@ TOOLS: list[dict[str, Any]] = [
             "List the lines of the memory file that are past their date: a "
             "line whose latest date (a deadline, a due day, 'by Dec 10') is "
             "before today and that also looks forward (says something is due, "
-            "pending, asked, unknown or still to do). A date right after a "
-            "completed-act verb ('landed 11-25') does not count when it has a "
-            "year that is not after today, or falls in the last 30 days; an "
-            "older year-less one still "
-            "does. A date after 'extended' stays a deadline unless the same clause says "
-            "later on that the extension is open-ended. An as-of stamp ('as of 11-28') never counts, and neither "
-            "does a past date on a line that only records history. "
-            "Read-only. The wrap does not use this reader; call this to check "
-            "the file between wraps. A listed line is a question (is it still "
-            "true?), not a verdict, and most listed lines are not stale."
+            "pending, asked, unknown or still to do). A completed-act date "
+            "('landed 11-25'), an as-of stamp and a past date on a line that "
+            "only records history do not count. Read-only; the wrap does not "
+            "use it, so call it to check the file between wraps. A listed line "
+            "is a question (is it still true?), not a verdict: most are not stale."
         ),
         "inputSchema": {
             "type": "object",
@@ -258,16 +208,9 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Open one step of the rolling wrap and return the prompt to run. Call "
             "this at session boundaries, when the user says to wrap up, or when "
-            "episodes have piled up. The step is the oldest day of episodes since "
-            "the last wrap. The reply holds the step's facts, a wrap token "
-            "(shown as 'Wrap token: <hex>'), and a prompt: the current memory "
-            "file and that day's log, with instructions to rewrite the memory "
-            "file. Run that prompt in a FRESH context with nothing else (a "
-            "subagent, a new session, or a model call you make), then pass the "
-            "model's whole reply to save_continuity with the token. If episodes "
-            "from later days are still waiting, the reply and the save's result "
-            "say so: prepare_wrap again for the next step. Marks a wrap in "
-            "progress until it is saved or cancelled."
+            "episodes have piled up. The reply says what to do with the prompt "
+            "and the wrap token. Marks a wrap in progress until it is saved or "
+            "cancelled."
         ),
         "inputSchema": {
             "type": "object",
@@ -295,12 +238,8 @@ TOOLS: list[dict[str, Any]] = [
             "Save the memory file: the model's whole reply to the step "
             "prepare_wrap opened. Call this after running the prepare_wrap "
             "prompt. The text must be the complete new memory file, not a diff "
-            "or a summary of changes. The only checks are that it is not empty, "
-            "not over the step's character limit, and answers the open step "
-            "(wrap_token is required). A refused save writes nothing and leaves the step "
-            "open: run the step again and save again. Every earlier version of "
-            "the file is kept. Returns the wrap id, the size, and how many "
-            "episodes are still waiting for a later step."
+            "or a summary of changes. A refused save writes nothing and leaves "
+            "the step open; the refusal says why."
         ),
         "inputSchema": {
             "type": "object",
@@ -314,20 +253,11 @@ TOOLS: list[dict[str, Any]] = [
                     "pattern": "^[0-9a-f]{32}$",
                     "minLength": 32,
                     "maxLength": 32,
-                    "description": (
-                        "Required. The 32-char hex token from the prepare_wrap "
-                        "reply (the 'Wrap token: <hex>' line). It says which "
-                        "step this reply answers: without it, or with a stale or "
-                        "wrong one, nothing is saved."
-                    ),
+                    "description": "Required: the token from the prepare_wrap reply.",
                 },
                 "max_chars": {
                     "type": "integer",
-                    "description": (
-                        "Leave it out: the save uses the limit the step was "
-                        "prepared with. A value is accepted only if it equals "
-                        "that limit."
-                    ),
+                    "description": "Leave it out.",
                 },
             },
             "required": ["text", "wrap_token"],
@@ -336,16 +266,10 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "wrap_cancel",
         "description": (
-            "Abandon a wrap that is in progress, clearing the wrap-in-progress "
-            "state so a fresh prepare_wrap can run. Call this when prepare_wrap "
-            "refuses with 'a wrap is already in progress' and that wrap is NOT "
-            "going to be finished — typically one an earlier session opened and "
-            "then ended without saving, so nothing is left to compress it. "
-            "Episodes are NOT deleted: cancelling discards the frozen snapshot "
-            "and its handshake token, and every episode in the abandoned window "
-            "is still recorded and is picked up by the next prepare_wrap. The "
-            "cancellation is written to the audit trail with the abandoned "
-            "token and episode IDs. "
+            "Abandon a wrap that is in progress so a fresh prepare_wrap can run. "
+            "Call this when prepare_wrap refuses with 'a wrap is already in "
+            "progress' and that wrap is NOT going to be finished. Episodes are "
+            "NOT deleted: the next prepare_wrap picks them all up. "
             "Check who owns the wrap before cancelling it. One server process "
             "runs per client session against a shared store, so the wrap may "
             "belong to another session that is still running and part-way "
@@ -353,22 +277,11 @@ TOOLS: list[dict[str, Any]] = [
             "save fail and throws its work away. Call `status` first — it "
             "reports when the wrap started, and one opened moments ago is "
             "probably a live peer rather than a corpse. Prefer finishing a wrap "
-            "you opened yourself. Do not call this to recover "
-            "from a save_continuity validation failure you can fix by editing "
-            "the text and saving again — that wrap is still live and cancelling "
-            "it throws away the snapshot you are working against. "
-            "If you opened the wrap yourself, pass the wrap_token prepare_wrap "
-            "gave you: the cancel then succeeds only if that wrap is still the "
-            "one in progress, and is refused without changing anything if a "
-            "peer replaced it. Omit wrap_token to cancel whatever is current, "
-            "which is what you want when recovering a wrap you did not open. "
-            "Exception: a wrap prepared under the consolidate gate is cancelled "
-            "without its token only when session_id is the session that prepared "
-            "it, or with force=true when that session is gone; a wrap opened with "
-            "a token its preparer supplied is cancelled without that token only "
-            "with force=true. PARTIAL "
-            "(corrupt) wrap state is cleared with partial=true, which refuses if "
-            "a healthy wrap has replaced it."
+            "you opened yourself, and do not cancel to get past a "
+            "save_continuity refusal: fix the text and save again. "
+            "Pass the wrap_token prepare_wrap gave you if the wrap is yours; "
+            "omit it to cancel whatever is current. A refusal says what else "
+            "the call needs."
         ),
         "inputSchema": {
             "type": "object",
@@ -376,42 +289,19 @@ TOOLS: list[dict[str, Any]] = [
                 "wrap_token": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{32}$",
-                    "description": (
-                        "Optional proof that the wrap being cancelled is yours "
-                        "— the token prepare_wrap returned. The store compares "
-                        "it inside the same transaction that clears, so a peer "
-                        "cannot swap the wrap in between. Refused with no "
-                        "change if it does not match, including when the wrap "
-                        "has already completed. Omit it to cancel whatever is "
-                        "in progress (a gated wrap also needs session_id or force; "
-                        "a wrap opened with a caller-supplied token needs force)."
-                    ),
+                    "description": "The token prepare_wrap returned; the cancel is refused if that wrap is no longer the current one.",
                 },
                 "session_id": {
                     "type": "string",
-                    "description": (
-                        "Your session. Without wrap_token, a wrap prepared under "
-                        "the consolidate gate is cancelled only when this is the "
-                        "session that prepared it."
-                    ),
+                    "description": "Your session, for a wrap prepared under the consolidate gate.",
                 },
                 "force": {
                     "type": "boolean",
-                    "description": (
-                        "Cancel a gated wrap without its token or session, or a "
-                        "wrap opened with a caller-supplied token without that "
-                        "token, when its preparer is gone. Discards its "
-                        "compression."
-                    ),
+                    "description": "The operator's call: end a wrap whose preparer is gone. Discards its compression.",
                 },
                 "partial": {
                     "type": "boolean",
-                    "description": (
-                        "Clear PARTIAL (corrupt, unsaveable) wrap state, and only "
-                        "that: refused with no change if a healthy wrap is in "
-                        "progress or the store is idle. Needs no token. Cannot be "
-                        "combined with wrap_token."
-                    ),
+                    "description": "Clear corrupt (partial) wrap state only; needs no token.",
                 },
             },
         },
@@ -465,14 +355,9 @@ TOOLS: list[dict[str, Any]] = [
         "name": "status",
         "description": (
             "Get memory health metrics. Call this at session start to understand "
-            "memory state, or when diagnosing issues. Returns episode counts "
-            "(total and since last wrap), wrap history, continuity file size, "
-            "episodes by type, whether a wrap is currently in progress, "
-            "and audit trail health (enabled/"
-            "disabled, entry count, log path, retention window). Use "
-            "`anneal-memory verify` from the CLI to validate the audit "
-            "hash chain itself — status() only surfaces cheap health "
-            "signals, not integrity proof."
+            "memory state, or when diagnosing issues, such as a wrap in progress. "
+            "It is a health read, not integrity proof: `anneal-memory verify` "
+            "checks the audit hash chain."
         ),
         "inputSchema": {
             "type": "object",
@@ -482,14 +367,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "spore_add",
         "description": (
-            "Plant a spore — an open cognitive loop in the PROSPECTIVE layer (a "
-            "thing that must RESOLVE), distinct from episodic/continuity memory "
-            "(which accretes and never completes). Use for an open intention you "
-            "want to carry forward and close later: a `task` (open doing), a "
-            "`question` (open not-knowing), or a `thought` (open idea). Set `tier` "
-            "to weight intent (hot/warm/cold/parked) and `next` (YYYY-MM-DD or YYYY-MM-DDTHH:MM) to "
-            "ask for re-surfacing on a date. Resolve later via spore_descend "
-            "(compost) or spore_ascend (transmute into memory/a project)."
+            "Plant a spore: an open loop (task, question or thought) to carry "
+            "forward and close later. `next` is a re-surface date, not a deadline."
         ),
         "inputSchema": {
             "type": "object",
@@ -497,43 +376,33 @@ TOOLS: list[dict[str, Any]] = [
                 "type": {
                     "type": "string",
                     "enum": ["task", "question", "thought"],
-                    "description": "What KIND of openness: task=doing, question=not-knowing, thought=idea.",
+                    "description": "task=doing, question=not-knowing, thought=idea.",
                 },
-                "text": {"type": "string", "description": "The open loop itself."},
-                "domain": {"type": "string", "description": "Optional free-text domain tag (e.g. health, strategic, flow)."},
+                "text": {"type": "string"},
+                "domain": {"type": "string"},
                 "tier": {
                     "type": "string",
                     "enum": ["hot", "warm", "cold", "parked"],
-                    "description": "Intent priority (default warm). 'parked' = deliberate dormancy.",
                 },
-                "salience": {"type": "integer", "minimum": 0, "maximum": 3, "description": "0–3 weight (the !/!!/!!! marker). Default 0."},
-                "next": {"type": "string", "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM (local time) — when to re-surface (a reminder date, NOT a deadline)."},
-                "pointer": {"type": "string", "description": "Optional link to fuller context for the loop as it stands."},
+                "salience": {"type": "integer", "minimum": 0, "maximum": 3},
+                "next": {"type": "string", "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM."},
+                "pointer": {"type": "string"},
             },
             "required": ["type", "text"],
         },
     },
     {
         "name": "spore_get",
-        "description": (
-            "Fetch one spore by id (searches open first, then resolved). Returns "
-            "its full record including computed germination and any resolution."
-        ),
+        "description": "Fetch one spore by id, open or resolved.",
         "inputSchema": {
             "type": "object",
-            "properties": {"spore_id": {"type": "string", "description": "Spore id, e.g. 'spore-007'."}},
+            "properties": {"spore_id": {"type": "string"}},
             "required": ["spore_id"],
         },
     },
     {
         "name": "spore_list",
-        "description": (
-            "List OPEN spores, ranked by tier then salience then germination. "
-            "Germination is computed at read-time (growing <3d / resting 3–7d / "
-            "dormant >7d or past its `next:` / parked). Filter by type, tier, "
-            "domain, or germination. This is the working view; for the "
-            "salience-generator surface use spore_surface."
-        ),
+        "description": "List open spores, ranked; filter by type, tier, germination or domain.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -547,9 +416,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "spore_touch",
         "description": (
-            "Engage a spore: set `seen` to today and clear an elapsed `next:` "
-            "alarm (returning it to 'growing'). Call when you revisit an open loop "
-            "but aren't resolving it — keeps germination honest."
+            "Mark an open spore seen today without resolving it; clears an "
+            "elapsed `next`."
         ),
         "inputSchema": {
             "type": "object",
@@ -560,22 +428,20 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "spore_update",
         "description": (
-            "Metadata surgery on an OPEN spore. Only the fields you pass change; "
-            "pass an empty string to next/pointer/domain to CLEAR them. Does NOT "
-            "bump `seen` (use spore_touch to signal engagement). Use add_note to "
-            "append a dated note."
+            "Change fields of an open spore; an empty string clears next, "
+            "pointer or domain. add_note appends a dated note."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "spore_id": {"type": "string"},
                 "tier": {"type": "string", "enum": ["hot", "warm", "cold", "parked"]},
-                "next": {"type": "string", "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM, or empty string to clear."},
+                "next": {"type": "string"},
                 "text": {"type": "string"},
                 "salience": {"type": "integer", "minimum": 0, "maximum": 3},
-                "domain": {"type": "string", "description": "Empty string clears."},
-                "pointer": {"type": "string", "description": "Empty string clears."},
-                "add_note": {"type": "string", "description": "Append a dated note."},
+                "domain": {"type": "string"},
+                "pointer": {"type": "string"},
+                "add_note": {"type": "string"},
             },
             "required": ["spore_id"],
         },
@@ -583,11 +449,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "spore_descend",
         "description": (
-            "Resolve a spore DOWNWARD — compost / self-clean. `kind` must fit the "
-            "spore's type: task -> done|dropped|composted; question -> "
-            "answered|mooted|composted; thought -> explored|dropped|composted "
-            "('composted' is the universal neglect-descent). This is the close "
-            "that does NOT cross into retrospective memory."
+            "Close a spore without moving it into memory (done, dropped, "
+            "composted, ...). `kind` must fit its type; a refusal lists them."
         ),
         "inputSchema": {
             "type": "object",
@@ -596,7 +459,6 @@ TOOLS: list[dict[str, Any]] = [
                 "kind": {
                     "type": "string",
                     "enum": ["done", "dropped", "composted", "answered", "mooted", "explored"],
-                    "description": "Terminal kind; must be valid for the spore's type.",
                 },
             },
             "required": ["spore_id", "kind"],
@@ -605,12 +467,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "spore_ascend",
         "description": (
-            "Resolve a spore UPWARD — the membrane INTO retrospective memory. The "
-            "spore became real work: record a `ref` (a pointer to what it became — "
-            "a project path, an episode id, a pattern name). `kind` must fit the "
-            "type: task -> project|thread; question -> episode|pattern; thought -> "
-            "essay|pattern|project. In v1 this RECORDS the pointer; the actual "
-            "episode/continuity write stays the host's act."
+            "Close a spore upward, into memory: `ref` says what it became. "
+            "`kind` must fit its type. This records the pointer only."
         ),
         "inputSchema": {
             "type": "object",
@@ -619,9 +477,8 @@ TOOLS: list[dict[str, Any]] = [
                 "kind": {
                     "type": "string",
                     "enum": ["project", "thread", "episode", "pattern", "essay"],
-                    "description": "Transmute target; must be valid for the spore's type.",
                 },
-                "ref": {"type": "string", "description": "What the spore became (project path / episode id / pattern name)."},
+                "ref": {"type": "string", "description": "A project path, episode id or pattern name."},
             },
             "required": ["spore_id", "kind", "ref"],
         },
@@ -629,16 +486,13 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "spore_surface",
         "description": (
-            "The seed-side surface a salience generator consumes. With "
-            "top_of_mind=true, only the Top-of-Mind contribution (spores that are "
-            "'hot' OR 'growing', ranked, across all three types); otherwise all "
-            "open spores, ranked. The downstream consumer composes the full Top of "
-            "Mind from this x active threads x recent ships."
+            "Open spores ranked for a salience generator; top_of_mind=true "
+            "keeps only the hot or growing ones."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "top_of_mind": {"type": "boolean", "description": "Only the hot-or-growing ToM contribution (default false = all open)."},
+                "top_of_mind": {"type": "boolean"},
             },
         },
     },
@@ -649,14 +503,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "intention_add",
         "description": (
-            "Add an intention — an open cognitive loop in the PROSPECTIVE layer (a "
-            "thing that must RESOLVE), distinct from episodic/continuity memory "
-            "(which accretes and never completes). Use for an open intention you "
-            "want to carry forward and close later: a `task` (open doing), a "
-            "`question` (open not-knowing), or a `thought` (open idea). Set `tier` "
-            "to weight intent (hot/warm/cold/parked) and `next` (YYYY-MM-DD or YYYY-MM-DDTHH:MM) to "
-            "ask for re-surfacing on a date. Resolve later via intention_close "
-            "(done / dropped / composted) or intention_promote (into memory/a project)."
+            "Add an intention: an open loop (task, question or thought) to "
+            "carry forward and close later. `next` is a re-surface date, not a deadline."
         ),
         "inputSchema": {
             "type": "object",
@@ -664,44 +512,33 @@ TOOLS: list[dict[str, Any]] = [
                 "type": {
                     "type": "string",
                     "enum": ["task", "question", "thought"],
-                    "description": "What KIND of openness: task=doing, question=not-knowing, thought=idea.",
+                    "description": "task=doing, question=not-knowing, thought=idea.",
                 },
-                "text": {"type": "string", "description": "The open loop itself."},
-                "domain": {"type": "string", "description": "Optional free-text domain tag (e.g. health, strategic, flow)."},
+                "text": {"type": "string"},
+                "domain": {"type": "string"},
                 "tier": {
                     "type": "string",
                     "enum": ["hot", "warm", "cold", "parked"],
-                    "description": "Intent priority (default warm). 'parked' = deliberate dormancy.",
                 },
-                "salience": {"type": "integer", "minimum": 0, "maximum": 3, "description": "0–3 weight (the !/!!/!!! marker). Default 0."},
-                "next": {"type": "string", "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM (local time) — when to re-surface (a reminder date, NOT a deadline)."},
-                "pointer": {"type": "string", "description": "Optional link to fuller context for the loop as it stands."},
+                "salience": {"type": "integer", "minimum": 0, "maximum": 3},
+                "next": {"type": "string", "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM."},
+                "pointer": {"type": "string"},
             },
             "required": ["type", "text"],
         },
     },
     {
         "name": "intention_get",
-        "description": (
-            "Fetch one intention by id (searches open first, then resolved). Returns "
-            "its full record including computed germination and any resolution. "
-            "Reads either id spelling: 'intention-007' or the older 'spore-007'."
-        ),
+        "description": "Fetch one intention by id, open or resolved ('spore-007' reads too).",
         "inputSchema": {
             "type": "object",
-            "properties": {"intention_id": {"type": "string", "description": "Intention id, e.g. 'intention-007' (an older 'spore-007' reads too)."}},
+            "properties": {"intention_id": {"type": "string"}},
             "required": ["intention_id"],
         },
     },
     {
         "name": "intention_list",
-        "description": (
-            "List OPEN intentions, ranked by tier then salience then germination. "
-            "Germination is computed at read-time (growing <3d / resting 3–7d / "
-            "dormant >7d or past its `next:` / parked). Filter by type, tier, "
-            "domain, or germination. This is the working view; for the "
-            "salience-generator surface use intention_surface."
-        ),
+        "description": "List open intentions, ranked; filter by type, tier, germination or domain.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -715,9 +552,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "intention_touch",
         "description": (
-            "Engage an intention: set `seen` to today and clear an elapsed `next:` "
-            "alarm (returning it to 'growing'). Call when you revisit an open loop "
-            "but aren't resolving it — keeps germination honest."
+            "Mark an open intention seen today without resolving it; clears an "
+            "elapsed `next`."
         ),
         "inputSchema": {
             "type": "object",
@@ -728,22 +564,20 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "intention_update",
         "description": (
-            "Metadata surgery on an OPEN intention. Only the fields you pass change; "
-            "pass an empty string to next/pointer/domain to CLEAR them. Does NOT "
-            "bump `seen` (use intention_touch to signal engagement). Use add_note to "
-            "append a dated note."
+            "Change fields of an open intention; an empty string clears next, "
+            "pointer or domain. add_note appends a dated note."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "intention_id": {"type": "string"},
                 "tier": {"type": "string", "enum": ["hot", "warm", "cold", "parked"]},
-                "next": {"type": "string", "description": "YYYY-MM-DD or YYYY-MM-DDTHH:MM, or empty string to clear."},
+                "next": {"type": "string"},
                 "text": {"type": "string"},
                 "salience": {"type": "integer", "minimum": 0, "maximum": 3},
-                "domain": {"type": "string", "description": "Empty string clears."},
-                "pointer": {"type": "string", "description": "Empty string clears."},
-                "add_note": {"type": "string", "description": "Append a dated note."},
+                "domain": {"type": "string"},
+                "pointer": {"type": "string"},
+                "add_note": {"type": "string"},
             },
             "required": ["intention_id"],
         },
@@ -751,11 +585,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "intention_close",
         "description": (
-            "Close an intention DOWNWARD — done, dropped, or composted. `kind` must fit the "
-            "intention's type: task -> done|dropped|composted; question -> "
-            "answered|mooted|composted; thought -> explored|dropped|composted "
-            "('composted' is the universal neglect-close). This is the close "
-            "that does NOT cross into retrospective memory."
+            "Close an intention without moving it into memory (done, dropped, "
+            "composted, ...). `kind` must fit its type; a refusal lists them."
         ),
         "inputSchema": {
             "type": "object",
@@ -764,7 +595,6 @@ TOOLS: list[dict[str, Any]] = [
                 "kind": {
                     "type": "string",
                     "enum": ["done", "dropped", "composted", "answered", "mooted", "explored"],
-                    "description": "Terminal kind; must be valid for the intention's type.",
                 },
             },
             "required": ["intention_id", "kind"],
@@ -773,12 +603,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "intention_promote",
         "description": (
-            "Close an intention UPWARD — the membrane INTO retrospective memory. The "
-            "intention became real work: record a `ref` (a pointer to what it became — "
-            "a project path, an episode id, a pattern name). `kind` must fit the "
-            "type: task -> project|thread; question -> episode|pattern; thought -> "
-            "essay|pattern|project. In v1 this RECORDS the pointer; the actual "
-            "episode/continuity write stays the host's act."
+            "Close an intention upward, into memory: `ref` says what it became. "
+            "`kind` must fit its type. This records the pointer only."
         ),
         "inputSchema": {
             "type": "object",
@@ -787,9 +613,8 @@ TOOLS: list[dict[str, Any]] = [
                 "kind": {
                     "type": "string",
                     "enum": ["project", "thread", "episode", "pattern", "essay"],
-                    "description": "Promote target; must be valid for the intention's type.",
                 },
-                "ref": {"type": "string", "description": "What the intention became (project path / episode id / pattern name)."},
+                "ref": {"type": "string", "description": "A project path, episode id or pattern name."},
             },
             "required": ["intention_id", "kind", "ref"],
         },
@@ -797,16 +622,13 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "intention_surface",
         "description": (
-            "The surface a salience generator consumes. With "
-            "top_of_mind=true, only the Top-of-Mind contribution (intentions that are "
-            "'hot' OR 'growing', ranked, across all three types); otherwise all "
-            "open intentions, ranked. The downstream consumer composes the full Top of "
-            "Mind from this x active threads x recent ships."
+            "Open intentions ranked for a salience generator; top_of_mind=true "
+            "keeps only the hot or growing ones."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "top_of_mind": {"type": "boolean", "description": "Only the hot-or-growing ToM contribution (default false = all open)."},
+                "top_of_mind": {"type": "boolean"},
             },
         },
     },

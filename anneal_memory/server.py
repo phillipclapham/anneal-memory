@@ -1540,6 +1540,8 @@ class Server:
             lines.append(
                 "Wrap in progress (prepare_wrap called, save_continuity pending)"
                 + (f" — started {started_at}" if started_at else "")
+                + ". One started moments ago is probably a live peer's: finish your own, "
+                "and cancel only a wrap that is abandoned."
             )
 
         if status.consolidate_requires_baton:

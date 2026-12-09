@@ -140,8 +140,8 @@ TOOLS: list[dict[str, Any]] = [
                 "limit": {
                     "type": "integer",
                     "description": (
-                        "Maximum episodes. Ranked by relevance: up to 20 (fewer when "
-                        "long); 100 otherwise. Ranked word by word, the default is 10."
+                        "Maximum episodes. Ranked by relevance: up to 20 (stopping "
+                        "at 24,000 characters); 100 otherwise. Ranked word by word, the default is 10."
                     ),
                 },
                 "order": {

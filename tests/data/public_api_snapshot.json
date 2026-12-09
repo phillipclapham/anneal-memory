@@ -5396,7 +5396,7 @@
         "type": "string"
        },
        "limit": {
-        "description": "Maximum episodes. Ranked by relevance: up to 20 (fewer when long); 100 otherwise. Ranked word by word, the default is 10.",
+        "description": "Maximum episodes. Ranked by relevance: up to 20 (stopping at 24,000 characters); 100 otherwise. Ranked word by word, the default is 10.",
         "type": "integer"
        },
        "offset": {
@@ -6697,7 +6697,7 @@
      "type": "string"
     },
     "limit": {
-     "description": "Maximum episodes. Ranked by relevance: up to 20 (fewer when long); 100 otherwise. Ranked word by word, the default is 10.",
+     "description": "Maximum episodes. Ranked by relevance: up to 20 (stopping at 24,000 characters); 100 otherwise. Ranked word by word, the default is 10.",
      "type": "integer"
     },
     "offset": {

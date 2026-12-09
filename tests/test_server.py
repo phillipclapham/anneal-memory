@@ -1457,6 +1457,133 @@ class TestReadMessageBombGuard:
         assert result["method"] == "ping"
 
 
+class _LazyLines:
+    """A stdin that makes its lines as they are read: a readline without a
+    limit (the whole line at once) fails the test instead of eating memory."""
+
+    def __init__(self, *parts: tuple[bytes, int], text: bool = False):
+        # each part is (bytes, repeat count), emitted in order
+        self._parts = [(b, n) for b, n in parts]
+        self._pending = b""
+        self._text = text
+        self.calls = 0
+
+    def readline(self, limit=-1):
+        assert limit is not None and limit > 0, "readline without a limit"
+        self.calls += 1
+        out = bytearray()
+        while len(out) < limit:
+            if not self._pending:
+                if not self._parts:
+                    break
+                b, n = self._parts[0]
+                self._pending = b
+                self._parts[0] = (b, n - 1)
+                if n - 1 == 0:
+                    self._parts.pop(0)
+            nl = self._pending.find(b"\n")
+            take = min(limit - len(out), nl + 1 if nl >= 0 else len(self._pending))
+            out += self._pending[:take]
+            self._pending = self._pending[take:]
+            if out.endswith(b"\n"):
+                break
+        return out.decode() if self._text else bytes(out)
+
+
+class TestReadMessageBoundedRead:
+    """An oversized line is refused without being held in memory (12-07: the
+    whole line was read with readline() before the 10 MiB check, so one long
+    line could take the server's memory). The next line still reads."""
+
+    _PING = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}).encode() + b"\n"
+
+    @pytest.mark.parametrize("text", [False, True], ids=["byte-stdin", "text-stdin"])
+    def test_huge_line_is_refused_in_bounded_memory(self, text):
+        import tracemalloc
+        from types import SimpleNamespace
+
+        mib = b"a" * (1 << 20)
+        lines = _LazyLines((b'{"x": "', 1), (mib, 64), (b'"}\n', 1), (self._PING, 1), text=text)
+        stdin = lines if text else SimpleNamespace(buffer=lines)
+        tracemalloc.start()
+        try:
+            with patch("sys.stdin", stdin):
+                first = _read_message()
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert first == f"Message too large ({64 * (1 << 20) + 9} bytes, max {_MAX_MESSAGE_SIZE})"
+        # The 64 MiB line is never held: about the limit plus a chunk
+        assert peak < 2 * _MAX_MESSAGE_SIZE, peak
+        with patch("sys.stdin", stdin):
+            second = _read_message()
+        assert isinstance(second, dict) and second["id"] == 2
+        with patch("sys.stdin", stdin):
+            assert _read_message() is _EOF
+
+    def test_line_without_newline_until_eof_is_refused(self):
+        from types import SimpleNamespace
+
+        lines = _LazyLines((b"[", 1), (b"1," * (1 << 19), 24))
+        with patch("sys.stdin", SimpleNamespace(buffer=lines)):
+            assert "too large" in _read_message()
+            assert _read_message() is _EOF
+
+    @pytest.mark.parametrize("extra,ok", [(0, True), (1, False)])
+    def test_whitespace_around_the_line_does_not_count(self, extra, ok):
+        """The limit is on the stripped line, as before: megabytes of padding on
+        both sides of a line of exactly the limit is still read."""
+        from types import SimpleNamespace
+
+        head = b'{"jsonrpc": "2.0", "method": "ping", "pad": "'
+        body = head + b"a" * (_MAX_MESSAGE_SIZE - len(head) - 2 + extra) + b'"}'
+        pad = b" \t" * (1 << 20)
+        lines = _LazyLines((pad, 1), (body, 1), (pad, 1), (b"\r\n", 1), (self._PING, 1))
+        with patch("sys.stdin", SimpleNamespace(buffer=lines)):
+            got = _read_message()
+            assert isinstance(got, dict) if ok else got == (
+                f"Message too large ({_MAX_MESSAGE_SIZE + 1} bytes, max {_MAX_MESSAGE_SIZE})")
+            assert _read_message()["id"] == 2
+
+    def test_whitespace_only_lines_are_skipped(self):
+        from types import SimpleNamespace
+
+        lines = _LazyLines((b" " * (1 << 20), 16), (b"\n\r\n \n", 1), (self._PING, 1))
+        with patch("sys.stdin", SimpleNamespace(buffer=lines)):
+            assert _read_message()["id"] == 2
+            assert _read_message() is _EOF
+
+    def test_no_read_after_eof_when_stdin_ends_on_a_blank_line(self):
+        """A blank line then EOF is one EOF, not a second read after it (a TTY
+        would wait for another Ctrl-D), with or without the final newline."""
+        for first in (b"  \n", b"  "):
+            self._eof_once(first)
+
+    def _eof_once(self, first):
+        from types import SimpleNamespace
+
+        reads = [first, b""]
+
+        class Once:
+            def readline(self, limit=-1):
+                assert reads, "read after EOF"
+                return reads.pop(0)
+
+        with patch("sys.stdin", SimpleNamespace(buffer=Once())):
+            assert _read_message() is _EOF
+
+    @pytest.mark.parametrize("unit", [" ".encode(), b"\x1c"])
+    def test_oversized_non_ascii_whitespace_line_is_refused_not_skipped(self, unit):
+        """str.strip drops U+00A0 and 0x1C-0x1F, bytes.strip keeps them: a line of
+        only those, past the limit, is too large (it was skipped as blank)."""
+        from types import SimpleNamespace
+
+        lines = _LazyLines((unit * (_MAX_MESSAGE_SIZE // len(unit) + 1), 1), (b"\n", 1), (self._PING, 1))
+        with patch("sys.stdin", SimpleNamespace(buffer=lines)):
+            assert "too large" in _read_message()
+            assert _read_message()["id"] == 2
+
+
 class TestReadMessageShape:
     """A line that parses but is not a JSON object, or cannot be parsed deep enough, is an error reply, never a dead server."""
 

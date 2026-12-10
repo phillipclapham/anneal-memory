@@ -32,6 +32,15 @@ AIM_RATIO = 20_000 / 26_000
 RETRY_RATIO = 18_000 / 26_000
 """The size the retry line asks for after a reply over the limit."""
 
+RECALL_PROMISE = "Every other decision is an episode, and recall finds it."
+"""The prompt's sentence about decisions left out of the file."""
+
+PRUNING_PROMISE = (
+    "Every other decision is an episode, but old episodes are pruned here: keep a decision "
+    "that still binds."
+)
+"""What replaces :data:`RECALL_PROMISE` for a store that prunes old episodes."""
+
 SYSTEM_TEMPLATE = (
     "You maintain the memory file a coding and thinking assistant loads at the start of every "
     "session with one user. You will be given the current memory file and one day's work log "

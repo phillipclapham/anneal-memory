@@ -238,8 +238,8 @@ TOOLS: list[dict[str, Any]] = [
             "Save the memory file: the model's whole reply to the step "
             "prepare_wrap opened. Call this after running the prepare_wrap "
             "prompt. The text must be the complete new memory file, not a diff "
-            "or a summary of changes. A refused save writes nothing and leaves "
-            "the step open; the refusal says why."
+            "or a summary of changes. A refused save writes nothing; the "
+            "refusal says why."
         ),
         "inputSchema": {
             "type": "object",

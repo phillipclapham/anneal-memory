@@ -54,6 +54,13 @@ def test_the_prompt_is_the_measured_prompt():
     )
 
 
+def test_a_pruning_store_does_not_promise_recall_of_every_decision(tmp_path):
+    with Store(tmp_path / "m.db", retention_days=30) as s:
+        _record_days(s, ["2026-12-01"])
+        system = prepare_wrap(s)["step"]["system"]
+    assert rolling.RECALL_PROMISE not in system and rolling.PRUNING_PROMISE in system
+
+
 def test_a_catch_up_is_one_step_per_day_never_one_merged_log(store):
     _record_days(store, ["2026-03-01", "2026-03-02", "2026-03-04"])
     seen = []

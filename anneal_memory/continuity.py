@@ -199,8 +199,12 @@ def _ready(
     memory: str | None,
     max_chars: int,
     wrap_token: str,
+    *,
+    prunes: bool = False,
 ) -> PrepareWrapResult:
     system, user = rolling.build_prompt(memory, step, max_chars=max_chars)
+    if prunes:
+        system = system.replace(rolling.RECALL_PROMISE, rolling.PRUNING_PROMISE)
     view = WrapStepDict(
         day=step.day,
         chunk=step.chunk,
@@ -287,7 +291,8 @@ def _replay_prepare(
                 "first call's step cannot be returned. Nothing was written.",
                 operation="wrap_started", path=str(store.path), reason="malformed_row")
         step = replace(step, chunk=chunk, chunks=chunks)
-    return _ready(step, len(rest), len(window), memory, max_chars, wrap_token)
+    return _ready(step, len(rest), len(window), memory, max_chars, wrap_token,
+                    prunes=store._retention_days is not None)
 
 
 def prepare_wrap(
@@ -496,7 +501,8 @@ def prepare_wrap(
     token_bound = wrap_token is not None
     if wrap_token is None:
         wrap_token = uuid.uuid4().hex
-    result = _ready(step, len(steps) - 1, len(episodes), memory, limit, wrap_token)
+    result = _ready(step, len(steps) - 1, len(episodes), memory, limit, wrap_token,
+                    prunes=store._retention_days is not None)
     extras: dict[str, Any] = {}
     if token_bound:
         extras["token_bound"] = True
@@ -576,7 +582,7 @@ def format_wrap_package_text(result: PrepareWrapResult) -> str:
         "in a FRESH context (a subagent, a new session, or a model call you make), with "
         "nothing else, then save the model's whole reply (the complete memory file) with "
         "the token above (MCP: save_continuity; CLI: save-continuity). A refused save "
-        "writes nothing and leaves this step open: follow what the refusal says. Every "
+        "writes nothing: follow what the refusal says. Every "
         "earlier version of the file is kept. When steps remain, prepare the next one "
         "after each save (prepare_wrap / prepare-wrap).",
         "",

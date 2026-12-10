@@ -108,9 +108,9 @@ the episodes behind it are there to check against.
   not going to be finished, call `wrap_cancel`. Call `status` first; a wrap
   that began moments ago is probably a live session. Pass `wrap_token` to
   cancel only your own wrap. Episodes are not deleted.
-- `save_continuity` refused the reply (empty, over the limit, wrong or
-  missing token): nothing was written and the step is still open. Fix what
-  the message names and run the step again.
+- `save_continuity` refused the reply: nothing was written. Empty or over the
+  limit: the step is still open, so fix that and run it again. Anything else
+  (a wrong token included): follow what the message says.
 - A save refused for authority (the baton): surface the message to your
   human; don't try to work around it.
 

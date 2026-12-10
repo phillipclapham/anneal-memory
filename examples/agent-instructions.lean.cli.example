@@ -40,7 +40,7 @@ is never read before deciding is dead.
    the model's whole reply to a file.
 3. `anneal-memory save-continuity memory.md --wrap-token TOKEN`
 If episodes from later days are still waiting, prepare again and repeat.
-A refused save writes nothing; run the step again. Wrap with `--session-id`
+A refused save writes nothing; follow what it says. Wrap with `--session-id`
 if your operator gave you one. If the wrap downgrades to capture-only
 (exit 3), nothing is lost: tell your human what it says (episodes waiting,
 and the one claim command). Consolidating is the operator's act; never run

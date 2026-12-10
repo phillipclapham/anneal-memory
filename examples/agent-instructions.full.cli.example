@@ -114,9 +114,9 @@ check against.
   `anneal-memory wrap-cancel` clears it (add `--wrap-token TOKEN` to cancel
   only your own wrap). Episodes are not deleted. A wrap that began moments
   ago is probably a live session; check `wrap-status` first.
-- `save-continuity` refused the reply (empty, over the limit, wrong or
-  missing token): nothing was written and the step is still open. Fix what
-  the message names and run the step again.
+- `save-continuity` refused the reply: nothing was written. Empty or over the
+  limit: the step is still open, so fix that and run it again. Anything else
+  (a wrong token included): follow what the message says.
 
 **Operator commands.** `status`, `stats`, `history` (the wraps so far),
 `diff` (how recent wraps changed the file), `audit --since 7d`, `verify`

@@ -484,3 +484,13 @@ def test_a_replayed_prepare_refuses_a_step_whose_episode_is_gone(store):
     with pytest.raises(IdempotencyConflictError, match="episodes changed") as err:
         prepare_wrap(store, tz="UTC", idempotency_key="prep-gone")
     assert err.value.reason == "sources_moved"
+
+
+def test_a_store_pruned_by_another_process_does_not_promise_recall(tmp_path):
+    with Store(tmp_path / "m.db") as s:
+        _record_days(s, ["2026-01-01"])
+        assert s.prune(older_than_days=30) == 2
+    with Store(tmp_path / "m.db") as s:
+        _record_days(s, ["2026-12-01"])
+        system = prepare_wrap(s)["step"]["system"]
+    assert rolling.RECALL_PROMISE not in system and rolling.PRUNING_PROMISE in system

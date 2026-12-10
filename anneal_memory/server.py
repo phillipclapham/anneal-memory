@@ -1130,7 +1130,7 @@ class Server:
 
         ``text`` is the model's whole memory file, the reply to the step prepare_wrap
         opened. The library checks it is not empty and not over the limit; a refusal
-        becomes an is_error=True tool result and leaves the step open.
+        becomes an is_error=True tool result that says what to do next.
         """
         text = args.get("text", "")
         if not text:

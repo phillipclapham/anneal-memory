@@ -292,7 +292,7 @@ def _replay_prepare(
                 operation="wrap_started", path=str(store.path), reason="malformed_row")
         step = replace(step, chunk=chunk, chunks=chunks)
     return _ready(step, len(rest), len(window), memory, max_chars, wrap_token,
-                    prunes=store._retention_days is not None)
+                    prunes=store._prunes_episodes())
 
 
 def prepare_wrap(
@@ -502,7 +502,7 @@ def prepare_wrap(
     if wrap_token is None:
         wrap_token = uuid.uuid4().hex
     result = _ready(step, len(steps) - 1, len(episodes), memory, limit, wrap_token,
-                    prunes=store._retention_days is not None)
+                    prunes=store._prunes_episodes())
     extras: dict[str, Any] = {}
     if token_bound:
         extras["token_bound"] = True
@@ -744,8 +744,8 @@ def validated_save_continuity(
     is open and is the one ``wrap_token`` names, the caller may commit it, and the text is
     a string, not empty once surrounding whitespace is gone, and at most the step's
     ``max_chars`` characters. The file is stored exactly as checked (surrounding
-    whitespace trimmed, nothing added). A refused save writes nothing and leaves the step open: run the step again and save
-    again, or abandon it with ``Store.wrap_cancelled``.
+    whitespace trimmed, nothing added). A refused save writes nothing: follow what the refusal says. An empty or
+    over-limit text leaves the step open to run again; ``Store.wrap_cancelled`` abandons one.
 
     On success the text is the store's current memory file, the step's episodes are
     marked wrapped, and the text is appended to the version history, which keeps every

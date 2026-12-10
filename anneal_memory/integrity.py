@@ -140,8 +140,11 @@ TOOLS: list[dict[str, Any]] = [
                 "limit": {
                     "type": "integer",
                     "description": (
-                        "Maximum episodes. Ranked by relevance: up to 20 (stopping "
-                        "at about 24,000 characters); 100 otherwise. Ranked word by word, the default is 10. 0 returns nothing."
+                        "Maximum episodes; 0 returns nothing. Omitted: up to 20 ranked "
+                        "by relevance (ranked word by word, the default is 10), "
+                        "100 otherwise. A ranked page stops before an episode that "
+                        "would take its text past 24,000 characters; the first "
+                        "always shows."
                     ),
                 },
                 "order": {
@@ -169,7 +172,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "read_continuity",
         "description": (
             "Read the memory file: the one document the wrap keeps current; "
-            "the episodes hold the rest. Call this at "
+            "episodes hold the rest until pruned. Call this at "
             "session start to load it. Returns its text, or says there is none "
             "yet (a store gets one at its first completed wrap)."
         ),
@@ -280,8 +283,7 @@ TOOLS: list[dict[str, Any]] = [
             "you opened yourself, and do not cancel to get past a "
             "save_continuity refusal you can fix by editing the text: save again. "
             "Pass the wrap_token prepare_wrap gave you if the wrap is yours; "
-            "omit it to cancel whatever is current. A refusal says what else "
-            "the call needs."
+            "omit it to cancel whatever is current. A refusal says why."
         ),
         "inputSchema": {
             "type": "object",

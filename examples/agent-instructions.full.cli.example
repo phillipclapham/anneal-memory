@@ -74,8 +74,8 @@ equivalent.**
 Pass `--session-id NAME` to both commands if your operator gave you one.
 The save checks only that the reply is not empty, is within the character
 limit (26,000 by default; `--max-chars` changes it on both commands) and
-answers the step that was opened. A refused save writes nothing and leaves
-the step open: run the step again. Saving twice without a new `prepare-wrap`
+answers the step that was opened. A refused save writes nothing: follow what
+the refusal says. Saving twice without a new `prepare-wrap`
 is refused by design. If `prepare-wrap` reports no episodes, there is
 nothing to do.
 

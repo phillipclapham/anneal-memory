@@ -9461,6 +9461,14 @@ class Store:
             ).fetchone()
         return int(row[0])
 
+    def _prunes_episodes(self) -> bool:
+        """Whether this store is configured to prune, or has ever pruned."""
+        if self._retention_days is not None:
+            return True
+        with self._db_boundary("load_wrap_snapshot"):
+            return self._conn.execute(
+                "SELECT 1 FROM metadata WHERE key = 'has_pruned'").fetchone() is not None
+
     def prune(self, older_than_days: int | None = None) -> int:
         """Prune old episodes, optionally creating tombstones.
 
@@ -9531,6 +9539,10 @@ class Store:
                 self._conn.execute("DELETE FROM episodes WHERE id = ?", (row["id"],))
                 pruned += 1
 
+            # The wrap prompt stops promising recall of every decision on a store
+            # that has pruned, whichever process runs the wrap.
+            self._conn.execute(
+                "INSERT OR REPLACE INTO metadata (key, value) VALUES ('has_pruned', '1')")
             self._conn.commit()
 
         if covers_retention:

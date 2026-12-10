@@ -5396,7 +5396,7 @@
         "type": "string"
        },
        "limit": {
-        "description": "Maximum episodes. Ranked by relevance: up to 20 (stopping at about 24,000 characters); 100 otherwise. Ranked word by word, the default is 10. 0 returns nothing.",
+        "description": "Maximum episodes; 0 returns nothing. Omitted: up to 20 ranked by relevance (ranked word by word, the default is 10), 100 otherwise. A ranked page stops before an episode that would take its text past 24,000 characters; the first always shows.",
         "type": "integer"
        },
        "offset": {
@@ -5430,7 +5430,7 @@
      "name": "recall"
     },
     {
-     "description": "Read the memory file: the one document the wrap keeps current; the episodes hold the rest. Call this at session start to load it. Returns its text, or says there is none yet (a store gets one at its first completed wrap).",
+     "description": "Read the memory file: the one document the wrap keeps current; episodes hold the rest until pruned. Call this at session start to load it. Returns its text, or says there is none yet (a store gets one at its first completed wrap).",
      "inputSchema": {
       "properties": {},
       "type": "object"
@@ -5496,7 +5496,7 @@
      "name": "save_continuity"
     },
     {
-     "description": "Abandon a wrap that is in progress so a fresh prepare_wrap can run. Call this when prepare_wrap refuses with 'a wrap is already in progress' and that wrap is NOT going to be finished. Episodes are NOT deleted: the next prepare_wrap picks them all up. Check who owns the wrap before cancelling it. One server process runs per client session against a shared store, so the wrap may belong to another session that is still running and part-way through composing its compression; cancelling makes that session's save fail and throws its work away. Call `status` first — it reports when the wrap started, and one opened moments ago is probably a live peer rather than a corpse. Prefer finishing a wrap you opened yourself, and do not cancel to get past a save_continuity refusal you can fix by editing the text: save again. Pass the wrap_token prepare_wrap gave you if the wrap is yours; omit it to cancel whatever is current. A refusal says what else the call needs.",
+     "description": "Abandon a wrap that is in progress so a fresh prepare_wrap can run. Call this when prepare_wrap refuses with 'a wrap is already in progress' and that wrap is NOT going to be finished. Episodes are NOT deleted: the next prepare_wrap picks them all up. Check who owns the wrap before cancelling it. One server process runs per client session against a shared store, so the wrap may belong to another session that is still running and part-way through composing its compression; cancelling makes that session's save fail and throws its work away. Call `status` first — it reports when the wrap started, and one opened moments ago is probably a live peer rather than a corpse. Prefer finishing a wrap you opened yourself, and do not cancel to get past a save_continuity refusal you can fix by editing the text: save again. Pass the wrap_token prepare_wrap gave you if the wrap is yours; omit it to cancel whatever is current. A refusal says why.",
      "inputSchema": {
       "properties": {
        "force": {
@@ -6697,7 +6697,7 @@
      "type": "string"
     },
     "limit": {
-     "description": "Maximum episodes. Ranked by relevance: up to 20 (stopping at about 24,000 characters); 100 otherwise. Ranked word by word, the default is 10. 0 returns nothing.",
+     "description": "Maximum episodes; 0 returns nothing. Omitted: up to 20 ranked by relevance (ranked word by word, the default is 10), 100 otherwise. A ranked page stops before an episode that would take its text past 24,000 characters; the first always shows.",
      "type": "integer"
     },
     "offset": {

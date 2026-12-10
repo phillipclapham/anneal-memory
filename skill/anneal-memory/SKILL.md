@@ -12,7 +12,7 @@ This project uses **anneal-memory** for memory across sessions. Use it naturally
 
 ## The pieces
 
-- **Episodes**: raw notes you record during work. Cheap and plentiful. They stay recallable.
+- **Episodes**: raw notes you record during work. Cheap and plentiful. They stay recallable until pruned or deleted.
 - **The memory file** ("continuity"): one document a model rewrites at each wrap from the old file plus one day of episodes. It is what a session loads at the start. It is whatever the model wrote; it has no required sections.
 - **Spores** (also called intentions): a separate store for open loops, things you mean to do or resolve.
 
@@ -66,7 +66,7 @@ A store is one entity's memory. There is no tenant scoping inside it, so give ea
 
 Set `ANNEAL_MEMORY_DB` (or pass `--db`) for the CLI; the MCP server is set up in your harness's MCP config. `anneal-memory --help` lists the commands. **Operator-only** (CLI, never on your own initiative): `stats` · `history` · `diff` · `audit` · `verify` · `export` / `import` · `prune` · `revert-wrap`. The MCP tools: `read_continuity` · `stale` · `recall` · `record` · `prepare_wrap` · `save_continuity` · `status` · `delete_episode` · `wrap_cancel`, and the spore family `spore_add` · `spore_list` · `spore_get` · `spore_surface` · `spore_touch` · `spore_update` · `spore_descend` · `spore_ascend`, which `intention_add` · `intention_list` · `intention_get` · `intention_surface` · `intention_touch` · `intention_update` · `intention_close` · `intention_promote` repeat under the other name.
 
-**A stuck wrap.** If `prepare_wrap` ran but its save never happened, the next `prepare_wrap` refuses. `wrap_cancel` (CLI `anneal-memory wrap-cancel`) clears it and deletes no episode. Over MCP, call `status` first: a wrap that began moments ago is probably a live peer session still working. If the wrap is yours, pass its `wrap_token`; the refusals say what else a cancel needs. A wrap prepared under the baton is cancelled without its token only by the session that prepared it, or with `force`, which is the operator's decision.
+**A stuck wrap.** If `prepare_wrap` ran but its save never happened, the next `prepare_wrap` refuses. `wrap_cancel` (CLI `anneal-memory wrap-cancel`) clears it and deletes no episode. Over MCP, call `status` first: a wrap that began moments ago is probably a live peer session still working. If the wrap is yours, pass its `wrap_token`; a refusal says why. A wrap prepared under the baton is cancelled without its token only by the session that prepared it, or with `force`, which is the operator's decision.
 
 ## Staying current
 

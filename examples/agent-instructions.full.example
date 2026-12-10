@@ -67,8 +67,8 @@ equivalent.** Do the work; don't just acknowledge the request.
    A catch-up over several days is several steps in order.
 The save checks only that the reply is not empty, is within the character
 limit (26,000 by default) and answers the step that was opened. A refused
-save writes nothing and leaves the step open: run the step again. If a
-reply was too long, the message says what to append to the prompt.
+save writes nothing: follow what the refusal says. If a reply was too
+long, the message says what to append to the prompt.
 Saving twice without a new `prepare_wrap` is refused by design. If
 `prepare_wrap` reports no episodes, there is nothing to do.
 

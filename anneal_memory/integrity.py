@@ -142,9 +142,9 @@ TOOLS: list[dict[str, Any]] = [
                     "description": (
                         "Maximum episodes; 0 returns nothing. Omitted: up to 20 ranked "
                         "by relevance (ranked word by word, the default is 10), "
-                        "100 otherwise. A ranked page stops before an episode that "
-                        "would take its text past 24,000 characters; the first "
-                        "always shows."
+                        "100 otherwise. With limit omitted, a ranked page also stops "
+                        "before an episode that would take its episode text past "
+                        "24,000 characters; the first always shows."
                     ),
                 },
                 "order": {

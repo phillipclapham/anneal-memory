@@ -105,7 +105,7 @@ Pass `tz="America/New_York"` (or any IANA name or `tzinfo`) to cut days in a zon
 
 ### What the save checks
 
-`validated_save_continuity(store, text, *, wrap_token=None, max_chars=None, ...)` checks that a wrap is open and is the one `wrap_token` names (the token is required; `None` is the signature's default only so the call can be refused with a clear message), that the caller may commit it, and that `text` is a non-empty string of at most the step's `max_chars` characters (the cap `prepare_wrap` was given). That is all. The file is not parsed and needs no particular layout. A refused save writes nothing: follow what the refusal says. `store.wrap_cancelled()` abandons an open step.
+`validated_save_continuity(store, text, *, wrap_token=None, max_chars=None, ...)` checks that a wrap is open and is the one `wrap_token` names (the token is required; `None` is the signature's default only so the call can be refused with a clear message), that the caller may commit it, and that `text` is a non-empty string of at most the step's `max_chars` characters (the cap `prepare_wrap` was given). That is all. The file is not parsed and needs no particular layout. A refused save writes nothing: follow what the refusal says. `store.wrap_cancelled(expect_token=wrap_token)` abandons the step only if it is still yours.
 
 The result has `path`, `chars`, `episodes_compressed`, `pending_count`, `content_hash` and `wrap_result`. If `pending_count` is not zero, the next day's step is owed: prepare again.
 

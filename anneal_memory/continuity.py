@@ -671,6 +671,24 @@ def _warn_after_commit(message: str) -> None:
             pass
 
 
+def _open_wrap_advice(store: Store) -> str:
+    """How the wrap open now ends, for a save refused because its token no longer names
+    it. The cancel is the one that names the store and that wrap's token: a bare
+    wrap-cancel ends the wrap open when it runs (one opened with a caller's token, or
+    under the gate, refuses it), which may have replaced the one checked."""
+    db = shlex.quote(str(store.path))
+    return (
+        "prepare_wrap refuses while the open wrap stands: it ends when its own reply is "
+        "saved with its own token, or when it is cancelled by its token. Abandoning it "
+        "discards its compression and is the operator's decision: check it first with "
+        f"`anneal-memory --db {db} wrap-status` (a wrap that began moments ago is probably "
+        "a live session), and cancel it only by naming the store and that wrap's token "
+        f"(`anneal-memory --db {db} wrap-cancel --wrap-token <that wrap's token>`; MCP: "
+        "wrap_cancel with that wrap_token), which refuses if another wrap has replaced "
+        "it. A wrap-cancel without a token can end another wrap than the one checked."
+    )
+
+
 def _check_save_authority(
     store: Store,
     session_id: str | None,
@@ -892,12 +910,11 @@ def validated_save_continuity(
         raise ValueError(
             f"wrap_token mismatch: caller passed '{wrap_token[:8]}…' but the in-progress wrap "
             f"has token '{snapshot['token'][:8]}…'. The token is stale (the wrap was already "
-            f"completed or cancelled), from a different prepare_wrap call, or from a "
-            f"concurrent process. Nothing was saved; discard this reply, which answers a step "
-            f"that is not the open one. prepare_wrap refuses while the open wrap stands: it "
-            f"ends when its own reply is saved with its own token, or when it is cancelled "
-            f"(wrap-cancel, or MCP wrap_cancel; check status first, since a wrap that began "
-            f"moments ago is probably a live session)."
+            f"completed or cancelled), from a different prepare_wrap call, from a "
+            f"concurrent process, or not the one this reply's prompt came with. Nothing was "
+            f"saved. If this reply answers the open wrap's prompt, save it again with the "
+            f"token packaged with that prompt (its 'Wrap token:' line); otherwise discard "
+            f"it, since it answers a step that is not the open one. " + _open_wrap_advice(store)
         )
     # The limit is the step's: the one its prompt stated, kept with the wrap.
     step_limit = store.wrap_max_chars() or rolling.DEFAULT_MAX_CHARS
@@ -966,10 +983,8 @@ def validated_save_continuity(
                     f"validated_save_continuity: the wrap token '{wrap_token[:8]}…' now names "
                     f"a different wrap than the one this save checked its reply against (the "
                     f"wrap was cancelled, completed or prepared again). Nothing was "
-                    f"saved; discard this reply. If a wrap is open now, prepare_wrap refuses "
-                    f"while it stands: it ends when its own reply is saved with its own token, "
-                    f"or when it is cancelled (wrap-cancel, or MCP wrap_cancel; check status "
-                    f"first, since a wrap that began moments ago is probably a live session)."
+                    f"saved; discard this reply. If a wrap is open now, "
+                    + _open_wrap_advice(store)
                 )
             if store._latest_identity_version() != head_version:
                 # The same wrap is open, but the memory file was saved over since this

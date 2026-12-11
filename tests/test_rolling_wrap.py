@@ -519,8 +519,19 @@ def test_a_token_mismatch_does_not_send_the_caller_to_prepare_over_an_open_wrap(
     with pytest.raises(ValueError, match="mismatch") as err:
         validated_save_continuity(store, "memory", wrap_token=first["wrap_token"])
     assert "Re-run prepare_wrap" not in str(err.value)
+    _assert_names_the_store_and_the_token(store, str(err.value))
+    assert "packaged with that prompt" in str(err.value)  # the reply may be right
     with pytest.raises(WrapInProgressError):
         prepare_wrap(store, tz="UTC")
+
+
+def _assert_names_the_store_and_the_token(store, text):
+    # codex 1211 #2: a bare wrap-cancel run after a check ends whatever replaced the
+    # wrap checked; the cancel offered names the store and that wrap's token.
+    import shlex
+    assert "(wrap-cancel, or MCP wrap_cancel;" not in text
+    assert (f"anneal-memory --db {shlex.quote(str(store.path))} wrap-cancel "
+            "--wrap-token <that wrap's token>") in text
 
 
 def test_a_save_raced_by_a_prepare_again_does_not_send_the_caller_to_prepare(store, tmp_path):
@@ -543,6 +554,7 @@ def test_a_save_raced_by_a_prepare_again_does_not_send_the_caller_to_prepare(sto
         validated_save_continuity(store, "memory", wrap_token=first["wrap_token"])
     assert "Re-run prepare_wrap" not in str(err.value)
     assert "discard this reply" in str(err.value)
+    _assert_names_the_store_and_the_token(store, str(err.value))
     with pytest.raises(WrapInProgressError):
         prepare_wrap(store, tz="UTC")
 

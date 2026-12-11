@@ -116,6 +116,7 @@ def test_a_save_refused_inside_the_batch_releases_the_baton_lock(store, monkeypa
             other = Store(store.path, project_name="T")
             try:
                 other.wrap_cancelled(expect_token=token)
+                _as_a_pre_407_writer(other)
                 prepare_wrap(other, tz="UTC", session_id="s1", wrap_token=token)
             finally:
                 other.close()
@@ -203,10 +204,20 @@ def test_an_unlock_that_fails_after_the_commit_does_not_fail_the_save(store, mon
     assert out["episodes_compressed"] == 2 and store.load_continuity() == "memory"
 
 
+def _as_a_pre_407_writer(store: Store) -> None:
+    """Forget the tokens wraps were started with, as a store last written by 4.0.6 or
+    earlier holds none: such a process can still prepare again under a token a reply
+    was written for (4.0.7 refuses that in wrap_started), and the save's in-batch
+    identity check is what refuses that reply."""
+    store._conn.execute("DELETE FROM metadata WHERE key LIKE 'wrap_token_used:%'")
+    store._conn.commit()
+
+
 def _replace_wrap_under_the_same_token(db_path, token: str) -> None:
     other = Store(db_path, project_name="T")
     try:
         other.wrap_cancelled(expect_token=token)
+        _as_a_pre_407_writer(other)
         r = prepare_wrap(other, tz="UTC", wrap_token=token, max_chars=1000)
         assert r["status"] == "ready"
     finally:
@@ -282,6 +293,7 @@ def test_a_wrap_prepared_again_on_a_changed_memory_file_is_refused(store, monkey
             other = Store(store.path, project_name="T")
             try:
                 other.wrap_cancelled(expect_token=token)
+                _as_a_pre_407_writer(other)
                 other.save_continuity("a memory file written in between")
                 assert prepare_wrap(other, tz="UTC", wrap_token=token)["status"] == "ready"
             finally:

@@ -351,6 +351,9 @@ def prepare_wrap(
         wrap_token: A caller-supplied token for the wrap (32 lowercase hex characters, the
             form ``uuid.uuid4().hex`` makes), or ``None`` to have one minted. A wrap opened
             this way is token-bound: a cancel that names no token needs ``force=True``.
+            A token names one wrap: one that already started a wrap on this store (saved,
+            cancelled or open; recorded since 4.0.7) raises ``ValueError``, so a reply
+            written for that wrap can never be saved against a later one.
         idempotency_key: A request key. A retry with the same key and request returns the
             same token and rebuilds the same prompt without opening another wrap; the same
             key with another request raises :class:`IdempotencyConflictError`.
@@ -364,6 +367,7 @@ def prepare_wrap(
 
     Raises:
         WrapInProgressError: A wrap is already open and there are episodes to wrap.
+        ValueError: ``wrap_token`` is malformed or already started a wrap on this store.
     """
     if not isinstance(allow_sole_live, bool):  # "false" is truthy: never infer consent
         raise TypeError(

@@ -164,6 +164,10 @@ def test_partial_state_recovery_is_the_partial_only_clear(tmp_path):
 
     def make_partial(st: Store, token: str) -> None:
         e = st.record("x" * 90 + token, "observation")
+        # A peer reusing a token is a pre-4.0.7 writer here (4.0.7 refuses the reuse):
+        # forget the tokens recorded as used.
+        st._conn.execute("DELETE FROM metadata WHERE key LIKE 'wrap_token_used:%'")
+        st._conn.commit()
         st.wrap_started(token=token, episode_ids=[e.id], gated_session_id="holder")
         st._conn.execute("UPDATE metadata SET value='' WHERE key='wrap_episode_ids'")
         st._conn.commit()
@@ -189,6 +193,8 @@ def test_partial_state_recovery_is_the_partial_only_clear(tmp_path):
     peer = Store(db)
     peer.wrap_cancelled(expect_partial=True)
     e2 = peer.record("y" * 90, "observation")
+    peer._conn.execute("DELETE FROM metadata WHERE key LIKE 'wrap_token_used:%'")
+    peer._conn.commit()
     peer.wrap_started(token="a" * 32, episode_ids=[e2.id])
     late = server._tool_wrap_cancel({"partial": True})
     assert late["isError"] and "not touched" in late["content"][0]["text"]

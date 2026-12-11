@@ -15,6 +15,9 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 - docs/library-quickstart.md: the cleanup `wrap_cancelled(expect_token=...)` belongs inside the `ready` branch. Outside it the token is `None`, and a tokenless cancel can end another session's ungated wrap (one opened with a caller-supplied token refuses it with `WrapCancelBoundError`).
 - MIGRATING_TO_4.md's first-wrap step and the `wrap-token-current` docstring no longer offer that command as the source of the save token, for the same reason.
 
+### Known limits
+- **Mixed-version writers on one store during an upgrade can still save a stale reply against a reused token, until 4.1.** A 4.0.6 process records no token it prepares under, so a 4.0.7 prepare does not refuse one it used: prepare A on 4.0.6, cancel it, record a second episode, and prepare B on 4.0.7 with A's token, and A's reply saves against B with `episodes_compressed=2`, marking the second episode handled though A's prompt never showed it. The save cannot tell A from B by token. A token first used before the upgrade is not recorded either. anneal-memory#32 (4.1: `prepare_wrap` returns a wrap id the save echoes) closes this.
+
 ## [4.0.6] - 2026-12-10
 
 Fixes and one README correction, plus one tightening a library caller can hit: a retention day count must now be a whole number from 0 to 365000, and the `Store` and `AuditTrail` constructors check it (see Changed). No new API.

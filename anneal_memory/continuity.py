@@ -640,8 +640,10 @@ def lease_refusal_text(
     CLI and the MCP handlers so they say the same thing."""
     if saving:
         if exc.reason == "version_moved":
-            what = ("another identity version was written since this step was prepared, "
-                    "so the memory file it answers is no longer the current one")
+            what = ("another identity version was written since this step was prepared "
+                    "(a save of the memory file, or of its metadata alone with the text "
+                    "unchanged), so the version this step answers is no longer the "
+                    "current one")
         else:
             what = ("a consolidation lease (a 3.x feature) holds this step and no matching "
                     f"lease token was given (reason={exc.reason})")
@@ -842,8 +844,10 @@ def validated_save_continuity(
             the step's, or a text that is empty or over the limit.
         SaveAuthorityError: The caller may not commit this wrap.
         LeaseFencedError: The lease fence refused the save; ``reason="version_moved"``
-            when the memory file was saved over since the step was prepared (before
-            this save or during it): cancel the wrap by its token and prepare again.
+            when another identity version was written since the step was prepared
+            (before this save or during it): a save of the memory file, or a
+            ``save_meta`` that keeps its text. Cancel the wrap by its token and prepare
+            again.
     """
     if lease_token is not None and (not isinstance(lease_token, str) or not lease_token):
         raise ValueError("validated_save_continuity: lease_token must be a non-empty str")
@@ -873,7 +877,7 @@ def validated_save_continuity(
         head_version = store._latest_identity_version()
         snapshot = store.load_wrap_snapshot()
         # The record of what the wrap was prepared on (its token and identity version):
-        # a wrap prepared again on a memory file saved over in between differs here.
+        # a wrap prepared again on a later identity version differs here.
         prepared_on = store._get_metadata("wrap_lease")
     if snapshot is None:
         raise ValueError(
@@ -1003,8 +1007,9 @@ def validated_save_continuity(
                     + _open_wrap_advice(store)
                 )
             if store._latest_identity_version() != head_version:
-                # The same wrap is open, but the memory file was saved over since this
-                # save read it: the reply answers the old file. It is the refusal a save
+                # The same wrap is open, but another identity version was written since
+                # this save read it (a save of the memory file, or a save_meta that keeps
+                # its text): the reply answers the old version. It is the refusal a save
                 # started after that write gets from the lease gate below (version_moved),
                 # whose advice is to cancel this wrap by its token and prepare again.
                 raise store._lease_fenced(

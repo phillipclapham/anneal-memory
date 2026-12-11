@@ -682,3 +682,21 @@ def test_a_memory_save_during_the_save_is_version_moved_not_a_different_wrap(sto
     again = prepare_wrap(store, tz="UTC")
     assert validated_save_continuity(store, "memory", wrap_token=again["wrap_token"])[
         "episodes_compressed"] == 2
+
+
+def test_a_metadata_only_version_is_not_described_as_the_memory_file_moving(store):
+    # codex 1211e LOW: save_meta writes an identity version with the same text, and the
+    # save's version_moved refusal said the memory file was no longer the current one.
+    _record_days(store, ["2026-03-01"])
+    first = prepare_wrap(store, tz="UTC")["wrap_token"]
+    validated_save_continuity(store, "memory", wrap_token=first)
+    _record_days(store, ["2026-03-02"])
+    tok = prepare_wrap(store, tz="UTC")["wrap_token"]
+    text = store.load_continuity()
+    store.save_meta({"note": "x"})
+    assert store.load_continuity() == text
+    out = Server(store)._tool_save_continuity({"text": "memory", "wrap_token": tok})
+    said = out["content"][0]["text"]
+    assert out["isError"] and "another identity version was written" in said, said
+    assert "the memory file it answers is no longer the current one" not in said
+    assert "or of its metadata alone with the text unchanged" in said

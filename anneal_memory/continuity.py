@@ -181,21 +181,29 @@ def _rows(episodes: list[Episode]) -> list[tuple[str, str, str, str]]:
     ]
 
 
-def _fingerprint(
-    episode_ids: list[str], memory: str | None, max_chars: int, prunes: bool,
-) -> str:
-    """sha256 of what a keyed prepare's prompt is built FROM, never of the prompt (which
-    carries episode text that would outlive an episode's erasure): the frozen episode
-    ids, the memory file's hash, the size limit and whether the store prunes (it picks
-    the prompt's sentence about recall). ``prunes`` is in the hash only when true, so a
-    key row written before it counted still matches on a store that does not prune."""
+# The version of the key row's fingerprint. A row without it (4.0.6 and earlier, and
+# 4.0.7.dev0 before it) hashed only the ids, the memory file and the limit, so the
+# prompt it returned cannot be re-established and its retry refuses (sources_moved).
+_FINGERPRINT_VERSION = 2
+
+
+def _fingerprint(step: rolling.Step, memory: str | None, max_chars: int, prunes: bool) -> str:
+    """sha256 of what a keyed prepare's prompt is built FROM, never the prompt itself
+    (the row keeps digests only, no episode text): the frozen episode ids, the memory
+    file's hash, the size limit, whether the store prunes (it picks the prompt's
+    sentence about recall), the day the step is filed under (it depends on the zone,
+    and ``tz=None`` is the machine's zone at the call), and the hash of the step's
+    rendered log (an episode whose stored text changed, a team import's stale mark
+    for one, renders differently)."""
     sources: dict[str, Any] = {
-        "episode_ids": sorted(episode_ids),
+        "version": _FINGERPRINT_VERSION,
+        "episode_ids": sorted(step.episode_ids),
         "memory_sha256": hashlib.sha256((memory or "").encode("utf-8")).hexdigest(),
         "max_chars": max_chars,
+        "prunes": prunes,
+        "day": step.day,
+        "log_sha256": hashlib.sha256(step.log.encode("utf-8")).hexdigest(),
     }
-    if prunes:
-        sources["prunes"] = True
     return hashlib.sha256(json.dumps(sources, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -246,8 +254,10 @@ def _replay_prepare(
     """A keyed ``prepare_wrap`` retry: its key row holds the wrap token and the sha256
     of what the prompt was built from. While that wrap is the open one, the prompt is
     rebuilt from its frozen snapshot and returned only when its fingerprint is the
-    stored one; otherwise ``IdempotencyConflictError`` with ``reason="sources_moved"``.
-    Once the wrap is saved or cancelled, ``reason="wrap_closed"``."""
+    stored one; otherwise ``IdempotencyConflictError`` with ``reason="sources_moved"``,
+    as for a row written before 4.0.7 (no fingerprint version: what its prompt was
+    built from was not all recorded). Once the wrap is saved or cancelled,
+    ``reason="wrap_closed"``."""
     stored = json.loads(result_json or "{}")
     wrap_token = stored.get("wrap_token") if isinstance(stored, dict) else None
     snapshot = store.load_wrap_snapshot()
@@ -257,6 +267,15 @@ def _replay_prepare(
             "is no longer open (saved or cancelled), so there is no prompt to "
             "return. Nothing was written. Prepare again with a new key.",
             operation="wrap_started", path=str(store.path), reason="wrap_closed")
+    if stored.get("fingerprint") != _FINGERPRINT_VERSION:
+        raise IdempotencyConflictError(
+            "prepare_wrap: this idempotency key was written by an anneal-memory before "
+            "4.0.7, whose fingerprint did not record everything the prompt is built from "
+            "(whether the store prunes, the day in the zone, the episodes' text), so the "
+            f"prompt it returned for wrap {wrap_token!r} cannot be re-established and "
+            "none is returned. Nothing was written; the wrap stays open. Save it from "
+            "the first prompt, or cancel it and prepare again with a new key.",
+            operation="wrap_started", path=str(store.path), reason="sources_moved")
     frozen = set(snapshot["episode_ids"])
     window = store.episodes_since_wrap()
     step_eps = [ep for ep in window if ep.id in frozen]
@@ -274,7 +293,7 @@ def _replay_prepare(
     prunes = store._prunes_episodes()
     steps = rolling.plan_steps(_rows(step_eps), tz=tz)
     if len(steps) != 1 or _fingerprint(
-            snapshot["episode_ids"], memory, max_chars, prunes) != stored.get("package_sha256"):
+            steps[0], memory, max_chars, prunes) != stored.get("package_sha256"):
         raise IdempotencyConflictError(
             "prepare_wrap: this idempotency key's prompt can no longer be rebuilt "
             f"as it was returned (its sources moved since wrap {wrap_token!r} was "
@@ -525,7 +544,8 @@ def prepare_wrap(
         extras["idempotency"] = (
             idempotency_key, idem_hash, json.dumps({
                 "wrap_token": wrap_token,
-                "package_sha256": _fingerprint(step.episode_ids, memory, limit, prunes),
+                "fingerprint": _FINGERPRINT_VERSION,
+                "package_sha256": _fingerprint(step, memory, limit, prunes),
                 "chunk": step.chunk, "chunks": step.chunks}))
     try:
         store.wrap_started(

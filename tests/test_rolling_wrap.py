@@ -545,3 +545,65 @@ def test_a_save_raced_by_a_prepare_again_does_not_send_the_caller_to_prepare(sto
     assert "discard this reply" in str(err.value)
     with pytest.raises(WrapInProgressError):
         prepare_wrap(store, tz="UTC")
+
+
+def _keyed_retry_reason(store, key, **kw):
+    from anneal_memory.store import IdempotencyConflictError
+    try:
+        prepare_wrap(store, idempotency_key=key, **kw)
+    except IdempotencyConflictError as exc:
+        return exc.reason
+    return "replayed"
+
+
+def test_a_key_row_from_before_the_fingerprint_version_refuses_its_retry(tmp_path):
+    # codex 1211 #3: 4.0.6 prepared on a retention_days=30 store (the pruning sentence);
+    # the retry on a default store matched its fingerprint and returned the recall
+    # promise. A row without the version cannot say which sentence it returned.
+    db = tmp_path / "m.db"
+    with Store(db, project_name="T", retention_days=30) as s:
+        _record_days(s, ["2099-01-01"])
+        first = prepare_wrap(s, tz="UTC", idempotency_key="legacy")
+        assert rolling.PRUNING_PROMISE in first["step"]["system"]
+        ids = s.load_wrap_snapshot()["episode_ids"]
+        legacy = hashlib.sha256(json.dumps({  # the 4.0.6 fingerprint and row
+            "episode_ids": sorted(ids),
+            "memory_sha256": hashlib.sha256(b"").hexdigest(),
+            "max_chars": rolling.DEFAULT_MAX_CHARS,
+        }, sort_keys=True).encode("utf-8")).hexdigest()
+        s._conn.execute(
+            "UPDATE idempotency_keys SET result_json = ? WHERE key = ?",
+            (json.dumps({"wrap_token": first["wrap_token"], "package_sha256": legacy,
+                         "chunk": 0, "chunks": 1}), "legacy"))
+        s._conn.commit()
+    with Store(db, project_name="T") as s:
+        assert _keyed_retry_reason(s, "legacy", tz="UTC") == "sources_moved"
+        assert s.load_wrap_snapshot()["token"] == first["wrap_token"]  # still open
+
+
+def test_a_keyed_retry_replays_only_the_day_and_text_it_first_returned(tmp_path, monkeypatch):
+    # codex 1211 #4: the default zone moved (00:30Z is Dec 10 in UTC, Dec 9 in New
+    # York), and a frozen episode gained the team import's stale mark; both replayed
+    # the changed prompt under the first call's token.
+    if not hasattr(time, "tzset"):
+        pytest.skip("needs time.tzset")
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    try:
+        with Store(tmp_path / "a.db", project_name="T") as s:
+            s.record("late", "observation", timestamp="2026-12-10T00:30:00.000000Z")
+            assert prepare_wrap(s, idempotency_key="tz")["step"]["day"] == "2026-12-10"
+            assert _keyed_retry_reason(s, "tz") == "replayed"
+            monkeypatch.setenv("TZ", "EST5EDT,M3.2.0,M11.1.0")
+            time.tzset()
+            assert _keyed_retry_reason(s, "tz") == "sources_moved"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    with Store(tmp_path / "b.db", project_name="T") as s:
+        ep = s.record("ledger entry", "observation", timestamp="2026-12-10T12:00:00.000000Z")
+        prepare_wrap(s, tz="UTC", idempotency_key="mark")
+        assert _keyed_retry_reason(s, "mark", tz="UTC") == "replayed"
+        with s._batch():  # the update a team snapshot import makes to a stale twin
+            s._flag_stale_twin({"ep": ep.id})
+        assert _keyed_retry_reason(s, "mark", tz="UTC") == "sources_moved"

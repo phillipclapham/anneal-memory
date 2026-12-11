@@ -807,6 +807,9 @@ def validated_save_continuity(
             open, no token or one that is not the open wrap's, a ``max_chars`` that is not
             the step's, or a text that is empty or over the limit.
         SaveAuthorityError: The caller may not commit this wrap.
+        LeaseFencedError: The lease fence refused the save; ``reason="version_moved"``
+            when the memory file was saved over since the step was prepared (before
+            this save or during it): cancel the wrap by its token and prepare again.
     """
     if lease_token is not None and (not isinstance(lease_token, str) or not lease_token):
         raise ValueError("validated_save_continuity: lease_token must be a non-empty str")
@@ -835,6 +838,9 @@ def validated_save_continuity(
         started_at = store.get_wrap_started_at()
         head_version = store._latest_identity_version()
         snapshot = store.load_wrap_snapshot()
+        # The record of what the wrap was prepared on (its token and identity version):
+        # a wrap prepared again on a memory file saved over in between differs here.
+        prepared_on = store._get_metadata("wrap_lease")
     if snapshot is None:
         raise ValueError(
             "No wrap in progress, nothing to save. If you already saved this step, you are "
@@ -946,25 +952,32 @@ def validated_save_continuity(
                 if idem_status == "conflict":
                     store._idempotency_conflict(idempotency_key, "save_continuity")
             # The wrap's identity is its token, when it was prepared, the episodes it
-            # froze and the memory file it was prepared on. A caller's own token can name a
-            # wrap prepared again after a cancel, so the token alone does not say this is
-            # the wrap the reply was checked against.
+            # froze and the memory file it was prepared on. A process older than 4.0.7
+            # can prepare again under a token already used (4.0.7 refuses that), so the
+            # token alone does not say this is the wrap the reply was checked against.
             if (
-                store._latest_identity_version() != head_version
-                or store.get_wrap_started_at() != started_at
+                store.get_wrap_started_at() != started_at
                 or store.load_wrap_snapshot() != snapshot
                 or (store.wrap_max_chars() or rolling.DEFAULT_MAX_CHARS) != step_limit
                 or store.wrap_gated_session() != gated_by
+                or store._get_metadata("wrap_lease") != prepared_on
             ):
                 raise ValueError(
                     f"validated_save_continuity: the wrap token '{wrap_token[:8]}…' now names "
                     f"a different wrap than the one this save checked its reply against (the "
-                    f"wrap was cancelled, completed or prepared again, or the memory file was saved over). Nothing was "
+                    f"wrap was cancelled, completed or prepared again). Nothing was "
                     f"saved; discard this reply. If a wrap is open now, prepare_wrap refuses "
                     f"while it stands: it ends when its own reply is saved with its own token, "
                     f"or when it is cancelled (wrap-cancel, or MCP wrap_cancel; check status "
                     f"first, since a wrap that began moments ago is probably a live session)."
                 )
+            if store._latest_identity_version() != head_version:
+                # The same wrap is open, but the memory file was saved over since this
+                # save read it: the reply answers the old file. It is the refusal a save
+                # started after that write gets from the lease gate below (version_moved),
+                # whose advice is to cancel this wrap by its token and prepare again.
+                raise store._lease_fenced(
+                    store._lease_row(), "version_moved", "validated_save_continuity")
             # The reply was written from the frozen episodes. The id list matching says
             # nothing about the rows: one erased or pruned after prepare may still sit in
             # the reply, so every frozen row must still exist.

@@ -607,3 +607,30 @@ def test_a_keyed_retry_replays_only_the_day_and_text_it_first_returned(tmp_path,
         with s._batch():  # the update a team snapshot import makes to a stale twin
             s._flag_stale_twin({"ep": ep.id})
         assert _keyed_retry_reason(s, "mark", tz="UTC") == "sources_moved"
+
+
+def test_a_memory_save_during_the_save_is_version_moved_not_a_different_wrap(store, tmp_path):
+    # codex 1211 #5: only the memory version moved during the save, and the first
+    # refusal said the token "now names a different wrap" (wait for that wrap's reply),
+    # while the same wrap was still open; a second save then got version_moved.
+    from anneal_memory import LeaseFencedError
+    _record_days(store, ["2026-03-01"])
+    tok = prepare_wrap(store, tz="UTC")["wrap_token"]
+    batch = store._batch
+
+    def racing_batch(*a, **k):
+        with Store(tmp_path / "m.db", project_name="T") as other:
+            other.save_continuity("a memory file written during the save")
+        store._batch = batch
+        return batch(*a, **k)
+
+    store._batch = racing_batch
+    for _ in range(2):  # the save that was raced, then one started after the write
+        with pytest.raises(LeaseFencedError) as err:
+            validated_save_continuity(store, "memory", wrap_token=tok)
+        assert err.value.reason == "version_moved"
+    assert store.load_wrap_snapshot()["token"] == tok
+    store.wrap_cancelled(expect_token=tok)  # the advice the refusal gives
+    again = prepare_wrap(store, tz="UTC")
+    assert validated_save_continuity(store, "memory", wrap_token=again["wrap_token"])[
+        "episodes_compressed"] == 2

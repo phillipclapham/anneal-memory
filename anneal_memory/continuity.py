@@ -854,7 +854,11 @@ def validated_save_continuity(
             f"wrap_token mismatch: caller passed '{wrap_token[:8]}…' but the in-progress wrap "
             f"has token '{snapshot['token'][:8]}…'. The token is stale (the wrap was already "
             f"completed or cancelled), from a different prepare_wrap call, or from a "
-            f"concurrent process. Re-run prepare_wrap to start a new wrap with a fresh token."
+            f"concurrent process. Nothing was saved; discard this reply, which answers a step "
+            f"that is not the open one. prepare_wrap refuses while the open wrap stands: it "
+            f"ends when its own reply is saved with its own token, or when it is cancelled "
+            f"(wrap-cancel, or MCP wrap_cancel; check status first, since a wrap that began "
+            f"moments ago is probably a live session)."
         )
     # The limit is the step's: the one its prompt stated, kept with the wrap.
     step_limit = store.wrap_max_chars() or rolling.DEFAULT_MAX_CHARS

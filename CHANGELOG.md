@@ -5,6 +5,7 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 ## [Unreleased]
 
 ### Fixed
+- A save refused for a `wrap_token` mismatch no longer says to re-run `prepare_wrap`: a different wrap is open at that point, so `prepare_wrap` would refuse with `WrapInProgressError`. The message now says to discard the reply, and that the open wrap ends when its own reply is saved or it is cancelled.
 - `save-continuity` without `--wrap-token` no longer points at `wrap-token-current`, and the README quickstart no longer fetches the token that way: it names whatever wrap is open now, so a reply to an earlier step could be saved against a later one and mark episodes it never saw as handled.
 
 ## [4.0.6] - 2026-12-10

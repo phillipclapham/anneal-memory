@@ -595,3 +595,22 @@ def test_ack_key_final_release_test_is_ascii(digit: str) -> None:
     assert _ack_key("4.0.5.post" + digit) == _ack_key("4.0.5.postx")
     assert pending_migrations("4.0.0" + digit, current_version="4.0.5") == pending_migrations(
         "4.0.0x", current_version="4.0.5")
+
+
+def test_the_refusal_scope_entry_does_not_call_an_empty_reply_proof_of_an_open_step(tmp_path):
+    # codex 1211 #6: the MCP (and CLI) refuse an empty reply before looking at the wrap,
+    # so after a cancel the refusal is the same; rerunning on it reran a closed step.
+    from anneal_memory import Store
+    from anneal_memory.continuity import prepare_wrap
+    from anneal_memory.migration import MIGRATION_MANIFEST
+    from anneal_memory.server import Server
+    entry = next(e for e in MIGRATION_MANIFEST if e["feature"] == "AM-SAVE-REFUSAL-SCOPE")
+    assert "empty or over the limit, the step is still open" not in entry["suggested_edit"]
+    assert "only if its token still names the open wrap" in entry["suggested_edit"]
+    with Store(tmp_path / "m.db", project_name="T") as s:
+        s.record("e1", "observation")
+        token = prepare_wrap(s, tz="UTC")["wrap_token"]
+        s.wrap_cancelled(expect_token=token)
+        out = Server(s)._tool_save_continuity({"text": "", "wrap_token": token})
+        assert out["isError"] and out["content"][0]["text"] == "Error: text is required"
+        assert s.load_wrap_snapshot() is None

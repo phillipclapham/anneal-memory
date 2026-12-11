@@ -1320,9 +1320,10 @@ def cmd_save_continuity(args: argparse.Namespace) -> None:
     _wrap_token_arg = getattr(args, "wrap_token", None)
     if _wrap_token_arg is None:
         print(
-            "Error: --wrap-token is required: pass the wrap_token that prepare-wrap "
-            "returned (its `Wrap token:` line, or `wrap-token-current`): without it a save "
-            "cannot tell which step the reply answers; nothing was saved.",
+            "Error: --wrap-token is required: pass the token on the `Wrap token:` line of "
+            "the prepare-wrap whose prompt this reply answers; nothing was saved. If you no "
+            "longer have it, discard the reply: the token of the wrap open now may belong "
+            "to a different step.",
             file=sys.stderr,
         )
         sys.exit(1)

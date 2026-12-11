@@ -4,6 +4,9 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+- `save-continuity` without `--wrap-token` no longer points at `wrap-token-current`, and the README quickstart no longer fetches the token that way: it names whatever wrap is open now, so a reply to an earlier step could be saved against a later one and mark episodes it never saw as handled.
+
 ## [4.0.6] - 2026-12-10
 
 Fixes and one README correction, plus one tightening a library caller can hit: a retention day count must now be a whole number from 0 to 365000, and the `Store` and `AuditTrail` constructors check it (see Changed). No new API.

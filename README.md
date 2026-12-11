@@ -80,9 +80,9 @@ anneal-memory search "database"
 anneal-memory baton claim me
 
 anneal-memory prepare-wrap --session-id me
-# Prints "Wrap token: <hex>" and the prompt. Run the prompt in a fresh context
-# and write the model's whole reply to memory.md. The token is also printed by:
-WRAP_TOKEN=$(anneal-memory wrap-token-current)
+# Prints "Wrap token: <hex>" and the prompt. Keep that token with the prompt, run
+# the prompt in a fresh context, write the model's whole reply to memory.md, then:
+WRAP_TOKEN=paste-the-token-here
 anneal-memory save-continuity memory.md --session-id me --wrap-token "$WRAP_TOKEN"
 
 anneal-memory continuity        # print the current memory file

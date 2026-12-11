@@ -3037,6 +3037,7 @@ class TestCmdSaveContinuity:
             cmd_save_continuity(base_args_with_data)
         err = capsys.readouterr().err
         assert "--wrap-token is required" in err and "nothing was saved" in err
+        assert "wrap-token-current" not in err
 
     def test_save_records_wrap_in_history(self, base_args_with_data, tmp_path, capsys):
         """After save-continuity, wrap should appear in history."""

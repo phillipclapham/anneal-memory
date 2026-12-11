@@ -5,6 +5,7 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 ## [Unreleased]
 
 ### Fixed
+- `migrate check` has a new entry, AM-SAVE-REFUSAL-SCOPE (keyed 4.0.7, the release that carries it), that corrects the 4.0.0 entry's suggested edit. That edit said any refused call leaves the step open to run again, which holds only for a reply refused as empty or over the limit; for any other refusal, follow what the message says. The 4.0.0 entry is not rewritten: the manifest only appends.
 - A keyed `prepare_wrap` retry after a prune no longer returns a different prompt than the first call: whether the store prunes picks the prompt's sentence about recall, and the key's fingerprint now covers it, so the retry raises `IdempotencyConflictError` with `reason="sources_moved"` as for any other moved source. A key row written by 4.0.6 on a store that prunes reads as moved once; on a store that does not prune it still replays.
 - A save refused for a `wrap_token` mismatch no longer says to re-run `prepare_wrap`: a different wrap is open at that point, so `prepare_wrap` would refuse with `WrapInProgressError`. The message now says to discard the reply, and that the open wrap ends when its own reply is saved or it is cancelled.
 - `save-continuity` without `--wrap-token` no longer points at `wrap-token-current`, and the README quickstart no longer fetches the token that way: it names whatever wrap is open now, so a reply to an earlier step could be saved against a later one and mark episodes it never saw as handled.

@@ -582,6 +582,29 @@ MIGRATION_MANIFEST: list[MigrationEntry] = [
         ),
         "files": list(CORE_FILES),
     },
+    {
+        "version": "4.0.7",
+        "feature": "AM-SAVE-REFUSAL-SCOPE",
+        "summary": (
+            "The 4.0.0 entry's suggested edit says that if a call refuses, nothing was "
+            "written and the step stays open, so run it again. A refused save writes "
+            "nothing, but running the step again is the fix only for a reply refused as "
+            "empty or over the limit. Other refusals each name their own next step: a "
+            "wrong or missing `wrap_token` (the wrap open now may be a different step, or "
+            "none is open), a wrap cancelled, completed or prepared again since, an "
+            "episode deleted or pruned after the step was prepared, a session that may "
+            "not commit the wrap. Running the step again there can save a reply against "
+            "a step it does not answer. The 4.0.0 entry is not rewritten, because an "
+            "adopter may have acknowledged it; this entry corrects it."
+        ),
+        "suggested_edit": (
+            "Where your instruction files say that a refused call leaves the step open "
+            "and to run it again, narrow it to this: a refused save writes nothing. If "
+            "the reply was empty or over the limit, the step is still open: fix that and "
+            "run the step again. For any other refusal, follow what the message says."
+        ),
+        "files": list(CORE_FILES),
+    },
 ]
 
 

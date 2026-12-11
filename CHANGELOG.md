@@ -4,6 +4,10 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [4.0.7] - 2026-12-11
+
+Fixes to the wrap's token and keyed-retry checks and to what refusals advise, plus one tightening a library caller can hit: `prepare_wrap` refuses a `wrap_token` already used on the store with `ValueError`, nothing written (see Fixed). One new `migrate check` entry (AM-SAVE-REFUSAL-SCOPE). No new API.
+
 ### Fixed
 - **A reply written for a cancelled or saved wrap can no longer be saved against a later wrap opened with the same token.** `prepare_wrap(wrap_token=...)` let a caller reuse a token: prepare A, cancel it, record a second episode, prepare B with the same token, and A's reply then saved against B with `episodes_compressed=2`, marking the second episode handled though A's prompt never showed it. `Store.wrap_started` now records each token a wrap starts with (a `metadata` row keyed by the token's sha256) and refuses one already used with `ValueError`, nothing written; a minted token passed back as a caller's own is refused the same way. Tokens used before 4.0.7 are not recorded, and a 4.0.6 process writing the same store records none; the save's in-batch check of the wrap it validated against still refuses a reply raced by such a replacement.
 - `migrate check` has a new entry, AM-SAVE-REFUSAL-SCOPE (keyed 4.0.7, the release that carries it), that corrects the 4.0.0 entry's suggested edit. That edit said any refused call leaves the step open to run again. A reply refused as empty or over the limit leaves the wrap as it was, open or not (the CLI and MCP refuse an empty reply before they look at the wrap: after a cancel they answered `empty memory file` and `text is required`; the length check runs after the token check, so a cancel landing between the two got the over-limit refusal with no step open), so the step is run again only if its token still names the open wrap (`anneal-memory wrap-status` prints it). For any other refusal, follow what the message says. The 4.0.0 entry is not rewritten: the manifest only appends.

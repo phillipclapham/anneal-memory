@@ -29,6 +29,7 @@ from . import sessions
 from ._retention import retention_days_arg
 from .staleness import find_stale, format_report as format_stale_report
 from .continuity import (
+    _db_arg,
     format_wrap_package_text,
     lease_refusal_text,
     prepare_wrap as _lib_prepare_wrap,
@@ -1383,20 +1384,35 @@ class Server:
                     "to see when that wrap started.",
                     is_error=True,
                 )
+            # The recovery names a wrap someone inspected: a cancel without
+            # wrap_token ends whatever is open when it runs, which may be a wrap
+            # opened after this refusal (codex 1211e, followed and reproduced).
+            # `status` does not print the token; wrap-status does.
+            inspect = (
+                "end only a wrap you have inspected: the operator runs `anneal-memory --db "
+                f"{_db_arg(self._store)} wrap-status`, which prints the open "
+                "wrap's token and when it started, and you call wrap_cancel "
+                "again with THAT wrap_token"
+            )
+            never = (
+                " (it refuses if yet another wrap has replaced it). Do not call "
+                "wrap_cancel without wrap_token: that ends whatever wrap is open "
+                "when it runs."
+            )
             if exc.gated_session:
                 return _tool_result(
                     "Refused: the wrap in progress is NOT the one you named; it is "
                     "a different wrap prepared under your own session. Nothing was "
-                    "changed. Call `status` to see when it started; to end it, call "
-                    "wrap_cancel again WITHOUT wrap_token, keeping session_id.",
+                    "changed. Another wrap may replace it before you act. To end "
+                    "it, " + inspect + ", keeping session_id" + never,
                     is_error=True,
                 )
             return _tool_result(
                 "Refused: the wrap in progress is NOT the one you named, so it "
                 "belongs to a different session and cancelling it would destroy "
                 "its compression. Nothing was changed. Call `status` to see when "
-                "that wrap started; if it really is abandoned, call wrap_cancel "
-                "again WITHOUT wrap_token to override.",
+                "that wrap started. Another wrap may replace it before you act. "
+                "If it really is abandoned, " + inspect + never,
                 is_error=True,
             )
         except StoreDatabaseError as exc:

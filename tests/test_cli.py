@@ -4029,7 +4029,11 @@ class TestWrapCancelOwnershipParityOnTheCLI:
         err = capsys.readouterr().err
         assert "different session" in err, err
         assert "Nothing was changed" in err, err
-        assert "without --wrap-token" in err, "no override path offered: " + err
+        # codex 1211e: the path offered is a fresh inspection and the inspected token.
+        assert "re-run without --wrap-token." not in err, err
+        from anneal_memory.continuity import _shell_arg
+        assert (f"anneal-memory --db {_shell_arg(str(db.resolve()))} wrap-cancel --wrap-token "
+                "<that token>`") in err, err
 
         s = Store(path=db, project_name="P")
         try:

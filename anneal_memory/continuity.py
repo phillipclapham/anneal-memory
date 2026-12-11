@@ -19,8 +19,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import shlex
+import subprocess
 import uuid
 import warnings
 from contextlib import ExitStack
@@ -181,15 +183,30 @@ def _rows(episodes: list[Episode]) -> list[tuple[str, str, str, str]]:
     ]
 
 
-def _fingerprint(episode_ids: list[str], memory: str | None, max_chars: int) -> str:
-    """sha256 of what a keyed prepare's prompt is built FROM, never of the prompt (which
-    carries episode text that would outlive an episode's erasure): the frozen episode
-    ids, the memory file's hash and the size limit."""
-    return hashlib.sha256(json.dumps({
-        "episode_ids": sorted(episode_ids),
+# The version of the key row's fingerprint. A row without it (4.0.6 and earlier, and
+# 4.0.7.dev0 before it) hashed only the ids, the memory file and the limit, so the
+# prompt it returned cannot be re-established and its retry refuses (sources_moved).
+_FINGERPRINT_VERSION = 2
+
+
+def _fingerprint(step: rolling.Step, memory: str | None, max_chars: int, prunes: bool) -> str:
+    """sha256 of what a keyed prepare's prompt is built FROM, never the prompt itself
+    (the row keeps digests only, no episode text): the frozen episode ids, the memory
+    file's hash, the size limit, whether the store prunes (it picks the prompt's
+    sentence about recall), the day the step is filed under (it depends on the zone,
+    and ``tz=None`` is the machine's zone at the call), and the hash of the step's
+    rendered log (an episode whose stored text changed, a team import's stale mark
+    for one, renders differently)."""
+    sources: dict[str, Any] = {
+        "version": _FINGERPRINT_VERSION,
+        "episode_ids": sorted(step.episode_ids),
         "memory_sha256": hashlib.sha256((memory or "").encode("utf-8")).hexdigest(),
         "max_chars": max_chars,
-    }, sort_keys=True).encode("utf-8")).hexdigest()
+        "prunes": prunes,
+        "day": step.day,
+        "log_sha256": hashlib.sha256(step.log.encode("utf-8")).hexdigest(),
+    }
+    return hashlib.sha256(json.dumps(sources, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def _ready(
@@ -239,8 +256,10 @@ def _replay_prepare(
     """A keyed ``prepare_wrap`` retry: its key row holds the wrap token and the sha256
     of what the prompt was built from. While that wrap is the open one, the prompt is
     rebuilt from its frozen snapshot and returned only when its fingerprint is the
-    stored one; otherwise ``IdempotencyConflictError`` with ``reason="sources_moved"``.
-    Once the wrap is saved or cancelled, ``reason="wrap_closed"``."""
+    stored one; otherwise ``IdempotencyConflictError`` with ``reason="sources_moved"``,
+    as for a row written before 4.0.7 (no fingerprint version: what its prompt was
+    built from was not all recorded). Once the wrap is saved or cancelled,
+    ``reason="wrap_closed"``."""
     stored = json.loads(result_json or "{}")
     wrap_token = stored.get("wrap_token") if isinstance(stored, dict) else None
     snapshot = store.load_wrap_snapshot()
@@ -250,6 +269,23 @@ def _replay_prepare(
             "is no longer open (saved or cancelled), so there is no prompt to "
             "return. Nothing was written. Prepare again with a new key.",
             operation="wrap_started", path=str(store.path), reason="wrap_closed")
+    if stored.get("fingerprint") != _FINGERPRINT_VERSION:
+        raise IdempotencyConflictError(
+            "prepare_wrap: this idempotency key was written by an anneal-memory before "
+            "4.0.7, whose fingerprint did not record everything the prompt is built from "
+            "(whether the store prunes, the day in the zone, the episodes' text), so the "
+            f"prompt it returned for wrap {wrap_token!r} cannot be re-established and "
+            "none is returned. Nor can it show that the wrap open under that token is "
+            "the one this key prepared: a process before 4.0.7 records no token, so it "
+            "can prepare again under the same one, and a reply to the first prompt "
+            "saved against that wrap would mark episodes it never saw as handled. Do "
+            "not save from the first prompt. Nothing was written; the wrap stays open. "
+            f"Check it with `anneal-memory --db {_db_arg(store)} wrap-status`, cancel "
+            f"it by the token that prints (`anneal-memory --db {_db_arg(store)} "
+            "wrap-cancel --wrap-token <that token>`; MCP: wrap_cancel with that "
+            "wrap_token), which refuses if another wrap has replaced it, and prepare "
+            "again with a new key.",
+            operation="wrap_started", path=str(store.path), reason="sources_moved")
     frozen = set(snapshot["episode_ids"])
     window = store.episodes_since_wrap()
     step_eps = [ep for ep in window if ep.id in frozen]
@@ -264,9 +300,10 @@ def _replay_prepare(
             "the wrap and prepare again with a new key.",
             operation="wrap_started", path=str(store.path), reason="sources_moved")
     memory = store.load_continuity()
+    prunes = store._prunes_episodes()
     steps = rolling.plan_steps(_rows(step_eps), tz=tz)
     if len(steps) != 1 or _fingerprint(
-            snapshot["episode_ids"], memory, max_chars) != stored.get("package_sha256"):
+            steps[0], memory, max_chars, prunes) != stored.get("package_sha256"):
         raise IdempotencyConflictError(
             "prepare_wrap: this idempotency key's prompt can no longer be rebuilt "
             f"as it was returned (its sources moved since wrap {wrap_token!r} was "
@@ -292,7 +329,7 @@ def _replay_prepare(
                 operation="wrap_started", path=str(store.path), reason="malformed_row")
         step = replace(step, chunk=chunk, chunks=chunks)
     return _ready(step, len(rest), len(window), memory, max_chars, wrap_token,
-                    prunes=store._prunes_episodes())
+                    prunes=prunes)
 
 
 def prepare_wrap(
@@ -343,6 +380,9 @@ def prepare_wrap(
         wrap_token: A caller-supplied token for the wrap (32 lowercase hex characters, the
             form ``uuid.uuid4().hex`` makes), or ``None`` to have one minted. A wrap opened
             this way is token-bound: a cancel that names no token needs ``force=True``.
+            A token names one wrap: one that already started a wrap on this store (saved,
+            cancelled or open; recorded since 4.0.7) raises ``ValueError``, so a reply
+            written for that wrap can never be saved against a later one.
         idempotency_key: A request key. A retry with the same key and request returns the
             same token and rebuilds the same prompt without opening another wrap; the same
             key with another request raises :class:`IdempotencyConflictError`.
@@ -356,6 +396,7 @@ def prepare_wrap(
 
     Raises:
         WrapInProgressError: A wrap is already open and there are episodes to wrap.
+        ValueError: ``wrap_token`` is malformed or already started a wrap on this store.
     """
     if not isinstance(allow_sole_live, bool):  # "false" is truthy: never infer consent
         raise TypeError(
@@ -501,8 +542,9 @@ def prepare_wrap(
     token_bound = wrap_token is not None
     if wrap_token is None:
         wrap_token = uuid.uuid4().hex
+    prunes = store._prunes_episodes()
     result = _ready(step, len(steps) - 1, len(episodes), memory, limit, wrap_token,
-                    prunes=store._prunes_episodes())
+                    prunes=prunes)
     extras: dict[str, Any] = {}
     if token_bound:
         extras["token_bound"] = True
@@ -512,7 +554,8 @@ def prepare_wrap(
         extras["idempotency"] = (
             idempotency_key, idem_hash, json.dumps({
                 "wrap_token": wrap_token,
-                "package_sha256": _fingerprint(step.episode_ids, memory, limit),
+                "fingerprint": _FINGERPRINT_VERSION,
+                "package_sha256": _fingerprint(step, memory, limit, prunes),
                 "chunk": step.chunk, "chunks": step.chunks}))
     try:
         store.wrap_started(
@@ -599,8 +642,10 @@ def lease_refusal_text(
     CLI and the MCP handlers so they say the same thing."""
     if saving:
         if exc.reason == "version_moved":
-            what = ("another identity version was written since this step was prepared, "
-                    "so the memory file it answers is no longer the current one")
+            what = ("another identity version was written since this step was prepared "
+                    "(a save of the memory file, or of its metadata alone with the text "
+                    "unchanged), so the version this step answers is no longer the "
+                    "current one")
         else:
             what = ("a consolidation lease (a 3.x feature) holds this step and no matching "
                     f"lease token was given (reason={exc.reason})")
@@ -636,6 +681,41 @@ def _warn_after_commit(message: str) -> None:
             _log.warning("%s", message)
         except Exception:
             pass
+
+
+def _db_arg(store: Store) -> str:
+    """The store's path for a printed ``--db``: absolute (as ``wrap-status`` prints it),
+    so a command run from another directory still names this store, not a relative
+    ``memory.db`` there."""
+    path = store.path
+    return _shell_arg(str(path if str(path) == ":memory:" else path.resolve()))
+
+
+def _shell_arg(text: str) -> str:
+    """``text`` quoted for the shell of the platform it prints on: POSIX quoting
+    (``shlex.quote``) elsewhere; on Windows, cmd.exe and PowerShell do not treat single
+    quotes as quoting, so double quotes, and only when the text needs them."""
+    if os.name == "nt":
+        return subprocess.list2cmdline([text])
+    return shlex.quote(text)
+
+
+def _open_wrap_advice(store: Store) -> str:
+    """How the wrap open now ends, for a save refused because its token no longer names
+    it. The cancel is the one that names the store and that wrap's token: a bare
+    wrap-cancel ends the wrap open when it runs (one opened with a caller's token, or
+    under the gate, refuses it), which may have replaced the one checked."""
+    db = _db_arg(store)
+    return (
+        "prepare_wrap refuses while the open wrap stands: it ends when its own reply is "
+        "saved with its own token, or when it is cancelled by its token. Abandoning it "
+        "discards its compression and is the operator's decision: check it first with "
+        f"`anneal-memory --db {db} wrap-status` (a wrap that began moments ago is probably "
+        "a live session), and cancel it only by naming the store and that wrap's token "
+        f"(`anneal-memory --db {db} wrap-cancel --wrap-token <that wrap's token>`; MCP: "
+        "wrap_cancel with that wrap_token), which refuses if another wrap has replaced "
+        "it. A wrap-cancel without a token can end another wrap than the one checked."
+    )
 
 
 def _check_save_authority(
@@ -774,6 +854,11 @@ def validated_save_continuity(
             open, no token or one that is not the open wrap's, a ``max_chars`` that is not
             the step's, or a text that is empty or over the limit.
         SaveAuthorityError: The caller may not commit this wrap.
+        LeaseFencedError: The lease fence refused the save; ``reason="version_moved"``
+            when another identity version was written since the step was prepared
+            (before this save or during it): a save of the memory file, or a
+            ``save_meta`` that keeps its text. Cancel the wrap by its token and prepare
+            again.
     """
     if lease_token is not None and (not isinstance(lease_token, str) or not lease_token):
         raise ValueError("validated_save_continuity: lease_token must be a non-empty str")
@@ -802,6 +887,9 @@ def validated_save_continuity(
         started_at = store.get_wrap_started_at()
         head_version = store._latest_identity_version()
         snapshot = store.load_wrap_snapshot()
+        # The record of what the wrap was prepared on (its token and identity version):
+        # a wrap prepared again on a later identity version differs here.
+        prepared_on = store._get_metadata("wrap_lease")
     if snapshot is None:
         raise ValueError(
             "No wrap in progress, nothing to save. If you already saved this step, you are "
@@ -853,8 +941,11 @@ def validated_save_continuity(
         raise ValueError(
             f"wrap_token mismatch: caller passed '{wrap_token[:8]}…' but the in-progress wrap "
             f"has token '{snapshot['token'][:8]}…'. The token is stale (the wrap was already "
-            f"completed or cancelled), from a different prepare_wrap call, or from a "
-            f"concurrent process. Re-run prepare_wrap to start a new wrap with a fresh token."
+            f"completed or cancelled), from a different prepare_wrap call, from a "
+            f"concurrent process, or not the one this reply's prompt came with. Nothing was "
+            f"saved. If this reply answers the open wrap's prompt, save it again with the "
+            f"token packaged with that prompt (its 'Wrap token:' line); otherwise discard "
+            f"it, since it answers a step that is not the open one. " + _open_wrap_advice(store)
         )
     # The limit is the step's: the one its prompt stated, kept with the wrap.
     step_limit = store.wrap_max_chars() or rolling.DEFAULT_MAX_CHARS
@@ -909,22 +1000,31 @@ def validated_save_continuity(
                 if idem_status == "conflict":
                     store._idempotency_conflict(idempotency_key, "save_continuity")
             # The wrap's identity is its token, when it was prepared, the episodes it
-            # froze and the memory file it was prepared on. A caller's own token can name a
-            # wrap prepared again after a cancel, so the token alone does not say this is
-            # the wrap the reply was checked against.
+            # froze and the memory file it was prepared on. A process older than 4.0.7
+            # can prepare again under a token already used (4.0.7 refuses that), so the
+            # token alone does not say this is the wrap the reply was checked against.
             if (
-                store._latest_identity_version() != head_version
-                or store.get_wrap_started_at() != started_at
+                store.get_wrap_started_at() != started_at
                 or store.load_wrap_snapshot() != snapshot
                 or (store.wrap_max_chars() or rolling.DEFAULT_MAX_CHARS) != step_limit
                 or store.wrap_gated_session() != gated_by
+                or store._get_metadata("wrap_lease") != prepared_on
             ):
                 raise ValueError(
                     f"validated_save_continuity: the wrap token '{wrap_token[:8]}…' now names "
                     f"a different wrap than the one this save checked its reply against (the "
-                    f"wrap was cancelled, completed or prepared again, or the memory file was saved over). Nothing was "
-                    f"saved. Re-run prepare_wrap and save its reply."
+                    f"wrap was cancelled, completed or prepared again). Nothing was "
+                    f"saved; discard this reply. If a wrap is open now, "
+                    + _open_wrap_advice(store)
                 )
+            if store._latest_identity_version() != head_version:
+                # The same wrap is open, but another identity version was written since
+                # this save read it (a save of the memory file, or a save_meta that keeps
+                # its text): the reply answers the old version. It is the refusal a save
+                # started after that write gets from the lease gate below (version_moved),
+                # whose advice is to cancel this wrap by its token and prepare again.
+                raise store._lease_fenced(
+                    store._lease_row(), "version_moved", "validated_save_continuity")
             # The reply was written from the frozen episodes. The id list matching says
             # nothing about the rows: one erased or pruned after prepare may still sit in
             # the reply, so every frozen row must still exist.

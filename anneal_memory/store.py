@@ -2540,6 +2540,10 @@ _SQLITE_LOCKED = 6
 # storage spent on the absence of news.
 # Per-store consolidate policy; see Store.consolidate_requires_baton.
 _CONSOLIDATE_REQUIRES_BATON_KEY = "consolidate_requires_baton"
+# One metadata row per token a wrap was ever started with, keyed by the token's
+# sha256 (see :meth:`Store.wrap_started`): a token names one wrap only, so a reply
+# written for a cancelled or saved wrap can never be saved against a later one.
+_USED_WRAP_TOKEN_PREFIX = "wrap_token_used:"
 _AUDIT_FAILURES_KEY = "audit_write_failures"
 _AUDIT_LAST_FAILURE_KEY = "audit_last_failure"
 
@@ -7612,7 +7616,12 @@ class Store:
         Raises:
             ValueError: If ``token`` is empty. The canonical pipeline
                 always mints a non-empty token via ``uuid.uuid4().hex``;
-                an empty token is a contract violation.
+                an empty token is a contract violation. Also if ``token``
+                already started a wrap on this store (since 4.0.7, which
+                records each one): a token names one wrap only, so a reply
+                written for an earlier wrap (saved or cancelled) can never be
+                saved against this one. ``allow_restart`` does not lift it.
+                Nothing is written.
             TypeError: If ``episode_ids`` is not a ``list``, or is a
                 list containing a non-``str`` element. Both checks run
                 at the entry point — before any SQL write — so a
@@ -7768,6 +7777,22 @@ class Store:
                 existing_started = self._get_metadata("wrap_started_at")
                 if existing_started:
                     raise WrapInProgressError(started_at=existing_started)
+            # A token names one wrap. The save checks the reply's token against the
+            # open wrap's, so a token reused for a later wrap would let a reply
+            # written for the earlier one commit against it, marking episodes it
+            # never saw as handled. A token used before 4.0.7 is not recorded.
+            used_key = _USED_WRAP_TOKEN_PREFIX + hashlib.sha256(token.encode("utf-8")).hexdigest()
+            if self._conn.execute(
+                    "SELECT 1 FROM metadata WHERE key = ?", (used_key,)).fetchone() is not None:
+                # Raised under the write lock, as WrapInProgressError is above: the
+                # boundary rolls the transaction back, so nothing is written.
+                raise ValueError(
+                    "wrap_started: this token already started a wrap on this store "
+                    "(saved or cancelled since, or open now). A token names one wrap only, "
+                    "so a reply written for that wrap can never be saved against a new one. "
+                    "Nothing was written. Prepare with a new token: omit wrap_token to have "
+                    "one minted, or pass a fresh uuid.uuid4().hex."
+                )
             if expect_last_wrap_id is not None:
                 # spore-1233: under the same write lock, refuse a window that a
                 # wrap completed after the caller read it.
@@ -7789,6 +7814,8 @@ class Store:
                 self._lease_gate("prepare_wrap", None, None)
                 lease_json = json.dumps({
                     "token": token, "identity_version": self._latest_identity_version()})
+            self._conn.execute(
+                "INSERT INTO metadata (key, value) VALUES (?, ?)", (used_key, _now_utc()))
             self._conn.execute(
                 "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
                 ("wrap_started_at", _now_utc()),

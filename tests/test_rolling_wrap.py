@@ -19,7 +19,7 @@ from datetime import timezone
 import pytest
 
 from anneal_memory import Store, register_writer_schema, rolling
-from anneal_memory.continuity import prepare_wrap, validated_save_continuity
+from anneal_memory.continuity import _shell_arg, prepare_wrap, validated_save_continuity
 from anneal_memory.integrity import TOOLS
 from anneal_memory.server import Server
 
@@ -494,3 +494,223 @@ def test_a_store_pruned_by_another_process_does_not_promise_recall(tmp_path):
         _record_days(s, ["2026-12-01"])
         system = prepare_wrap(s)["step"]["system"]
     assert rolling.RECALL_PROMISE not in system and rolling.PRUNING_PROMISE in system
+
+
+def test_a_keyed_prepare_retry_after_a_prune_returns_no_other_prompt(store):
+    from anneal_memory.store import IdempotencyConflictError
+    _record_days(store, ["2026-01-01"])
+    old = prepare_wrap(store, tz="UTC")
+    validated_save_continuity(store, "memory", wrap_token=old["wrap_token"])
+    _record_days(store, ["2099-01-01"])
+    first = prepare_wrap(store, tz="UTC", idempotency_key="prep-prune")
+    assert rolling.RECALL_PROMISE in first["step"]["system"]
+    assert store.prune(older_than_days=30) == 2  # wrapped episodes, not the step's
+    with pytest.raises(IdempotencyConflictError) as err:
+        prepare_wrap(store, tz="UTC", idempotency_key="prep-prune")
+    assert err.value.reason == "sources_moved"
+
+
+def test_a_token_mismatch_does_not_send_the_caller_to_prepare_over_an_open_wrap(store):
+    from anneal_memory import WrapInProgressError
+    _record_days(store, ["2026-03-01"])
+    first = prepare_wrap(store, tz="UTC")
+    store.wrap_cancelled(expect_token=first["wrap_token"])
+    prepare_wrap(store, tz="UTC")  # the wrap open now is a different one
+    with pytest.raises(ValueError, match="mismatch") as err:
+        validated_save_continuity(store, "memory", wrap_token=first["wrap_token"])
+    assert "Re-run prepare_wrap" not in str(err.value)
+    _assert_names_the_store_and_the_token(store, str(err.value))
+    assert "packaged with that prompt" in str(err.value)  # the reply may be right
+    with pytest.raises(WrapInProgressError):
+        prepare_wrap(store, tz="UTC")
+
+
+def _assert_names_the_store_and_the_token(store, text):
+    # codex 1211 #2: a bare wrap-cancel run after a check can end whatever replaced the
+    # wrap checked; the cancel offered names the store and that wrap's token.
+    assert "(wrap-cancel, or MCP wrap_cancel;" not in text
+    assert (f"anneal-memory --db {_shell_arg(str(store.path.resolve()))} wrap-cancel "
+            "--wrap-token <that wrap's token>") in text
+
+
+def test_the_recovery_commands_name_a_relatively_opened_store_absolutely(tmp_path, monkeypatch):
+    # codex 1211e MED: a store opened as "memory.db" printed `--db memory.db`, which run
+    # from another project acts on that project's memory.db.
+    monkeypatch.chdir(tmp_path)
+    with Store("memory.db", project_name="T") as s:
+        _record_days(s, ["2026-03-01"])
+        prepare_wrap(s, tz="UTC")
+        with pytest.raises(ValueError, match="mismatch") as err:
+            validated_save_continuity(s, "memory", wrap_token="0" * 32)
+    assert "--db memory.db" not in str(err.value)
+    assert f"--db {_shell_arg(str(tmp_path.resolve() / 'memory.db'))} wrap-status" in str(err.value)
+
+
+def test_a_save_raced_by_a_prepare_again_does_not_send_the_caller_to_prepare(store, tmp_path):
+    # The cancel and prepare again land after the save's unlocked read and before its
+    # batch, so the refusal is the in-batch "now names a different wrap" one.
+    from anneal_memory import WrapInProgressError
+    _record_days(store, ["2026-03-01"])
+    first = prepare_wrap(store, tz="UTC")
+    batch = store._batch
+
+    def racing_batch(*a, **k):
+        with Store(tmp_path / "m.db", project_name="T") as other:
+            other.wrap_cancelled(expect_token=first["wrap_token"])
+            prepare_wrap(other, tz="UTC")
+        store._batch = batch
+        return batch(*a, **k)
+
+    store._batch = racing_batch
+    with pytest.raises(ValueError, match="now names a different wrap") as err:
+        validated_save_continuity(store, "memory", wrap_token=first["wrap_token"])
+    assert "Re-run prepare_wrap" not in str(err.value)
+    assert "discard this reply" in str(err.value)
+    _assert_names_the_store_and_the_token(store, str(err.value))
+    with pytest.raises(WrapInProgressError):
+        prepare_wrap(store, tz="UTC")
+
+
+def _keyed_retry_reason(store, key, **kw):
+    from anneal_memory.store import IdempotencyConflictError
+    try:
+        prepare_wrap(store, idempotency_key=key, **kw)
+    except IdempotencyConflictError as exc:
+        return exc.reason
+    return "replayed"
+
+
+def test_a_key_row_from_before_the_fingerprint_version_refuses_its_retry(tmp_path):
+    # codex 1211 #3: 4.0.6 prepared on a retention_days=30 store (the pruning sentence);
+    # the retry on a default store matched its fingerprint and returned the recall
+    # promise. A row without the version cannot say which sentence it returned.
+    db = tmp_path / "m.db"
+    with Store(db, project_name="T", retention_days=30) as s:
+        _record_days(s, ["2099-01-01"])
+        first = prepare_wrap(s, tz="UTC", idempotency_key="legacy")
+        assert rolling.PRUNING_PROMISE in first["step"]["system"]
+        ids = s.load_wrap_snapshot()["episode_ids"]
+        legacy = hashlib.sha256(json.dumps({  # the 4.0.6 fingerprint and row
+            "episode_ids": sorted(ids),
+            "memory_sha256": hashlib.sha256(b"").hexdigest(),
+            "max_chars": rolling.DEFAULT_MAX_CHARS,
+        }, sort_keys=True).encode("utf-8")).hexdigest()
+        s._conn.execute(
+            "UPDATE idempotency_keys SET result_json = ? WHERE key = ?",
+            (json.dumps({"wrap_token": first["wrap_token"], "package_sha256": legacy,
+                         "chunk": 0, "chunks": 1}), "legacy"))
+        s._conn.commit()
+    with Store(db, project_name="T") as s:
+        assert _keyed_retry_reason(s, "legacy", tz="UTC") == "sources_moved"
+        assert s.load_wrap_snapshot()["token"] == first["wrap_token"]  # still open
+
+
+def test_a_legacy_key_refusal_does_not_send_the_caller_to_save_from_its_first_prompt(store):
+    # codex 1211e HIGH: a 4.0.6 writer reopened a wrap under the legacy key's token; the
+    # refusal said "Save it from the first prompt", and that save marked an episode the
+    # first prompt never showed as handled. A token cannot prove which prepare is open.
+    from anneal_memory.store import IdempotencyConflictError
+    _record_days(store, ["2026-03-01"])
+    first = prepare_wrap(store, tz="UTC", idempotency_key="legacy")
+    store._conn.execute(
+        "UPDATE idempotency_keys SET result_json = ? WHERE key = ?",
+        (json.dumps({"wrap_token": first["wrap_token"], "package_sha256": "0" * 64,
+                     "chunk": 0, "chunks": 1}), "legacy"))
+    store._conn.commit()
+    with pytest.raises(IdempotencyConflictError) as err:
+        prepare_wrap(store, tz="UTC", idempotency_key="legacy")
+    text = str(err.value)
+    assert "Save it from the first prompt" not in text
+    assert "Do not save from the first prompt" in text
+    db = _shell_arg(str(store.path.resolve()))
+    assert f"anneal-memory --db {db} wrap-status" in text
+    assert f"anneal-memory --db {db} wrap-cancel --wrap-token <that token>" in text
+
+
+def test_a_keyed_retry_replays_only_the_day_and_text_it_first_returned(tmp_path, monkeypatch):
+    # codex 1211 #4: the default zone moved (00:30Z is Dec 10 in UTC, Dec 9 in New
+    # York), and a frozen episode gained the team import's stale mark; both replayed
+    # the changed prompt under the first call's token.
+    if not hasattr(time, "tzset"):
+        pytest.skip("needs time.tzset")
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    try:
+        with Store(tmp_path / "a.db", project_name="T") as s:
+            s.record("late", "observation", timestamp="2026-12-10T00:30:00.000000Z")
+            assert prepare_wrap(s, idempotency_key="tz")["step"]["day"] == "2026-12-10"
+            assert _keyed_retry_reason(s, "tz") == "replayed"
+            monkeypatch.setenv("TZ", "EST5EDT,M3.2.0,M11.1.0")
+            time.tzset()
+            assert _keyed_retry_reason(s, "tz") == "sources_moved"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    with Store(tmp_path / "b.db", project_name="T") as s:
+        ep = s.record("ledger entry", "observation", timestamp="2026-12-10T12:00:00.000000Z")
+        prepare_wrap(s, tz="UTC", idempotency_key="mark")
+        assert _keyed_retry_reason(s, "mark", tz="UTC") == "replayed"
+        with s._batch():  # the update a team snapshot import makes to a stale twin
+            s._flag_stale_twin({"ep": ep.id})
+        assert _keyed_retry_reason(s, "mark", tz="UTC") == "sources_moved"
+
+
+def test_a_memory_save_during_the_save_is_version_moved_not_a_different_wrap(store, tmp_path):
+    # codex 1211 #5: only the memory version moved during the save, and the first
+    # refusal said the token "now names a different wrap" (wait for that wrap's reply),
+    # while the same wrap was still open; a second save then got version_moved.
+    from anneal_memory import LeaseFencedError
+    _record_days(store, ["2026-03-01"])
+    tok = prepare_wrap(store, tz="UTC")["wrap_token"]
+    batch = store._batch
+
+    def racing_batch(*a, **k):
+        with Store(tmp_path / "m.db", project_name="T") as other:
+            other.save_continuity("a memory file written during the save")
+        store._batch = batch
+        return batch(*a, **k)
+
+    store._batch = racing_batch
+    for _ in range(2):  # the save that was raced, then one started after the write
+        with pytest.raises(LeaseFencedError) as err:
+            validated_save_continuity(store, "memory", wrap_token=tok)
+        assert err.value.reason == "version_moved"
+    assert store.load_wrap_snapshot()["token"] == tok
+    store.wrap_cancelled(expect_token=tok)  # the advice the refusal gives
+    again = prepare_wrap(store, tz="UTC")
+    assert validated_save_continuity(store, "memory", wrap_token=again["wrap_token"])[
+        "episodes_compressed"] == 2
+
+
+def test_a_metadata_only_version_is_not_described_as_the_memory_file_moving(store):
+    # codex 1211e LOW: save_meta writes an identity version with the same text, and the
+    # save's version_moved refusal said the memory file was no longer the current one.
+    _record_days(store, ["2026-03-01"])
+    first = prepare_wrap(store, tz="UTC")["wrap_token"]
+    validated_save_continuity(store, "memory", wrap_token=first)
+    _record_days(store, ["2026-03-02"])
+    tok = prepare_wrap(store, tz="UTC")["wrap_token"]
+    text = store.load_continuity()
+    store.save_meta({"note": "x"})
+    assert store.load_continuity() == text
+    out = Server(store)._tool_save_continuity({"text": "memory", "wrap_token": tok})
+    said = out["content"][0]["text"]
+    assert out["isError"] and "another identity version was written" in said, said
+    assert "the memory file it answers is no longer the current one" not in said
+    assert "or of its metadata alone with the text unchanged" in said
+
+
+def test_a_printed_db_path_is_quoted_for_the_shell_it_prints_on(monkeypatch):
+    # PR #7 Windows CI: shlex.quote printed 'C:\...\m.db', and cmd.exe/PowerShell copy
+    # the single quotes into the path. On Windows the path is double-quoted, and only
+    # when it needs quoting.
+    import os
+    plain = r"C:\Users\runneradmin\AppData\Local\Temp\pytest-0\m.db"
+    spaced = r"C:\Users\Jo Smith\memory.db"
+    monkeypatch.setattr(os, "name", "nt")
+    assert _shell_arg(plain) == plain
+    assert f"--db {_shell_arg(plain)} wrap-status" == rf"--db {plain} wrap-status"
+    assert _shell_arg(spaced) == '"' + spaced + '"'
+    monkeypatch.setattr(os, "name", "posix")
+    assert _shell_arg(plain) == "'" + plain + "'"
+    assert _shell_arg("/tmp/x/memory.db") == "/tmp/x/memory.db"

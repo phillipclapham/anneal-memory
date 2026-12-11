@@ -101,7 +101,8 @@ class TestPendingMigrations:
         # entry hides the ones about features 4.0 removed (they stay in the manifest as
         # history) and leaves the store-generation, migrate, baton and spore entries.
         out = [e["feature"] for e in pending_migrations(None)]  # current = __version__
-        assert out[-1] == "AM-ROLLING-WRAP" and "AM-GEN3-STORE" in out
+        assert out[-2:] == ["AM-ROLLING-WRAP", "AM-SAVE-REFUSAL-SCOPE"]
+        assert "AM-GEN3-STORE" in out
         for gone in ("AM-CRYSTAL", "AM-MCP-CRYSTAL", "AM-DURABLE-FACTS", "AM-LINKGATE",
                      "AM-HOP-RETIRED", "AM-FORMATION-OFF", "AM-WRAP-GENERATED",
                      "AM-PRESERVE-BARE-PATH"):
@@ -112,8 +113,9 @@ class TestPendingMigrations:
         # every retired name is a real manifest feature
         names = {e["feature"] for e in MIGRATION_MANIFEST}
         assert RETIRING_FEATURES["AM-ROLLING-WRAP"] <= names
-        # a store that acknowledged 3.0.2 has seen the old ones: only 4.0.0 is pending
-        assert [e["feature"] for e in pending_migrations("3.0.2")] == ["AM-ROLLING-WRAP"]
+        # a store that acknowledged 3.0.2 has seen the old ones: only 4.0.0 and later are pending
+        assert [e["feature"] for e in pending_migrations("3.0.2")] == [
+            "AM-ROLLING-WRAP", "AM-SAVE-REFUSAL-SCOPE"]
 
     def test_a_retiring_entry_hides_only_the_features_it_names(self) -> None:
         def entry(version: str, feature: str) -> MigrationEntry:
@@ -593,3 +595,52 @@ def test_ack_key_final_release_test_is_ascii(digit: str) -> None:
     assert _ack_key("4.0.5.post" + digit) == _ack_key("4.0.5.postx")
     assert pending_migrations("4.0.0" + digit, current_version="4.0.5") == pending_migrations(
         "4.0.0x", current_version="4.0.5")
+
+
+def test_the_refusal_scope_entry_does_not_call_an_empty_reply_proof_of_an_open_step(tmp_path):
+    # codex 1211 #6: the MCP (and CLI) refuse an empty reply before looking at the wrap,
+    # so after a cancel the refusal is the same; rerunning on it reran a closed step.
+    from anneal_memory import Store
+    from anneal_memory.continuity import prepare_wrap
+    from anneal_memory.migration import MIGRATION_MANIFEST
+    from anneal_memory.server import Server
+    entry = next(e for e in MIGRATION_MANIFEST if e["feature"] == "AM-SAVE-REFUSAL-SCOPE")
+    assert "empty or over the limit, the step is still open" not in entry["suggested_edit"]
+    assert "only if its token still names the open wrap" in entry["suggested_edit"]
+    with Store(tmp_path / "m.db", project_name="T") as s:
+        s.record("e1", "observation")
+        token = prepare_wrap(s, tz="UTC")["wrap_token"]
+        s.wrap_cancelled(expect_token=token)
+        out = Server(s)._tool_save_continuity({"text": "", "wrap_token": token})
+        assert out["isError"] and out["content"][0]["text"] == "Error: text is required"
+        assert s.load_wrap_snapshot() is None
+
+
+def test_the_refusal_scope_entry_conditions_an_over_limit_retry_on_the_open_wrap(tmp_path):
+    # codex 1211e MED: a cancel after the save's token check and before its length check
+    # gets the over-limit refusal with no step open; the entry said the step is open.
+    import pytest
+    from anneal_memory import Store, continuity
+    from anneal_memory.continuity import prepare_wrap, validated_save_continuity
+    from anneal_memory.migration import MIGRATION_MANIFEST
+    entry = next(e for e in MIGRATION_MANIFEST if e["feature"] == "AM-SAVE-REFUSAL-SCOPE")
+    assert "over the limit, the step is still open" not in entry["suggested_edit"]
+    assert ("empty or over the limit, the refusal left the wrap as it was, open or not: "
+            "run the step again only if its token still names the open wrap"
+            ) in entry["suggested_edit"]
+    with Store(tmp_path / "m.db", project_name="T") as s:
+        s.record("e1", "observation")
+        token = prepare_wrap(s, tz="UTC", max_chars=1000)["wrap_token"]
+        check = continuity.rolling.check_reply
+
+        def racing(text, limit):
+            s.wrap_cancelled(expect_token=token)
+            return check(text, limit)
+
+        continuity.rolling.check_reply = racing
+        try:
+            with pytest.raises(ValueError, match="over the 1,000 limit"):
+                validated_save_continuity(s, "y" * 5000, wrap_token=token)
+        finally:
+            continuity.rolling.check_reply = check
+        assert s.load_wrap_snapshot() is None

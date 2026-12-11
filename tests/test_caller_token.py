@@ -118,3 +118,26 @@ def test_no_token_passed_keeps_the_old_behaviour(store):
     assert store.wrap_cancelled().token == r["wrap_token"]
 
 
+
+
+def test_a_token_names_one_wrap_so_a_stale_reply_cannot_commit_a_later_one(store):
+    # codex 1211 HIGH: prepare A, cancel, record a 2nd episode, prepare B with the same
+    # token, save A's reply. It committed with episodes_compressed=2: the 2nd episode
+    # was marked handled though A's prompt never showed it.
+    t = uuid.uuid4().hex
+    assert prepare_wrap(store, wrap_token=t)["episode_count"] == 1
+    store.wrap_cancelled(expect_token=t)
+    store.record("second", EpisodeType.OBSERVATION)
+    with pytest.raises(ValueError, match="already started a wrap"):
+        prepare_wrap(store, wrap_token=t)
+    assert store.load_wrap_snapshot() is None  # nothing was written
+    with pytest.raises(ValueError, match="No wrap in progress"):
+        validated_save_continuity(store, _WRAP_TEXT, wrap_token=t)
+    # A minted token reused as the caller's own is the same reply hazard, and a saved
+    # wrap's token as much as a cancelled one's.
+    minted = prepare_wrap(store)["wrap_token"]
+    validated_save_continuity(store, _WRAP_TEXT, wrap_token=minted)
+    store.record("third", EpisodeType.OBSERVATION)
+    with pytest.raises(ValueError, match="already started a wrap"):
+        prepare_wrap(store, wrap_token=minted)
+    assert prepare_wrap(store, wrap_token=uuid.uuid4().hex)["episode_count"] == 1

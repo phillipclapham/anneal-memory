@@ -1825,7 +1825,10 @@ class TestWrapCancelOwnershipOverMCP:
         assert _is_error(result)
         assert "different session" in text.lower(), text
         assert "Nothing was changed" in text, text
-        assert "WITHOUT wrap_token" in text, "no override path offered: " + text
+        # codex 1211e: a tokenless retry ends whatever is open when it runs; the path
+        # offered is a fresh inspection and the inspected token.
+        assert "again WITHOUT wrap_token to override" not in text, text
+        assert "wrap-status`" in text and "with THAT wrap_token" in text, text
         # ⭐ The refusal must leave the owner's wrap completely intact.
         assert store.load_wrap_snapshot() is not None
 

@@ -120,7 +120,11 @@ def test_a_mismatch_refusal_never_offers_an_override_the_gate_refuses(tmp_path):
     # The holder's own mismatch still gets the override, and it works for the holder.
     held = server._tool_wrap_cancel({"wrap_token": wrong, "session_id": "holder"})
     held_text = held["content"][0]["text"]
-    assert "WITHOUT wrap_token, keeping session_id" in held_text
+    # codex 1211e: the recovery is a re-inspection and the inspected token, never a
+    # tokenless retry (it ended a wrap opened after this refusal).
+    assert "WITHOUT wrap_token" not in held_text
+    assert "wrap_cancel again with THAT wrap_token, keeping session_id" in held_text
+    assert f"--db {db.resolve()} wrap-status" in held_text
     assert "different session" not in held_text
     store.close()
 
@@ -140,7 +144,9 @@ def test_a_mismatch_refusal_never_offers_an_override_the_gate_refuses(tmp_path):
     assert out.returncode == 1
     assert "without --wrap-token" not in out.stderr and "operator's decision" in out.stderr
     out = run("--wrap-token", wrong, "--session-id", "holder")
-    assert "re-run without --wrap-token, keeping --session-id" in out.stderr
+    assert "re-run without --wrap-token, keeping" not in out.stderr
+    assert (f"--db {db.resolve()} wrap-cancel --wrap-token <that token> "
+            "--session-id holder`") in out.stderr
     out = run("--session-id", "holder")
     assert out.returncode == 0, out.stderr
     after = Store(db)

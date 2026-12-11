@@ -84,6 +84,7 @@ def _audit_file_names(audit_dir: Path, stem: str) -> frozenset[str] | None:
     except OSError:
         return None
 from .continuity import (
+    _db_arg,
     format_wrap_package_text,
     lease_refusal_text,
     prepare_wrap as _lib_prepare_wrap,
@@ -1644,24 +1645,40 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                     "`anneal-memory wrap-status` to see when it started.",
                     file=sys.stderr,
                 )
-            elif exc.gated_session:
-                print(
-                    "Refused: the wrap in progress is NOT the one you named; it is "
-                    "a different wrap prepared under your own session. Nothing was "
-                    "changed. Run `anneal-memory wrap-status` to see when it "
-                    "started; to end it, re-run without --wrap-token, keeping "
-                    "--session-id.",
-                    file=sys.stderr,
-                )
             else:
-                print(
-                    "Refused: the wrap in progress is NOT the one you named, "
-                    "so it belongs to a different session and cancelling it "
-                    "would destroy its compression. Nothing was changed. Run "
-                    "`anneal-memory wrap-status` to see when it started; if it "
-                    "really is abandoned, re-run without --wrap-token.",
-                    file=sys.stderr,
+                # Parity with the MCP handler: the recovery names a wrap someone
+                # inspected; a re-run without --wrap-token ends whatever is open
+                # when it runs (codex 1211e).
+                db = _db_arg(store)
+                inspect = (
+                    f"end only a wrap you have inspected: run `anneal-memory --db {db} "
+                    "wrap-status`, which prints the open wrap's token and when it "
+                    f"started, then `anneal-memory --db {db} wrap-cancel "
+                    "--wrap-token <that token>"
                 )
+                never = (
+                    " (it refuses if yet another wrap has replaced it). Do not "
+                    "re-run without --wrap-token: that ends whatever wrap is open "
+                    "when it runs."
+                )
+                if exc.gated_session:
+                    print(
+                        "Refused: the wrap in progress is NOT the one you named; it "
+                        "is a different wrap prepared under your own session. "
+                        "Nothing was changed. Another wrap may replace it before you "
+                        "act. To end it, " + inspect
+                        + f" --session-id {shlex.quote(exc.gated_session)}`" + never,
+                        file=sys.stderr,
+                    )
+                else:
+                    print(
+                        "Refused: the wrap in progress is NOT the one you named, "
+                        "so it belongs to a different session and cancelling it "
+                        "would destroy its compression. Nothing was changed. Another "
+                        "wrap may replace it before you act. If it really is "
+                        "abandoned, " + inspect + "`" + never,
+                        file=sys.stderr,
+                    )
             sys.exit(1)
 
         if args.json:

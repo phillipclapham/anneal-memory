@@ -589,11 +589,11 @@ MIGRATION_MANIFEST: list[MigrationEntry] = [
             "The 4.0.0 entry's suggested edit says that if a call refuses, nothing was "
             "written and the step stays open, so run it again. A refused save writes "
             "nothing, but running the step again is the fix only for a reply refused as "
-            "over the limit (that check runs once the reply's token is found to name the "
-            "open step) or as empty while its token still names the open step: the CLI "
-            "and MCP refuse an empty reply before they look at the wrap, so that refusal "
-            "says nothing about whether the step is open. Other refusals each name their "
-            "own next step: a "
+            "empty or over the limit while its token still names the open step: the CLI "
+            "and MCP refuse an empty reply before they look at the wrap, and the length "
+            "check runs after the token check, so a cancel landing between the two gets "
+            "an over-limit refusal with no step open; neither refusal says whether the "
+            "step is open. Other refusals each name their own next step: a "
             "wrong or missing `wrap_token` (the wrap open now may be a different step, or "
             "none is open), a wrap cancelled, completed or prepared again since, an "
             "episode deleted or pruned after the step was prepared, a session that may "
@@ -604,11 +604,10 @@ MIGRATION_MANIFEST: list[MigrationEntry] = [
         "suggested_edit": (
             "Where your instruction files say that a refused call leaves the step open "
             "and to run it again, narrow it to this: a refused save writes nothing. If "
-            "the reply was over the limit, the step is still open: run it again. If the "
-            "reply was empty, the refusal left the wrap as it was, open or not: run the "
-            "step again only if its token still names the open wrap (`anneal-memory "
-            "wrap-status` prints the open wrap's token). For any other refusal, follow "
-            "what the message says."
+            "the reply was empty or over the limit, the refusal left the wrap as it was, "
+            "open or not: run the step again only if its token still names the open wrap "
+            "(`anneal-memory wrap-status` prints the open wrap's token). For any other "
+            "refusal, follow what the message says."
         ),
         "files": list(CORE_FILES),
     },

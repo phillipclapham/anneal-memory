@@ -614,3 +614,33 @@ def test_the_refusal_scope_entry_does_not_call_an_empty_reply_proof_of_an_open_s
         out = Server(s)._tool_save_continuity({"text": "", "wrap_token": token})
         assert out["isError"] and out["content"][0]["text"] == "Error: text is required"
         assert s.load_wrap_snapshot() is None
+
+
+def test_the_refusal_scope_entry_conditions_an_over_limit_retry_on_the_open_wrap(tmp_path):
+    # codex 1211e MED: a cancel after the save's token check and before its length check
+    # gets the over-limit refusal with no step open; the entry said the step is open.
+    import pytest
+    from anneal_memory import Store, continuity
+    from anneal_memory.continuity import prepare_wrap, validated_save_continuity
+    from anneal_memory.migration import MIGRATION_MANIFEST
+    entry = next(e for e in MIGRATION_MANIFEST if e["feature"] == "AM-SAVE-REFUSAL-SCOPE")
+    assert "over the limit, the step is still open" not in entry["suggested_edit"]
+    assert ("empty or over the limit, the refusal left the wrap as it was, open or not: "
+            "run the step again only if its token still names the open wrap"
+            ) in entry["suggested_edit"]
+    with Store(tmp_path / "m.db", project_name="T") as s:
+        s.record("e1", "observation")
+        token = prepare_wrap(s, tz="UTC", max_chars=1000)["wrap_token"]
+        check = continuity.rolling.check_reply
+
+        def racing(text, limit):
+            s.wrap_cancelled(expect_token=token)
+            return check(text, limit)
+
+        continuity.rolling.check_reply = racing
+        try:
+            with pytest.raises(ValueError, match="over the 1,000 limit"):
+                validated_save_continuity(s, "y" * 5000, wrap_token=token)
+        finally:
+            continuity.rolling.check_reply = check
+        assert s.load_wrap_snapshot() is None

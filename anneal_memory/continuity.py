@@ -671,12 +671,20 @@ def _warn_after_commit(message: str) -> None:
             pass
 
 
+def _db_arg(store: Store) -> str:
+    """The store's path for a printed ``--db``: absolute (as ``wrap-status`` prints it),
+    so a command run from another directory still names this store, not a relative
+    ``memory.db`` there."""
+    path = store.path
+    return shlex.quote(str(path if str(path) == ":memory:" else path.resolve()))
+
+
 def _open_wrap_advice(store: Store) -> str:
     """How the wrap open now ends, for a save refused because its token no longer names
     it. The cancel is the one that names the store and that wrap's token: a bare
     wrap-cancel ends the wrap open when it runs (one opened with a caller's token, or
     under the gate, refuses it), which may have replaced the one checked."""
-    db = shlex.quote(str(store.path))
+    db = _db_arg(store)
     return (
         "prepare_wrap refuses while the open wrap stands: it ends when its own reply is "
         "saved with its own token, or when it is cancelled by its token. Abandoning it "

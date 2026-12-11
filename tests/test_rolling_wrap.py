@@ -530,8 +530,21 @@ def _assert_names_the_store_and_the_token(store, text):
     # wrap checked; the cancel offered names the store and that wrap's token.
     import shlex
     assert "(wrap-cancel, or MCP wrap_cancel;" not in text
-    assert (f"anneal-memory --db {shlex.quote(str(store.path))} wrap-cancel "
+    assert (f"anneal-memory --db {shlex.quote(str(store.path.resolve()))} wrap-cancel "
             "--wrap-token <that wrap's token>") in text
+
+
+def test_the_recovery_commands_name_a_relatively_opened_store_absolutely(tmp_path, monkeypatch):
+    # codex 1211e MED: a store opened as "memory.db" printed `--db memory.db`, which run
+    # from another project acts on that project's memory.db.
+    monkeypatch.chdir(tmp_path)
+    with Store("memory.db", project_name="T") as s:
+        _record_days(s, ["2026-03-01"])
+        prepare_wrap(s, tz="UTC")
+        with pytest.raises(ValueError, match="mismatch") as err:
+            validated_save_continuity(s, "memory", wrap_token="0" * 32)
+    assert "--db memory.db" not in str(err.value)
+    assert f"--db {tmp_path.resolve() / 'memory.db'} wrap-status" in str(err.value)
 
 
 def test_a_save_raced_by_a_prepare_again_does_not_send_the_caller_to_prepare(store, tmp_path):

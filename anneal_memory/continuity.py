@@ -693,8 +693,9 @@ def _db_arg(store: Store) -> str:
 
 def _shell_arg(text: str) -> str:
     """``text`` quoted for the shell of the platform it prints on: POSIX quoting
-    (``shlex.quote``) elsewhere; on Windows, cmd.exe and PowerShell do not treat single
-    quotes as quoting, so double quotes, and only when the text needs them."""
+    (``shlex.quote``) elsewhere; on Windows, double quotes, and only when the text needs
+    them: cmd.exe does not treat single quotes as quoting, and double quotes work in both
+    cmd.exe and PowerShell."""
     if os.name == "nt":
         return subprocess.list2cmdline([text])
     return shlex.quote(text)

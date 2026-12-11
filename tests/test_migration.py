@@ -101,7 +101,8 @@ class TestPendingMigrations:
         # entry hides the ones about features 4.0 removed (they stay in the manifest as
         # history) and leaves the store-generation, migrate, baton and spore entries.
         out = [e["feature"] for e in pending_migrations(None)]  # current = __version__
-        assert out[-1] == "AM-ROLLING-WRAP" and "AM-GEN3-STORE" in out
+        assert out[-2:] == ["AM-ROLLING-WRAP", "AM-SAVE-REFUSAL-SCOPE"]
+        assert "AM-GEN3-STORE" in out
         for gone in ("AM-CRYSTAL", "AM-MCP-CRYSTAL", "AM-DURABLE-FACTS", "AM-LINKGATE",
                      "AM-HOP-RETIRED", "AM-FORMATION-OFF", "AM-WRAP-GENERATED",
                      "AM-PRESERVE-BARE-PATH"):
@@ -112,8 +113,9 @@ class TestPendingMigrations:
         # every retired name is a real manifest feature
         names = {e["feature"] for e in MIGRATION_MANIFEST}
         assert RETIRING_FEATURES["AM-ROLLING-WRAP"] <= names
-        # a store that acknowledged 3.0.2 has seen the old ones: only 4.0.0 is pending
-        assert [e["feature"] for e in pending_migrations("3.0.2")] == ["AM-ROLLING-WRAP"]
+        # a store that acknowledged 3.0.2 has seen the old ones: only 4.0.0 and later are pending
+        assert [e["feature"] for e in pending_migrations("3.0.2")] == [
+            "AM-ROLLING-WRAP", "AM-SAVE-REFUSAL-SCOPE"]
 
     def test_a_retiring_entry_hides_only_the_features_it_names(self) -> None:
         def entry(version: str, feature: str) -> MigrationEntry:

@@ -181,15 +181,22 @@ def _rows(episodes: list[Episode]) -> list[tuple[str, str, str, str]]:
     ]
 
 
-def _fingerprint(episode_ids: list[str], memory: str | None, max_chars: int) -> str:
+def _fingerprint(
+    episode_ids: list[str], memory: str | None, max_chars: int, prunes: bool,
+) -> str:
     """sha256 of what a keyed prepare's prompt is built FROM, never of the prompt (which
     carries episode text that would outlive an episode's erasure): the frozen episode
-    ids, the memory file's hash and the size limit."""
-    return hashlib.sha256(json.dumps({
+    ids, the memory file's hash, the size limit and whether the store prunes (it picks
+    the prompt's sentence about recall). ``prunes`` is in the hash only when true, so a
+    key row written before it counted still matches on a store that does not prune."""
+    sources: dict[str, Any] = {
         "episode_ids": sorted(episode_ids),
         "memory_sha256": hashlib.sha256((memory or "").encode("utf-8")).hexdigest(),
         "max_chars": max_chars,
-    }, sort_keys=True).encode("utf-8")).hexdigest()
+    }
+    if prunes:
+        sources["prunes"] = True
+    return hashlib.sha256(json.dumps(sources, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def _ready(
@@ -264,9 +271,10 @@ def _replay_prepare(
             "the wrap and prepare again with a new key.",
             operation="wrap_started", path=str(store.path), reason="sources_moved")
     memory = store.load_continuity()
+    prunes = store._prunes_episodes()
     steps = rolling.plan_steps(_rows(step_eps), tz=tz)
     if len(steps) != 1 or _fingerprint(
-            snapshot["episode_ids"], memory, max_chars) != stored.get("package_sha256"):
+            snapshot["episode_ids"], memory, max_chars, prunes) != stored.get("package_sha256"):
         raise IdempotencyConflictError(
             "prepare_wrap: this idempotency key's prompt can no longer be rebuilt "
             f"as it was returned (its sources moved since wrap {wrap_token!r} was "
@@ -292,7 +300,7 @@ def _replay_prepare(
                 operation="wrap_started", path=str(store.path), reason="malformed_row")
         step = replace(step, chunk=chunk, chunks=chunks)
     return _ready(step, len(rest), len(window), memory, max_chars, wrap_token,
-                    prunes=store._prunes_episodes())
+                    prunes=prunes)
 
 
 def prepare_wrap(
@@ -501,8 +509,9 @@ def prepare_wrap(
     token_bound = wrap_token is not None
     if wrap_token is None:
         wrap_token = uuid.uuid4().hex
+    prunes = store._prunes_episodes()
     result = _ready(step, len(steps) - 1, len(episodes), memory, limit, wrap_token,
-                    prunes=store._prunes_episodes())
+                    prunes=prunes)
     extras: dict[str, Any] = {}
     if token_bound:
         extras["token_bound"] = True
@@ -512,7 +521,7 @@ def prepare_wrap(
         extras["idempotency"] = (
             idempotency_key, idem_hash, json.dumps({
                 "wrap_token": wrap_token,
-                "package_sha256": _fingerprint(step.episode_ids, memory, limit),
+                "package_sha256": _fingerprint(step.episode_ids, memory, limit, prunes),
                 "chunk": step.chunk, "chunks": step.chunks}))
     try:
         store.wrap_started(

@@ -494,3 +494,30 @@ def test_a_store_pruned_by_another_process_does_not_promise_recall(tmp_path):
         _record_days(s, ["2026-12-01"])
         system = prepare_wrap(s)["step"]["system"]
     assert rolling.RECALL_PROMISE not in system and rolling.PRUNING_PROMISE in system
+
+
+def test_a_keyed_prepare_retry_after_a_prune_returns_no_other_prompt(store):
+    from anneal_memory.store import IdempotencyConflictError
+    _record_days(store, ["2026-01-01"])
+    old = prepare_wrap(store, tz="UTC")
+    validated_save_continuity(store, "memory", wrap_token=old["wrap_token"])
+    _record_days(store, ["2099-01-01"])
+    first = prepare_wrap(store, tz="UTC", idempotency_key="prep-prune")
+    assert rolling.RECALL_PROMISE in first["step"]["system"]
+    assert store.prune(older_than_days=30) == 2  # wrapped episodes, not the step's
+    with pytest.raises(IdempotencyConflictError) as err:
+        prepare_wrap(store, tz="UTC", idempotency_key="prep-prune")
+    assert err.value.reason == "sources_moved"
+
+
+def test_a_token_mismatch_does_not_send_the_caller_to_prepare_over_an_open_wrap(store):
+    from anneal_memory import WrapInProgressError
+    _record_days(store, ["2026-03-01"])
+    first = prepare_wrap(store, tz="UTC")
+    store.wrap_cancelled(expect_token=first["wrap_token"])
+    prepare_wrap(store, tz="UTC")  # the wrap open now is a different one
+    with pytest.raises(ValueError, match="mismatch") as err:
+        validated_save_continuity(store, "memory", wrap_token=first["wrap_token"])
+    assert "Re-run prepare_wrap" not in str(err.value)
+    with pytest.raises(WrapInProgressError):
+        prepare_wrap(store, tz="UTC")

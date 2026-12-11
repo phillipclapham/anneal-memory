@@ -1729,11 +1729,14 @@ def cmd_revert_wrap(args: argparse.Namespace) -> None:
 def cmd_wrap_token_current(args: argparse.Namespace) -> None:
     """Print the current wrap-in-progress token, or empty if none.
 
-    Designed for shell pipelines that want to bind the token to a
-    variable without parsing the ``prepare-wrap`` output trailer:
+    Designed for shell pipelines that ask whether a wrap is open, and which:
 
         TOKEN=$(anneal-memory wrap-token-current)
-        [ -n "$TOKEN" ] && anneal-memory save-continuity --wrap-token "$TOKEN" cont.md
+        [ -n "$TOKEN" ] && echo "wrap $TOKEN is open"
+
+    It names whatever wrap is open now, so it is not the token to save a reply
+    with: that is the one on the ``Wrap token:`` line of the ``prepare-wrap``
+    whose prompt the reply answers.
 
     Prints only the token (no label, no newline-terminated diagnostic)
     when a wrap is pending, or an empty string when idle. Exits 0 in

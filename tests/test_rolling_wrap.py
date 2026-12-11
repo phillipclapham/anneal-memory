@@ -521,3 +521,27 @@ def test_a_token_mismatch_does_not_send_the_caller_to_prepare_over_an_open_wrap(
     assert "Re-run prepare_wrap" not in str(err.value)
     with pytest.raises(WrapInProgressError):
         prepare_wrap(store, tz="UTC")
+
+
+def test_a_save_raced_by_a_prepare_again_does_not_send_the_caller_to_prepare(store, tmp_path):
+    # The cancel and prepare again land after the save's unlocked read and before its
+    # batch, so the refusal is the in-batch "now names a different wrap" one.
+    from anneal_memory import WrapInProgressError
+    _record_days(store, ["2026-03-01"])
+    first = prepare_wrap(store, tz="UTC")
+    batch = store._batch
+
+    def racing_batch(*a, **k):
+        with Store(tmp_path / "m.db", project_name="T") as other:
+            other.wrap_cancelled(expect_token=first["wrap_token"])
+            prepare_wrap(other, tz="UTC")
+        store._batch = batch
+        return batch(*a, **k)
+
+    store._batch = racing_batch
+    with pytest.raises(ValueError, match="now names a different wrap") as err:
+        validated_save_continuity(store, "memory", wrap_token=first["wrap_token"])
+    assert "Re-run prepare_wrap" not in str(err.value)
+    assert "discard this reply" in str(err.value)
+    with pytest.raises(WrapInProgressError):
+        prepare_wrap(store, tz="UTC")

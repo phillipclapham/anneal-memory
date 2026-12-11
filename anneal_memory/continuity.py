@@ -936,7 +936,10 @@ def validated_save_continuity(
                     f"validated_save_continuity: the wrap token '{wrap_token[:8]}…' now names "
                     f"a different wrap than the one this save checked its reply against (the "
                     f"wrap was cancelled, completed or prepared again, or the memory file was saved over). Nothing was "
-                    f"saved. Re-run prepare_wrap and save its reply."
+                    f"saved; discard this reply. If a wrap is open now, prepare_wrap refuses "
+                    f"while it stands: it ends when its own reply is saved with its own token, "
+                    f"or when it is cancelled (wrap-cancel, or MCP wrap_cancel; check status "
+                    f"first, since a wrap that began moments ago is probably a live session)."
                 )
             # The reply was written from the frozen episodes. The id list matching says
             # nothing about the rows: one erased or pruned after prepare may still sit in

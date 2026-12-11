@@ -4031,7 +4031,8 @@ class TestWrapCancelOwnershipParityOnTheCLI:
         assert "Nothing was changed" in err, err
         # codex 1211e: the path offered is a fresh inspection and the inspected token.
         assert "re-run without --wrap-token." not in err, err
-        assert (f"anneal-memory --db {db.resolve()} wrap-cancel --wrap-token "
+        from anneal_memory.continuity import _shell_arg
+        assert (f"anneal-memory --db {_shell_arg(str(db.resolve()))} wrap-cancel --wrap-token "
                 "<that token>`") in err, err
 
         s = Store(path=db, project_name="P")

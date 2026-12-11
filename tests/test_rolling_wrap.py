@@ -19,7 +19,7 @@ from datetime import timezone
 import pytest
 
 from anneal_memory import Store, register_writer_schema, rolling
-from anneal_memory.continuity import prepare_wrap, validated_save_continuity
+from anneal_memory.continuity import _shell_arg, prepare_wrap, validated_save_continuity
 from anneal_memory.integrity import TOOLS
 from anneal_memory.server import Server
 
@@ -528,9 +528,8 @@ def test_a_token_mismatch_does_not_send_the_caller_to_prepare_over_an_open_wrap(
 def _assert_names_the_store_and_the_token(store, text):
     # codex 1211 #2: a bare wrap-cancel run after a check can end whatever replaced the
     # wrap checked; the cancel offered names the store and that wrap's token.
-    import shlex
     assert "(wrap-cancel, or MCP wrap_cancel;" not in text
-    assert (f"anneal-memory --db {shlex.quote(str(store.path.resolve()))} wrap-cancel "
+    assert (f"anneal-memory --db {_shell_arg(str(store.path.resolve()))} wrap-cancel "
             "--wrap-token <that wrap's token>") in text
 
 
@@ -544,7 +543,7 @@ def test_the_recovery_commands_name_a_relatively_opened_store_absolutely(tmp_pat
         with pytest.raises(ValueError, match="mismatch") as err:
             validated_save_continuity(s, "memory", wrap_token="0" * 32)
     assert "--db memory.db" not in str(err.value)
-    assert f"--db {tmp_path.resolve() / 'memory.db'} wrap-status" in str(err.value)
+    assert f"--db {_shell_arg(str(tmp_path.resolve() / 'memory.db'))} wrap-status" in str(err.value)
 
 
 def test_a_save_raced_by_a_prepare_again_does_not_send_the_caller_to_prepare(store, tmp_path):
@@ -611,7 +610,6 @@ def test_a_legacy_key_refusal_does_not_send_the_caller_to_save_from_its_first_pr
     # refusal said "Save it from the first prompt", and that save marked an episode the
     # first prompt never showed as handled. A token cannot prove which prepare is open.
     from anneal_memory.store import IdempotencyConflictError
-    import shlex
     _record_days(store, ["2026-03-01"])
     first = prepare_wrap(store, tz="UTC", idempotency_key="legacy")
     store._conn.execute(
@@ -624,7 +622,7 @@ def test_a_legacy_key_refusal_does_not_send_the_caller_to_save_from_its_first_pr
     text = str(err.value)
     assert "Save it from the first prompt" not in text
     assert "Do not save from the first prompt" in text
-    db = shlex.quote(str(store.path.resolve()))
+    db = _shell_arg(str(store.path.resolve()))
     assert f"anneal-memory --db {db} wrap-status" in text
     assert f"anneal-memory --db {db} wrap-cancel --wrap-token <that token>" in text
 
@@ -700,3 +698,19 @@ def test_a_metadata_only_version_is_not_described_as_the_memory_file_moving(stor
     assert out["isError"] and "another identity version was written" in said, said
     assert "the memory file it answers is no longer the current one" not in said
     assert "or of its metadata alone with the text unchanged" in said
+
+
+def test_a_printed_db_path_is_quoted_for_the_shell_it_prints_on(monkeypatch):
+    # PR #7 Windows CI: shlex.quote printed 'C:\...\m.db', and cmd.exe/PowerShell copy
+    # the single quotes into the path. On Windows the path is double-quoted, and only
+    # when it needs quoting.
+    import os
+    plain = r"C:\Users\runneradmin\AppData\Local\Temp\pytest-0\m.db"
+    spaced = r"C:\Users\Jo Smith\memory.db"
+    monkeypatch.setattr(os, "name", "nt")
+    assert _shell_arg(plain) == plain
+    assert f"--db {_shell_arg(plain)} wrap-status" == rf"--db {plain} wrap-status"
+    assert _shell_arg(spaced) == '"' + spaced + '"'
+    monkeypatch.setattr(os, "name", "posix")
+    assert _shell_arg(plain) == "'" + plain + "'"
+    assert _shell_arg("/tmp/x/memory.db") == "/tmp/x/memory.db"

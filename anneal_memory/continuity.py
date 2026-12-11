@@ -19,8 +19,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import shlex
+import subprocess
 import uuid
 import warnings
 from contextlib import ExitStack
@@ -686,7 +688,16 @@ def _db_arg(store: Store) -> str:
     so a command run from another directory still names this store, not a relative
     ``memory.db`` there."""
     path = store.path
-    return shlex.quote(str(path if str(path) == ":memory:" else path.resolve()))
+    return _shell_arg(str(path if str(path) == ":memory:" else path.resolve()))
+
+
+def _shell_arg(text: str) -> str:
+    """``text`` quoted for the shell of the platform it prints on: POSIX quoting
+    (``shlex.quote``) elsewhere; on Windows, cmd.exe and PowerShell do not treat single
+    quotes as quoting, so double quotes, and only when the text needs them."""
+    if os.name == "nt":
+        return subprocess.list2cmdline([text])
+    return shlex.quote(text)
 
 
 def _open_wrap_advice(store: Store) -> str:

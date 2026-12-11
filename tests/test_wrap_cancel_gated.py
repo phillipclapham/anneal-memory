@@ -10,6 +10,7 @@ import pickle
 import pytest
 
 from anneal_memory import Store, WrapCancelGatedError
+from anneal_memory.continuity import _shell_arg
 from anneal_memory.server import Server
 
 
@@ -124,7 +125,7 @@ def test_a_mismatch_refusal_never_offers_an_override_the_gate_refuses(tmp_path):
     # tokenless retry (it ended a wrap opened after this refusal).
     assert "WITHOUT wrap_token" not in held_text
     assert "wrap_cancel again with THAT wrap_token, keeping session_id" in held_text
-    assert f"--db {db.resolve()} wrap-status" in held_text
+    assert f"--db {_shell_arg(str(db.resolve()))} wrap-status" in held_text
     assert "different session" not in held_text
     store.close()
 
@@ -145,7 +146,7 @@ def test_a_mismatch_refusal_never_offers_an_override_the_gate_refuses(tmp_path):
     assert "without --wrap-token" not in out.stderr and "operator's decision" in out.stderr
     out = run("--wrap-token", wrong, "--session-id", "holder")
     assert "re-run without --wrap-token, keeping" not in out.stderr
-    assert (f"--db {db.resolve()} wrap-cancel --wrap-token <that token> "
+    assert (f"--db {_shell_arg(str(db.resolve()))} wrap-cancel --wrap-token <that token> "
             "--session-id holder`") in out.stderr
     out = run("--session-id", "holder")
     assert out.returncode == 0, out.stderr

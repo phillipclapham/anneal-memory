@@ -273,8 +273,16 @@ def _replay_prepare(
             "4.0.7, whose fingerprint did not record everything the prompt is built from "
             "(whether the store prunes, the day in the zone, the episodes' text), so the "
             f"prompt it returned for wrap {wrap_token!r} cannot be re-established and "
-            "none is returned. Nothing was written; the wrap stays open. Save it from "
-            "the first prompt, or cancel it and prepare again with a new key.",
+            "none is returned. Nor can it show that the wrap open under that token is "
+            "the one this key prepared: a process before 4.0.7 records no token, so it "
+            "can prepare again under the same one, and a reply to the first prompt "
+            "saved against that wrap would mark episodes it never saw as handled. Do "
+            "not save from the first prompt. Nothing was written; the wrap stays open. "
+            f"Check it with `anneal-memory --db {_db_arg(store)} wrap-status`, cancel "
+            f"it by the token that prints (`anneal-memory --db {_db_arg(store)} "
+            "wrap-cancel --wrap-token <that token>`; MCP: wrap_cancel with that "
+            "wrap_token), which refuses if another wrap has replaced it, and prepare "
+            "again with a new key.",
             operation="wrap_started", path=str(store.path), reason="sources_moved")
     frozen = set(snapshot["episode_ids"])
     window = store.episodes_since_wrap()

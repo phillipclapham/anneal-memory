@@ -606,6 +606,29 @@ def test_a_key_row_from_before_the_fingerprint_version_refuses_its_retry(tmp_pat
         assert s.load_wrap_snapshot()["token"] == first["wrap_token"]  # still open
 
 
+def test_a_legacy_key_refusal_does_not_send_the_caller_to_save_from_its_first_prompt(store):
+    # codex 1211e HIGH: a 4.0.6 writer reopened a wrap under the legacy key's token; the
+    # refusal said "Save it from the first prompt", and that save marked an episode the
+    # first prompt never showed as handled. A token cannot prove which prepare is open.
+    from anneal_memory.store import IdempotencyConflictError
+    import shlex
+    _record_days(store, ["2026-03-01"])
+    first = prepare_wrap(store, tz="UTC", idempotency_key="legacy")
+    store._conn.execute(
+        "UPDATE idempotency_keys SET result_json = ? WHERE key = ?",
+        (json.dumps({"wrap_token": first["wrap_token"], "package_sha256": "0" * 64,
+                     "chunk": 0, "chunks": 1}), "legacy"))
+    store._conn.commit()
+    with pytest.raises(IdempotencyConflictError) as err:
+        prepare_wrap(store, tz="UTC", idempotency_key="legacy")
+    text = str(err.value)
+    assert "Save it from the first prompt" not in text
+    assert "Do not save from the first prompt" in text
+    db = shlex.quote(str(store.path.resolve()))
+    assert f"anneal-memory --db {db} wrap-status" in text
+    assert f"anneal-memory --db {db} wrap-cancel --wrap-token <that token>" in text
+
+
 def test_a_keyed_retry_replays_only_the_day_and_text_it_first_returned(tmp_path, monkeypatch):
     # codex 1211 #4: the default zone moved (00:30Z is Dec 10 in UTC, Dec 9 in New
     # York), and a frozen episode gained the team import's stale mark; both replayed

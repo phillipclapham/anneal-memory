@@ -526,7 +526,7 @@ def test_a_token_mismatch_does_not_send_the_caller_to_prepare_over_an_open_wrap(
 
 
 def _assert_names_the_store_and_the_token(store, text):
-    # codex 1211 #2: a bare wrap-cancel run after a check ends whatever replaced the
+    # codex 1211 #2: a bare wrap-cancel run after a check can end whatever replaced the
     # wrap checked; the cancel offered names the store and that wrap's token.
     import shlex
     assert "(wrap-cancel, or MCP wrap_cancel;" not in text

@@ -85,7 +85,6 @@ def _audit_file_names(audit_dir: Path, stem: str) -> frozenset[str] | None:
         return None
 from .continuity import (
     _db_arg,
-    _shell_arg,
     format_wrap_package_text,
     lease_refusal_text,
     prepare_wrap as _lib_prepare_wrap,
@@ -1667,8 +1666,7 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                         "Refused: the wrap in progress is NOT the one you named; it "
                         "is a different wrap prepared under your own session. "
                         "Nothing was changed. Another wrap may replace it before you "
-                        "act. To end it, " + inspect
-                        + f" --session-id {_shell_arg(exc.gated_session)}`" + never,
+                        "act. To end it, " + inspect + "`" + never,
                         file=sys.stderr,
                     )
                 else:

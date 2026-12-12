@@ -148,8 +148,8 @@ def test_a_mismatch_refusal_never_offers_an_override_the_gate_refuses(tmp_path):
     assert "without --wrap-token" not in out.stderr and "operator's decision" in out.stderr
     out = run("--wrap-token", wrong, "--session-id", "holder")
     assert "re-run without --wrap-token, keeping" not in out.stderr
-    assert (f"--db {_shell_arg(str(db.resolve()))} wrap-cancel --wrap-token <that token> "
-            "--session-id holder`") in out.stderr
+    assert (f"--db {_shell_arg(str(db.resolve()))} wrap-cancel --wrap-token <that token>`"
+            in out.stderr)
     out = run("--session-id", "holder")
     assert out.returncode == 0, out.stderr
     after = Store(db)
@@ -263,22 +263,28 @@ def test_force_with_a_stale_token_says_force_was_ignored(tmp_path):
     assert store.wrap_cancelled(force=True).token == "a" * 32
 
 
-def test_the_printed_session_id_is_quoted_for_the_shell_it_prints_on(tmp_path, monkeypatch, capsys):
-    # Day-close review 1212: the own-session recovery quoted --session-id with
-    # shlex.quote, so on Windows it printed 'my session' and cmd.exe keeps the quotes.
-    import types
+def test_the_printed_own_session_cancel_runs_and_ends_the_callers_gated_wrap(tmp_path, capsys):
+    # Codex round 2 (1212): the recovery printed --session-id, which no shell quoting
+    # makes safe on cmd.exe (R&D splits on &). The token alone ends the caller's own
+    # gated wrap, so the printed command carries no --session-id; run it as printed.
+    import shlex
     from argparse import Namespace
 
-    from anneal_memory import continuity
     from anneal_memory.cli import cmd_wrap_cancel
 
     db = tmp_path / "m.db"
     store = Store(db)
-    _gated(store, "a" * 32, session="my session")
+    _gated(store, "a" * 32, session="R&D")
     store.close()
-    monkeypatch.setattr(continuity, "os", types.SimpleNamespace(name="nt"))
     with pytest.raises(SystemExit):
         cmd_wrap_cancel(Namespace(db=str(db), project_name=None, json=False,
-                                  wrap_token="0" * 32, session_id="my session"))
+                                  wrap_token="0" * 32, session_id="R&D"))
     err = capsys.readouterr().err
-    assert '--wrap-token <that token> --session-id "my session"`' in err, err
+    printed = err.split("then `", 1)[1].split("`", 1)[0]
+    argv = shlex.split(printed.replace("<that token>", "a" * 32))
+    assert argv[:3] == ["anneal-memory", "--db", str(db.resolve())]
+    assert argv[3:] == ["wrap-cancel", "--wrap-token", "a" * 32], printed
+    cmd_wrap_cancel(Namespace(db=argv[2], project_name=None, json=False,
+                              wrap_token=argv[5], session_id=None))
+    store = Store(db)
+    assert store.get_wrap_started_at() is None  # the caller's own gated wrap ended

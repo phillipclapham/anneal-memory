@@ -5005,7 +5005,7 @@
     },
     "import_team_entries": {
      "kind": "method",
-     "signature": "(self, records: 'list[dict[str, Any]]', *, dry_run: 'bool' = False, link_authority: 'tuple[str, ...]' = (), call_owners: 'tuple[str, ...]' = (), conflicted: 'Iterable[str]' = ()) -> 'dict[str, Any]'"
+     "signature": "(self, records: 'list[dict[str, Any]]', *, dry_run: 'bool' = False, link_authority: 'tuple[str, ...]' = (), call_owners: 'tuple[str, ...]' = (), chain: 'list[dict[str, Any]] | None' = None) -> 'dict[str, Any]'"
     },
     "import_team_snapshot": {
      "kind": "method",

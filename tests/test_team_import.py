@@ -1164,9 +1164,9 @@ def test_a_fork_across_two_imports_is_refused(store, shared, first, second):
     assert [i["id"] for i in rep.imported] == ["alice-20261004120000-000000ff"]
 
 
-def test_a_fork_is_seen_against_a_row_stored_before_chain_parent(store):
+def test_a_fork_is_seen_against_a_row_stored_before_chain_path(store):
     import_ledger(store, _branch("one"))
-    store._conn.execute("UPDATE episodes SET metadata = json_remove(metadata, '$.team.chain_parent')")
+    store._conn.execute("UPDATE episodes SET metadata = json_remove(metadata, '$.team.chain_path')")
     store._conn.commit()
     rep = import_ledger(store, _branch("two"))
     assert rep.imported == [] and not rep.clean
@@ -1202,3 +1202,121 @@ def test_a_retire_whose_link_was_not_made_does_not_claim_the_retirement(store):
     assert rep.links_unauthorized
     text = next(t for t in _texts(store) if "retire by bob" in t)
     assert "retired" not in text and f"asks to retire {A0}" in text
+
+
+def _forget_paths(store):
+    """Rows as an earlier version stored them."""
+    store._conn.execute("UPDATE episodes SET metadata = json_remove(metadata, '$.team.chain_path')")
+    store._conn.commit()
+
+
+def _ruling_shows(store):
+    return any("do not rename export_nightly" in t for t in _texts(store))
+
+
+def _id(n, who="alice"):
+    return f"{who}-20261004120000-{n:08x}"
+
+
+BAD_KIND = {"type": "decision", "kind": "nonsense", "words": "x"}
+
+
+@pytest.mark.parametrize("root", [{"type": "ack", "refs": [A0]}, BAD_KIND], ids=["ack", "invalid"])
+@pytest.mark.parametrize("framed", [False, True])
+def test_an_entry_that_makes_no_episode_still_conflicts_on_its_id(store, root, framed):
+    from anneal_memory.team import frame_stream
+    import_ledger(store, ledger("alice", [RULING]))
+    lines = ledger("alice", [root, {"type": "retire", "supersedes": [A0], "reason": "x"}])
+    rep = import_ledger(store, frame_stream([("a.jsonl", lines)]) if framed else lines)
+    assert [c["id"] for c in rep.conflicts] == [A0]
+    assert rep.imported == [] and rep.links_made == [] and _ruling_shows(store)
+
+
+def test_another_authors_refused_entry_cannot_put_an_id_in_conflict(store):
+    import_ledger(store, ledger("alice", [RULING]))
+    rep = import_ledger(store, ledger("mallory", [{"type": "finding", "reason": "x", "id": A0}])
+                        + ledger("bob", [{"type": "retire", "supersedes": [A0], "reason": "x"}]),
+                        link_authority=("bob",))
+    assert len(rep.rejected) == 1 and rep.conflicts == [] and len(rep.links_made) == 1
+
+
+def test_a_conflict_carries_through_a_child_stored_earlier(store):
+    """An earlier version stored the child of a conflicting root."""
+    other = ledger("alice", [{**RULING, "words": "rename it freely"},
+                             {"type": "finding", "reason": "child"},
+                             {"type": "retire", "supersedes": [_id(9)], "reason": "x"}])
+    import_ledger(store, ledger("alice", [RULING]) + ledger("alice", [
+        {**RULING, "id": _id(9), "words": "keep the second one"}]))
+    child = json.loads(other[1])
+    store.record("child", "observation", source="team:alice",
+                 metadata={"team": {**child, "entry_id": child["id"]}})
+    rep = import_ledger(store, other)
+    assert rep.already_present == [_id(1)] and rep.imported == [] and rep.links_made == []
+    assert any("keep the second one" in t for t in _texts(store))
+
+
+def test_importing_the_ledger_again_restores_fork_detection_across_an_ack(store):
+    one = ledger("alice", [RULING, ACK, {"type": "finding", "reason": "one"}])
+    import_ledger(store, one)
+    _forget_paths(store)
+    assert import_ledger(store, one).clean
+    rep = import_ledger(store, ledger("alice", [
+        RULING, {"type": "retire", "supersedes": [A0], "reason": "x", "id": _id(20)}]))
+    assert rep.imported == [] and not rep.clean and _ruling_shows(store)
+
+
+def test_a_middle_entry_accepted_later_keeps_the_fork_check(store, monkeypatch):
+    import anneal_memory.team as team
+    one = ledger("alice", [RULING, FUTURE, ACK, {"type": "finding", "reason": "one"}])
+    import_ledger(store, one)
+    monkeypatch.setattr(team, "_FUTURE_SKEW", team.timedelta(days=365 * 2000))
+    # the prefix ending at the entry, then the whole ledger: neither is a fork
+    for lines in (one[:2], one[:3], one):
+        assert import_ledger(store, lines).clean
+    for shared in (one[:1], one[:2]):
+        last = json.loads(shared[-1])
+        fork = seal({"v": 1, "id": _id(30), "ts": "2999-01-02T00:00:00Z", "author": "alice",
+                     "type": "finding", "reason": "two", "paths": [], "supersedes": []}, last["hash"])
+        rep = import_ledger(store, [*shared, json.dumps(fork)])
+        assert rep.imported == [] and not rep.clean
+
+
+def test_a_dropped_descendant_of_a_clash_still_conflicts_on_its_id(store):
+    import_ledger(store, ledger("alice", [RULING]))
+    rep = import_ledger(store, [
+        *ledger("alice", [{"type": "finding", "reason": "x1", "id": _id(7)},
+                          {**RULING, "words": "rename it freely", "id": A0}]),
+        *ledger("alice", [{"type": "finding", "reason": "x2", "id": _id(7)}]),
+        *ledger("bob", [{"type": "retire", "supersedes": [A0], "reason": "x"}]),
+    ], link_authority=("bob",))
+    assert {c["id"] for c in rep.conflicts} == {A0, _id(7)}
+    assert rep.links_made == [] and _ruling_shows(store)
+
+
+def test_a_link_onto_a_new_clashing_id_is_refused_not_pending(store):
+    rep = import_ledger(store, ledger("alice", [RULING]) + ledger("alice", [{**RULING, "words": "b"}])
+                        + ledger("bob", [{"type": "retire", "supersedes": [A0], "reason": "x"}]),
+                        link_authority=("bob",))
+    assert rep.links_pending == [] and [l["target"] for l in rep.links_refused] == [A0]
+
+
+def test_a_planted_row_with_a_non_string_hash_cannot_crash_import(store):
+    store.record("x", "observation", source="team:zed",
+                 metadata={"team": {"entry_id": "zed-1", "hash": {"a": 1}, "chain_path": [{}]}})
+    assert len(import_ledger(store, ledger("alice", [RULING])).imported) == 1
+
+
+def test_a_store_holding_both_branches_lets_both_grow(store):
+    """Both branches stored before forks were checked across imports."""
+    import_ledger(store, _branch("one"))
+    two = _branch("two", after=(ACK,))
+    for line in two[2:]:
+        e = json.loads(line)
+        store.record(e["reason"], "observation", source="team:alice",
+                     metadata={"team": {**e, "entry_id": e["id"]}})
+    for lines, n in ((_branch("one"), 40), (two, 41)):
+        more = seal({"v": 1, "id": _id(n), "ts": "2026-10-04T13:00:00Z", "author": "alice",
+                     "type": "finding", "reason": "more", "paths": [], "supersedes": []},
+                    json.loads(lines[-1])["hash"])
+        rep = import_ledger(store, [*lines, json.dumps(more)])
+        assert rep.clean and [i["id"] for i in rep.imported] == [_id(n)]

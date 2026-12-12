@@ -330,6 +330,13 @@ def _is_str_list(v: object) -> bool:
     return isinstance(v, list) and all(isinstance(x, str) and x.strip() for x in v)
 
 
+def _owns_id(e: dict) -> bool:
+    """The entry's id is one its own author may write."""
+    return isinstance(e.get("id"), str) and isinstance(e.get("author"), str) and bool(
+        re.fullmatch(re.escape(_id_prefix(e["author"])) + r"-[0-9]{14}-[0-9a-f]{8}",
+                     e["id"], re.ASCII))
+
+
 def _entry_problem(e: dict) -> str | None:
     """Why a chain-valid entry cannot become an episode, or None."""
     if type(e.get("v")) is not int or e["v"] != SCHEMA_VERSION:
@@ -337,7 +344,7 @@ def _entry_problem(e: dict) -> str | None:
     for f in ("id", "author"):
         if not isinstance(e.get(f), str) or not _HANDLE.fullmatch(e[f]):
             return f"{f} is missing or not a plain handle"
-    if not re.fullmatch(re.escape(_id_prefix(e["author"])) + r"-[0-9]{14}-[0-9a-f]{8}", e["id"], re.ASCII):
+    if not _owns_id(e):
         return "id must be <author handle>-<14 digits>-<8 hex>"
     for f in ("agent", "session"):
         if e.get(f) is not None and not (
@@ -1009,10 +1016,6 @@ def import_ledger(
     # of them, as prev), so nothing is imported orphaned and nobody else's chain goes.
     dropped: set[str] = set()
     records: list[dict[str, Any]] = []
-    # Hash -> what an entry after it has as chain_parent: the nearest entry above that
-    # is imported, else the chain's root. An ack or a refused entry leaves no episode,
-    # so ``prev`` alone would lose the chain there.
-    anchor: dict[str, str] = {}
     valid_hashes = {e["hash"] for e in valid}
     for e in verified:
         # Descent is read over every chain-verified entry: a semantically rejected
@@ -1020,26 +1023,25 @@ def import_ledger(
         if (e["hash"] in valid_hashes and e["id"] in clash) or e["prev"] in dropped:
             dropped.add(e["hash"])
             continue
-        parent = anchor.get(e["prev"], "")
-        anchor[e["hash"]] = parent or e["hash"]
         if e["hash"] not in valid_hashes:
             continue
         if e["type"] == "ack":
             report.skipped_ack.append(e["id"])
             continue
-        anchor[e["hash"]] = e["hash"]
-        rec = _record_of(e)
-        rec["metadata"]["team"]["chain_parent"] = parent
-        records.append(rec)
+        records.append(_record_of(e))
+    # The store judges conflicts and forks over the whole verified chain: an ack or a
+    # refused entry makes no episode, and is still evidence of which chain this is.
+    chain = [{"id": e["id"] if _owns_id(e) else None, "hash": e["hash"],
+              "prev": e["prev"], "source": f"team:{e.get('author')}"} for e in verified]
     result = store.import_team_entries(
         records, dry_run=dry_run, link_authority=tuple(link_authority),
-        call_owners=tuple(call_owners), conflicted=clash,
+        call_owners=tuple(call_owners), chain=chain,
     )
     report.chain_problems.extend(
         f"{r['id']}: {r['reason']}, not imported" for r in result["chain_refused"])
     report.imported = result["imported"]
     report.already_present = result["already_present"]
-    report.conflicts.extend(result["conflicts"])
+    report.conflicts.extend(c for c in result["conflicts"] if c["id"] not in clash)
     report.links_made = result["links_made"]
     report.links_pending = result["links_pending"]
     report.links_refused = result["links_refused"]

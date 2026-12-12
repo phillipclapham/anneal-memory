@@ -1832,7 +1832,16 @@ def start_server(
                     "Use --skip-integrity to bypass."
                 )
                 sys.exit(1)
-        # Missing file is not an error — first run or dev mode
+        else:
+            # Not an error (a dev checkout before --generate-integrity), but
+            # say so: the README promises this check runs. stderr only —
+            # stdout is the MCP transport.
+            print(
+                f"[anneal-memory] warning: tool manifest {integrity_path} is "
+                "missing; the tool description integrity check did not run. "
+                "Starting anyway.",
+                file=sys.stderr,
+            )
 
     # Open store and run server
     # CAP-08 (C#11): the server is the host of this Store and pins its trust

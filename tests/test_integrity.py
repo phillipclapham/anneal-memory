@@ -887,3 +887,43 @@ class TestDocumentedToolCount:
         m = re.search(r"(\d+) tools \+ \d+ resources", server.__doc__ or "")
         assert m, "server module docstring no longer states a tool count"
         assert int(m.group(1)) == len(TOOLS)
+
+
+class TestStartupManifestCheck:
+    """start_server says on stderr when the manifest is missing (the README says
+    the check runs at server start), says nothing when it is present, and never
+    writes to stdout, the MCP transport."""
+
+    def _start(self, tmp_path, monkeypatch, *, manifest_present):
+        import io
+
+        from anneal_memory import server as server_mod
+
+        if not manifest_present:
+            # start_server looks for the manifest next to server.py's __file__.
+            monkeypatch.setattr(server_mod, "__file__", str(tmp_path / "server.py"))
+        ran = []
+        monkeypatch.setattr(server_mod.Server, "run", lambda self: ran.append(True))
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        err = io.StringIO()
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO()))
+        monkeypatch.setattr(sys, "stdout", out)
+        monkeypatch.setattr(sys, "stderr", err)
+        server_mod.start_server(db_path=str(tmp_path / "mcp.db"))
+        out.flush()
+        assert ran == [True]  # the server started either way
+        return out.buffer.getvalue().decode("utf-8"), err.getvalue()
+
+    def test_a_missing_manifest_is_named_on_stderr_and_the_server_starts(
+        self, tmp_path, monkeypatch
+    ):
+        stdout, stderr = self._start(tmp_path, monkeypatch, manifest_present=False)
+        assert stdout == ""
+        assert "tool-integrity.json is missing" in stderr
+        assert "check did not run" in stderr
+        assert "Starting anyway" in stderr
+
+    def test_a_present_manifest_prints_nothing(self, tmp_path, monkeypatch):
+        stdout, stderr = self._start(tmp_path, monkeypatch, manifest_present=True)
+        assert stdout == ""
+        assert "tool-integrity.json" not in stderr

@@ -104,7 +104,9 @@ def test_a_mismatch_refusal_never_offers_an_override_the_gate_refuses(tmp_path):
     # The library holder gets the override, as MCP and CLI do (L2, 1003+16).
     with pytest.raises(WrapOwnershipError) as own:
         store.wrap_cancelled(expect_token=wrong, session_id="holder")
-    assert "without expect_token, keeping session_id" in str(own.value)
+    # Day-close review 1212: the override is the actual token, never a tokenless retry.
+    assert f"wrap_cancelled(expect_token={'a' * 32!r}, session_id='holder')" in str(own.value)
+    assert "Do not call without expect_token" in str(own.value)
     assert "another session" not in str(own.value)
     clone = pickle.loads(pickle.dumps(own.value))
     assert (clone.session_id, clone.gated_session, str(clone)) == ("holder", "holder", str(own.value))

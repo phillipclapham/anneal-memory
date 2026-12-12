@@ -4,6 +4,8 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ## [Unreleased]
 
+- The library's `WrapOwnershipError` no longer tells the caller to cancel without `expect_token`. A scoped cancel that meets a different wrap now says to call `wrap_cancelled(expect_token=<that wrap's token>)` (keeping `session_id` for the caller's own gated wrap), which refuses if yet another wrap replaced it; a tokenless cancel ends whatever wrap is open when it runs. When no wrap is open, the refusal says to treat the cancel as already done, not to "clear whatever is current". The CLI and MCP have said this since 4.0.7.
+
 ## [4.0.7] - 2026-12-11
 
 Fixes to the wrap's token and keyed-retry checks and to what refusals advise, plus one tightening a library caller can hit: `prepare_wrap` refuses a `wrap_token` already used on the store with `ValueError`, nothing written, when the call would open a new wrap (a retry that meets the open wrap or an empty window keeps its earlier answer; see Fixed). One new `migrate check` entry (AM-SAVE-REFUSAL-SCOPE). No new API.

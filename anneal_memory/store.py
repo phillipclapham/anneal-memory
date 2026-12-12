@@ -1105,8 +1105,8 @@ class WrapOwnershipError(AnnealMemoryError):
             super().__init__(
                 f"wrap_cancelled: caller claims wrap {expected!r} but NO wrap is "
                 f"in progress — it already completed or was cancelled. Nothing "
-                f"was changed. Call without expect_token to clear whatever is "
-                f"current, or treat this as already-done."
+                f"was changed. Treat this as already done: a cancel without "
+                f"expect_token would end whatever wrap is open when it runs."
             )
         elif bound:
             # No recipe, as for a gated wrap: only the holder of the token, or the
@@ -1141,16 +1141,22 @@ class WrapOwnershipError(AnnealMemoryError):
                 f"wrap_cancelled: caller claims wrap {expected!r} but the store "
                 f"holds {actual!r}, a different wrap prepared under the caller's "
                 f"own session {session_id!r}. Nothing was changed. Check `status` "
-                f"for its start time; call without expect_token, keeping "
-                f"session_id, only if you mean to end it."
+                f"for its start time; to end it, call wrap_cancelled("
+                f"expect_token={actual!r}, session_id={session_id!r}), which "
+                f"refuses if yet another wrap has replaced it. Do not call "
+                f"without expect_token: that ends whatever wrap is open when it "
+                f"runs."
             )
         else:
             super().__init__(
                 f"wrap_cancelled: caller claims wrap {expected!r} but the store "
                 f"holds {actual!r} — this wrap belongs to a DIFFERENT session and "
                 f"cancelling it would destroy its compression. Nothing was "
-                f"changed. Check `status` for its start time; call without "
-                f"expect_token only if you mean to override that."
+                f"changed. Check `status` for its start time; if it really is "
+                f"abandoned, call wrap_cancelled(expect_token={actual!r}), which "
+                f"refuses if yet another wrap has replaced it. Do not call "
+                f"without expect_token: that ends whatever wrap is open when it "
+                f"runs."
             )
 
     def __reduce__(self) -> tuple:

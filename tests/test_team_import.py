@@ -1387,3 +1387,60 @@ def test_an_invalid_author_cannot_put_a_valid_authors_id_in_conflict(store):
 def test_a_dry_run_records_no_chain(store):
     import_ledger(store, _branch("one"), dry_run=True)
     assert import_ledger(store, _branch("two")).clean
+
+
+@pytest.mark.parametrize("remove", ["delete", "prune"])
+def test_a_row_removed_before_the_first_import_after_the_upgrade_keeps_its_line(store, remove):
+    import_ledger(store, ledger("alice", [RULING, {"type": "finding", "reason": "gone", "id": _id(10),
+                                                   "ts": "2026-01-01T00:00:00Z"}]))
+    _forget_chain(store)
+    if remove == "delete":
+        store.delete(next(e.id for e in store.recall(limit=9).episodes if '"gone"' in e.content))
+    else:
+        from datetime import datetime, timezone
+        days = (datetime.now(timezone.utc) - datetime(2026, 1, 2, tzinfo=timezone.utc)).days
+        assert store.prune(older_than_days=days) == 1
+    rep = import_ledger(store, ledger("alice", [RULING, _retire(20)]))
+    assert rep.imported == [] and not rep.clean and _ruling_shows(store)
+
+
+def _records(lines):
+    from anneal_memory.team import _record_of
+    return [_record_of(json.loads(x)) for x in lines]
+
+
+def test_a_record_without_prev_is_not_taken_for_a_root(store):
+    lines = ledger("alice", [RULING, {"type": "finding", "reason": "one", "id": _id(10)}])
+    recs = _records(lines)
+    for r in recs:
+        del r["metadata"]["team"]["prev"]
+    store.import_team_entries(recs)
+    assert import_ledger(store, lines).clean
+    rep = import_ledger(store, ledger("alice", [RULING, _retire(20)]))
+    assert rep.imported == [] and not rep.clean and _ruling_shows(store)
+
+
+def test_a_fork_is_reported_when_its_entry_was_removed_here(store):
+    x = ledger("alice", [RULING, {"type": "finding", "reason": "x", "id": _id(10)}])
+    import_ledger(store, x)
+    store.delete(next(e.id for e in store.recall(limit=9).episodes if '"x"' in e.content))
+    _forget_chain(store)
+    import_ledger(store, ledger("alice", [RULING, {"type": "finding", "reason": "y", "id": _id(11)}]))
+    rep = import_ledger(store, x)
+    assert rep.already_removed == [_id(10)] and not rep.clean
+
+
+def test_the_store_method_alone_reports_a_clash_and_takes_a_repeat(store):
+    a, b = _records(ledger("alice", [RULING]) + ledger("alice", [{**RULING, "words": "b"}]))
+    out = store.import_team_entries([a, b])
+    assert out["imported"] == [] and [c["id"] for c in out["conflicts"]] == [A0, A0]
+    out = store.import_team_entries([a, _records(ledger("alice", [RULING]))[0]])
+    assert len(out["imported"]) == 1 and out["already_present"] == [A0]
+
+
+def test_a_refused_authors_free_text_is_not_stored(store):
+    import_ledger(store, ledger("alice", [RULING]))
+    e = seal({"v": 1, "id": "x", "ts": "2026-10-04T12:00:00Z", "type": "finding", "reason": "r",
+              "author": {"name": "Jane Roe"}, "paths": [], "supersedes": []}, "")
+    import_ledger(store, [json.dumps(e)])
+    assert {r[0] for r in store._conn.execute("SELECT source FROM team_chain")} == {"team:alice", "team:"}

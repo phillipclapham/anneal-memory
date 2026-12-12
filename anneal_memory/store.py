@@ -4791,6 +4791,13 @@ class Store:
             [t for t in items if all(isinstance(v, str) for v in t)],
         )
 
+    def _remember_chain(self, lines: Iterable[tuple[Any, Any, Any]]) -> None:
+        """Record ``(hash, prev, source)`` ledger lines in ``team_chain``; a line whose
+        predecessor is not known is left out, never taken for a root."""
+        self._conn.executemany(
+            "INSERT OR IGNORE INTO team_chain (hash, prev, source) VALUES (?, ?, ?)",
+            [ln for ln in lines if isinstance(ln[0], str) and isinstance(ln[1], str)])
+
     def _remember_team_rows(self, rows: Iterable[sqlite3.Row], removal: str = "auto") -> None:
         """Before episodes are removed: record the ledger id of each imported team
         row among them, and how it went (``removal``: ``'operator'`` only for a
@@ -4807,6 +4814,7 @@ class Store:
                 continue
             if isinstance(team, dict):
                 items.append((team.get("entry_id"), team.get("hash"), row["id"]))
+                self._remember_chain([(team.get("hash"), team.get("prev"), row["source"])])
         if items:
             self._remember_team_entries(items)
             # By entry id: the kind is read only once no stored copy of the entry
@@ -5510,10 +5518,8 @@ class Store:
         included), and ``off`` (hash -> reason: the lines of another chain, which are
         a conflicting line, a fork, and all that follow either)."""
         # Rows imported before team_chain, or by a v3 stream.
-        self._conn.executemany(
-            "INSERT OR IGNORE INTO team_chain (hash, prev, source) VALUES (?, ?, ?)",
-            [(held["hash"], held["prev"], held["source"]) for held in by_entry.values()
-             if isinstance(held["hash"], str) and isinstance(held["prev"], str)])
+        self._remember_chain((held["hash"], held["prev"], held["source"])
+                             for held in by_entry.values())
         taken: dict[str, str] = {}
         after: set[tuple[str, str]] = set()  # (source, hash) with a successor taken
         for row in self._conn.execute("SELECT hash, prev, source FROM team_chain"):
@@ -5535,7 +5541,7 @@ class Store:
         ids = {i for i, hs in hashes.items() if len(hs) > 1}
         conflicts: list[dict[str, str]] = []
         off: dict[str, str] = {}
-        accepted: list[tuple[str, str, str]] = []
+        accepted: list[tuple[Any, Any, Any]] = []
         for e in chain:
             held = by_entry.get(e["id"])
             if held is not None or e["id"] in gone:
@@ -5548,6 +5554,10 @@ class Store:
                     continue
             if e["id"] in ids:
                 off[e["hash"]] = "its id is in conflict"
+                if held is None and e["id"] not in gone:
+                    conflicts.append({"id": e["id"], "offered_hash": e["hash"],
+                                      "reason": "two different entries in this import "
+                                                "carry this id"})
             elif e["prev"] in off:
                 off[e["hash"]] = "it follows an entry that was refused or is in conflict"
             elif e["hash"] in taken:
@@ -5557,8 +5567,7 @@ class Store:
                                   "one in an earlier import")
             else:
                 accepted.append((e["hash"], e["prev"], e["source"]))
-        self._conn.executemany(
-            "INSERT INTO team_chain (hash, prev, source) VALUES (?, ?, ?)", accepted)
+        self._remember_chain(accepted)
         return {"conflicts": conflicts, "ids": ids, "off": off}
 
     @staticmethod
@@ -5778,15 +5787,15 @@ class Store:
             by_entry, gone = self._team_held()
             if chain is None:
                 chain = [{"id": rec["entry_id"], "hash": rec["hash"],
-                          "prev": (rec["metadata"].get("team") or {}).get("prev") or "",
+                          "prev": (rec["metadata"].get("team") or {}).get("prev"),
                           "source": rec["source"]} for rec in records]
             judged = self._judge_chain(chain, by_entry, gone)
             off = judged["off"]
-            # Not repeated here: a conflict (its own list) and an entry already stored.
+            # Not repeated here: a conflict (its own list) and an entry stored now.
             chain_refused = [
                 {"id": str(e["id"] or e["hash"]), "reason": off[e["hash"]]} for e in chain
                 if e["hash"] in off and e["id"] not in judged["ids"]
-                and e["id"] not in by_entry and e["id"] not in gone]
+                and e["id"] not in by_entry]
             records = [rec for rec in records if rec["hash"] not in off
                        or rec["entry_id"] in by_entry or rec["entry_id"] in gone]
             ins = self._insert_team_episodes(records, by_entry, gone, session_id)

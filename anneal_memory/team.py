@@ -336,6 +336,13 @@ def _owns_id(e: dict) -> bool:
                      e["id"], re.ASCII))
 
 
+def _source(e: dict) -> str:
+    """``team:<author>``, or ``team:`` alone for an author that is not a handle (a
+    refused entry's free text is never stored)."""
+    author = e.get("author")
+    return f"team:{author}" if isinstance(author, str) and _HANDLE.fullmatch(author) else "team:"
+
+
 def _entry_problem(e: dict) -> str | None:
     """Why a chain-valid entry cannot become an episode, or None."""
     if type(e.get("v")) is not int or e["v"] != SCHEMA_VERSION:
@@ -1033,7 +1040,7 @@ def import_ledger(
     # The store judges conflicts and forks over the whole verified chain: an ack or a
     # refused entry makes no episode, and is still evidence of which chain this is.
     chain = [{"id": e["id"] if _owns_id(e) else None, "hash": e["hash"],
-              "prev": e["prev"], "source": f"team:{e.get('author')}"} for e in verified]
+              "prev": e["prev"], "source": _source(e)} for e in verified]
     result = store.import_team_entries(
         records, dry_run=dry_run, link_authority=tuple(link_authority),
         call_owners=tuple(call_owners), chain=chain,

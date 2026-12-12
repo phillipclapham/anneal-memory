@@ -636,10 +636,12 @@ def format_wrap_package_text(result: PrepareWrapResult) -> str:
 
 def lease_refusal_text(
     exc: LeaseFencedError, *, saving: bool, wrap_token: str | None = None, mcp: bool = False,
+    store: Store | None = None,
 ) -> str:
     """One line for a transport that caught a :class:`LeaseFencedError` at a save or a
     cancel: what happened, that nothing was written, and the next step. Shared by the
-    CLI and the MCP handlers so they say the same thing."""
+    CLI and the MCP handlers so they say the same thing. Given ``store``, the CLI cancel
+    names it (``--db``, absolute): a bare one acts on the default store."""
     if saving:
         if exc.reason == "version_moved":
             what = ("another identity version was written since this step was prepared "
@@ -650,9 +652,10 @@ def lease_refusal_text(
             what = ("a consolidation lease (a 3.x feature) holds this step and no matching "
                     f"lease token was given (reason={exc.reason})")
         tok = wrap_token or "<token>"
+        db = f"--db {_db_arg(store)} " if store is not None else ""
         redo = (
             f"call wrap_cancel with wrap_token {tok}, then prepare_wrap again" if mcp
-            else f"run `anneal-memory wrap-cancel --wrap-token {tok}`, then prepare-wrap again"
+            else f"run `anneal-memory {db}wrap-cancel --wrap-token {tok}`, then prepare-wrap again"
         )
         return (f"Error: this reply was not saved: {what}. Nothing was written. "
                 f"Cancel the step and prepare it again: {redo}.")

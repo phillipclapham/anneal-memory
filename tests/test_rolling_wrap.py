@@ -714,3 +714,18 @@ def test_a_printed_db_path_is_quoted_for_the_shell_it_prints_on(monkeypatch):
     monkeypatch.setattr(os, "name", "posix")
     assert _shell_arg(plain) == "'" + plain + "'"
     assert _shell_arg("/tmp/x/memory.db") == "/tmp/x/memory.db"
+
+
+def test_a_fenced_save_on_the_cli_names_the_store_in_its_cancel(store, tmp_path):
+    # Day-close review 1212: lease_refusal_text printed a bare `anneal-memory
+    # wrap-cancel`, which acts on $ANNEAL_MEMORY_DB or the default store, not the one
+    # the refused `save-continuity --db X` used.
+    _record_days(store, ["2026-03-01"])
+    token = prepare_wrap(store, tz="UTC")["wrap_token"]
+    store.save_continuity("a hand edit while the step ran")  # version_moved
+    reply = tmp_path / "reply.md"
+    reply.write_text("the reply", encoding="utf-8")
+    r = _cli(store.path, "save-continuity", str(reply), "--wrap-token", token)
+    assert r.returncode == 1, r.stderr
+    db = _shell_arg(str(store.path.resolve()))
+    assert f"anneal-memory --db {db} wrap-cancel --wrap-token {token}" in r.stderr, r.stderr

@@ -1363,7 +1363,7 @@ def cmd_save_continuity(args: argparse.Namespace) -> None:
             print(f"Error: {exc}", file=sys.stderr)
             sys.exit(1)
         except LeaseFencedError as exc:
-            print(lease_refusal_text(exc, saving=True, wrap_token=_wrap_token_arg),
+            print(lease_refusal_text(exc, saving=True, wrap_token=_wrap_token_arg, store=store),
                   file=sys.stderr)
             sys.exit(1)
         except StoreError as exc:

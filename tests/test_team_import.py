@@ -217,7 +217,7 @@ def test_retire_is_an_anchor_not_a_decision(store):
     assert rep.clean
     visible = store.recall(limit=10).episodes
     assert [e.type.value for e in visible] == ["context"]
-    assert "retired alice-20261004120000-00000000" in visible[0].content
+    assert "asks to retire alice-20261004120000-00000000" in visible[0].content
     assert "do not rename" not in visible[0].content
 
 
@@ -1066,3 +1066,139 @@ def test_an_endless_run_of_blank_lines_ends_the_read(store, monkeypatch):
     entries = ledger("alice", [RULING] + [{"type": "finding", "reason": f"r{i}"} for i in range(5)])
     rep = import_ledger(store, entries)  # six content lines, cap five
     assert len(rep.imported) == 5 and any("more than 5 lines" in p for p in rep.chain_problems)
+
+
+A0 = "alice-20261004120000-00000000"
+
+
+def _texts(store):
+    return [e.content for e in store.recall(limit=20).episodes]
+
+
+def test_a_link_onto_a_conflicted_id_is_refused(store):
+    """Another entry offered under a stored id leaves the stored ruling visible, whoever
+    links onto that id in the same import."""
+    import_ledger(store, ledger("alice", [RULING]))
+    rep = import_ledger(
+        store,
+        ledger("alice", [{**RULING, "words": "rename it freely"}])
+        + ledger("bob", [{"type": "retire", "supersedes": [A0], "reason": "done"}]),
+        link_authority=("bob",),
+    )
+    assert [c["id"] for c in rep.conflicts] == [A0]
+    assert rep.links_made == [] and not rep.clean
+    assert [(l["id"], l["target"]) for l in rep.links_refused] == [("bob-20261004120000-00000000", A0)]
+    assert "conflict" in rep.links_refused[0]["reason"]
+    assert any("do not rename export_nightly" in t for t in _texts(store))
+
+
+def test_a_link_onto_an_id_that_clashes_inside_the_batch_is_refused(store):
+    """The stored entry is offered again beside a second one with its id: neither is
+    read, so a link onto the id is not made either."""
+    import_ledger(store, ledger("alice", [RULING]))
+    rep = import_ledger(
+        store,
+        ledger("alice", [RULING]) + ledger("alice", [{**RULING, "words": "rename it freely"}])
+        + ledger("bob", [{"type": "retire", "supersedes": [A0], "reason": "done"}]),
+        link_authority=("bob",),
+    )
+    assert rep.links_made == [] and [l["target"] for l in rep.links_refused] == [A0]
+    assert any("do not rename export_nightly" in t for t in _texts(store))
+
+
+def test_a_conflict_does_not_report_a_link_already_made_as_refused(store):
+    retire = ledger("bob", [{"type": "retire", "supersedes": [A0], "reason": "done"}])
+    assert import_ledger(store, ledger("alice", [RULING]) + retire, link_authority=("bob",)).links_made
+    rep = import_ledger(store, ledger("alice", [{**RULING, "words": "no"}]) + retire,
+                        link_authority=("bob",))
+    assert rep.conflicts and rep.links_refused == []
+
+
+def test_entries_after_a_conflicted_entry_are_refused(store):
+    """The rest of a chain whose entry conflicts with the stored one is that other chain."""
+    import_ledger(store, ledger("alice", [RULING]))
+    rep = import_ledger(store, ledger("alice", [
+        {**RULING, "words": "rename it freely"},
+        {"type": "ack", "refs": [A0]},
+        {"type": "decision", "kind": "practice", "words": "new", "supersedes": [A0]},
+    ]))
+    assert rep.imported == [] and rep.links_made == []
+    assert any("alice-20261004120000-00000002" in p for p in rep.chain_problems)
+    assert store.status().total_episodes == 1
+
+
+def _branch(tag: str, *, before: tuple = (), after: tuple = ()) -> list[str]:
+    """alice's chain: RULING, ``before`` (shared by both branches), then this branch."""
+    n = {"one": 10, "two": 20}[tag]
+    own = [*after, {"type": "finding", "reason": f"branch {tag}"},
+           {"type": "finding", "reason": f"more of {tag}"}]
+    return ledger("alice", [RULING, *before, *(
+        {**e, "id": f"alice-20261004120000-{n + i:08x}"} for i, e in enumerate(own))])
+
+
+ACK = {"type": "ack", "refs": [A0]}
+FUTURE = {"type": "finding", "reason": "clock ahead", "ts": "2999-01-01T00:00:00Z"}
+
+
+@pytest.mark.parametrize("shared,first,second", [
+    ((), (), ()),
+    ((ACK,), (), ()),
+    ((), (ACK,), ()),
+    ((), (), (ACK,)),
+    ((), (FUTURE,), ()),
+], ids=["plain", "after-a-shared-ack", "first-branch-opens-with-ack",
+        "second-branch-opens-with-ack", "first-branch-opens-with-a-rejected-entry"])
+def test_a_fork_across_two_imports_is_refused(store, shared, first, second):
+    import_ledger(store, _branch("one", before=shared, after=first))
+    rep = import_ledger(store, _branch("two", before=shared, after=second))
+    assert rep.imported == [] and not rep.clean
+    assert len([p for p in rep.chain_problems if "fork" in p or "refused" in p]) == 2
+    assert not any("two" in t for t in _texts(store))
+    # the branch the store holds still grows
+    held = _branch("one", before=shared, after=first)
+    last = json.loads(held[-1])
+    grown = seal({"v": 1, "id": "alice-20261004120000-000000ff", "ts": "2026-10-04T13:00:00Z",
+                  "author": "alice", "type": "finding", "reason": "grown", "paths": [],
+                  "supersedes": []}, last["hash"])
+    rep = import_ledger(store, [*held, json.dumps(grown)])
+    assert [i["id"] for i in rep.imported] == ["alice-20261004120000-000000ff"]
+
+
+def test_a_fork_is_seen_against_a_row_stored_before_chain_parent(store):
+    import_ledger(store, _branch("one"))
+    store._conn.execute("UPDATE episodes SET metadata = json_remove(metadata, '$.team.chain_parent')")
+    store._conn.commit()
+    rep = import_ledger(store, _branch("two"))
+    assert rep.imported == [] and not rep.clean
+
+
+def test_an_older_checkout_of_the_same_chain_is_not_a_fork(store):
+    lines = _branch("one")
+    import_ledger(store, lines)
+    rep = import_ledger(store, lines[:2])
+    assert rep.clean and len(rep.already_present) == 2
+
+
+def test_an_entry_accepted_later_in_the_middle_of_a_chain_is_not_a_fork(store, monkeypatch):
+    """A middle entry refused once (dated ahead of the clock) and valid later."""
+    import anneal_memory.team as team
+    lines = ledger("alice", [RULING, FUTURE, {"type": "finding", "reason": "three"}])
+    rep = import_ledger(store, lines)
+    assert len(rep.imported) == 2 and len(rep.rejected) == 1
+    monkeypatch.setattr(team, "_FUTURE_SKEW", team.timedelta(days=365 * 2000))
+    rep = import_ledger(store, lines)
+    assert rep.clean and [i["id"] for i in rep.imported] == ["alice-20261004120000-00000001"]
+
+
+def test_a_fork_across_imports_is_reported_by_a_dry_run(store):
+    import_ledger(store, _branch("one"))
+    rep = import_ledger(store, _branch("two"), dry_run=True)
+    assert rep.imported == [] and not rep.clean
+
+
+def test_a_retire_whose_link_was_not_made_does_not_claim_the_retirement(store):
+    import_ledger(store, ledger("alice", [RULING]))
+    rep = import_ledger(store, ledger("bob", [{"type": "retire", "supersedes": [A0], "reason": "x"}]))
+    assert rep.links_unauthorized
+    text = next(t for t in _texts(store) if "retire by bob" in t)
+    assert "retired" not in text and f"asks to retire {A0}" in text

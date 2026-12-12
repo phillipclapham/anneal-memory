@@ -15,13 +15,16 @@ What it guarantees:
 - **Chain-verified.** An entry is imported only if its hash matches
   ``sha256(prev + canonical(entry))`` and its ``prev`` is the hash of the entry
   before it, back to the chain start (``prev == ""``). Entries after a break, a
-  fork or a gap are refused and reported; the verified prefix imports.
+  fork or a gap are refused and reported; the verified prefix imports. A fork is also
+  refused against the branch an earlier import stored, as long as the store still holds
+  that branch's first imported entry.
 - **Never re-attributed.** ``source`` is ``team:<author>`` from the entry's own
   ``author`` field, and a chain whose entries name different authors is cut at
   the first change. The chain proves the file was not edited after the fact; it
   does not prove who wrote it (the git host's access control does that).
 - **Idempotent by ledger id.** Re-importing changes nothing; the same id with a
-  different hash is reported as a conflict and never overwritten. An entry the store
+  different hash is reported as a conflict and never overwritten, the entries after it
+  are refused, and no link is made onto that id in that import. An entry the store
   held and then pruned (retention) or deleted stays removed: the store keeps its ledger
   id and hash (no content; both are in the shared ledger), and reports it in
   ``already_removed``.
@@ -415,7 +418,9 @@ def render_content(e: dict) -> str:
     never as the decision."""
     author = e["author"]
     if e["type"] == "retire":
-        text = f"[team ledger] retire by {author}: retired {', '.join(e['supersedes'])}."
+        # The text is fixed before the link is judged, and the link may be refused or
+        # wait for its target: it says what the entry asks, never that it happened.
+        text = f"[team ledger] retire by {author}: asks to retire {', '.join(e['supersedes'])}."
         if (e.get("reason") or "").strip():
             text += f" Reason: {_q(e['reason'])}"
         return text
@@ -1004,6 +1009,10 @@ def import_ledger(
     # of them, as prev), so nothing is imported orphaned and nobody else's chain goes.
     dropped: set[str] = set()
     records: list[dict[str, Any]] = []
+    # Hash -> what an entry after it has as chain_parent: the nearest entry above that
+    # is imported, else the chain's root. An ack or a refused entry leaves no episode,
+    # so ``prev`` alone would lose the chain there.
+    anchor: dict[str, str] = {}
     valid_hashes = {e["hash"] for e in valid}
     for e in verified:
         # Descent is read over every chain-verified entry: a semantically rejected
@@ -1011,16 +1020,23 @@ def import_ledger(
         if (e["hash"] in valid_hashes and e["id"] in clash) or e["prev"] in dropped:
             dropped.add(e["hash"])
             continue
+        parent = anchor.get(e["prev"], "")
+        anchor[e["hash"]] = parent or e["hash"]
         if e["hash"] not in valid_hashes:
             continue
         if e["type"] == "ack":
             report.skipped_ack.append(e["id"])
             continue
-        records.append(_record_of(e))
+        anchor[e["hash"]] = e["hash"]
+        rec = _record_of(e)
+        rec["metadata"]["team"]["chain_parent"] = parent
+        records.append(rec)
     result = store.import_team_entries(
         records, dry_run=dry_run, link_authority=tuple(link_authority),
-        call_owners=tuple(call_owners),
+        call_owners=tuple(call_owners), conflicted=clash,
     )
+    report.chain_problems.extend(
+        f"{r['id']}: {r['reason']}, not imported" for r in result["chain_refused"])
     report.imported = result["imported"]
     report.already_present = result["already_present"]
     report.conflicts.extend(result["conflicts"])

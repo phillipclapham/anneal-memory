@@ -5361,6 +5361,7 @@ class Store:
                     "ep": row["id"], "hash": team.get("hash"),
                     "kind": kind if isinstance(kind, str) else None,
                     "owner": owner if isinstance(owner, str) else None,
+                    "follows": self._chain_links(team),
                     "retire": team.get("type") == "retire",
                     "words": str(team.get("words") or "").strip(),
                     "content": row["content"], "ts": row["timestamp"],
@@ -5484,6 +5485,54 @@ class Store:
                 "removed": removed, "fresh": fresh, "reimported": reimported,
                 "replaced": replaced, "replaced_audit": replaced_audit,
                 "superseded": superseded}
+
+    @staticmethod
+    def _chain_links(team: dict[str, Any]) -> set[str]:
+        """The hashes this entry follows: its ``prev``, and ``chain_parent`` (see
+        ``team.import_ledger``), which skips the acks and refused entries between.
+        Empty for a chain's root."""
+        return {h for h in (team.get("prev"), team.get("chain_parent"))
+                if isinstance(h, str) and h}
+
+    def _chain_refusals(
+        self, records: list[dict[str, Any]], by_entry: dict[str, dict[str, Any]],
+        gone: dict[str, str],
+    ) -> dict[str, str]:
+        """Hash -> reason for each record that belongs to another chain than the one
+        this store holds: it follows an entry whose stored successor (same author) is
+        not in this import, so the two are branches; or it follows a conflicting or
+        refused entry. An entry already held is not judged again. ``records`` are in
+        chain order."""
+        offered = {rec["hash"] for rec in records}
+        successors: dict[tuple[str, str], str] = {
+            (held["source"], parent): entry_id
+            for entry_id, held in by_entry.items() if held["hash"] not in offered
+            for parent in held["follows"]
+        }
+        off_chain: set[str] = set()
+        refusals: dict[str, str] = {}
+        for rec in records:
+            held = by_entry.get(rec["entry_id"])
+            stored = held["hash"] if held is not None else gone.get(rec["entry_id"])
+            if stored == rec["hash"]:
+                continue
+            follows = self._chain_links(rec["metadata"].get("team") or {})
+            branch = next((successors[rec["source"], p] for p in sorted(follows)
+                           if (rec["source"], p) in successors), None)
+            if follows & off_chain:
+                reason = "follows an entry that was refused or is in conflict"
+            elif branch is not None:
+                reason = (f"a fork: this store already holds {branch!r} after the same "
+                          "entry, and this import does not carry it")
+            elif stored is not None:
+                off_chain.add(rec["hash"])  # reported as a conflict by the insert
+                continue
+            else:
+                continue
+            off_chain.add(rec["hash"])
+            if stored is None:
+                refusals[rec["hash"]] = reason
+        return refusals
 
     @staticmethod
     def _team_held_fields(rec: dict[str, Any], ep_id: str) -> dict[str, Any]:
@@ -5621,6 +5670,7 @@ class Store:
         dry_run: bool = False,
         link_authority: tuple[str, ...] = (),
         call_owners: tuple[str, ...] = (),
+        conflicted: Iterable[str] = (),
     ) -> dict[str, Any]:
         """Import verified team-ledger entries as episodes, idempotently, in ONE
         write transaction (so two concurrent imports cannot both insert an entry).
@@ -5631,7 +5681,16 @@ class Store:
         (carrying ``metadata["team"]``) and ``supersedes`` (ledger entry ids).
 
         - An entry id already in the store with the same hash is left alone; the
-          same id with a different hash is a CONFLICT, never overwritten.
+          same id with a different hash is a CONFLICT, never overwritten. No link
+          is made onto a stored entry whose id is in conflict in this call, or is in
+          ``conflicted`` (ids the caller found carrying two entries and left out):
+          it is returned in ``links_refused``.
+        - A new entry of another chain than the one stored (a fork: it follows an
+          entry whose stored successor this call does not carry; or it follows a
+          conflicting or refused entry) is not imported and is returned in
+          ``chain_refused`` as ``{id, reason}``. The fork is seen against the rows the
+          store holds now: not when the stored branch's first entry was since pruned
+          or deleted.
         - Links are made from the ledger's own ``supersedes`` ids, mapped to
           episode ids through the stored entry ids, and only between team
           entries. Existence, older-than and no-cycle are checked; the
@@ -5686,8 +5745,13 @@ class Store:
                 self._conn.execute("BEGIN IMMEDIATE")
             session_id = self._current_session_id()
             by_entry, gone = self._team_held()
+            refusals = self._chain_refusals(records, by_entry, gone)
+            chain_refused = [{"id": rec["entry_id"], "reason": refusals[rec["hash"]]}
+                             for rec in records if rec["hash"] in refusals]
+            records = [rec for rec in records if rec["hash"] not in refusals]
             ins = self._insert_team_episodes(records, by_entry, gone, session_id)
             imported, already, conflicts = ins["imported"], ins["already"], ins["conflicts"]
+            in_conflict = {c["id"] for c in conflicts} | set(conflicted)
             removed, fresh = ins["removed"], ins["fresh"]
             for rec in records:
                 entry_id = rec["entry_id"]
@@ -5714,6 +5778,13 @@ class Store:
                         "SELECT 1 FROM supersessions WHERE old_id = ? AND new_id = ?",
                         (old["ep"], new["ep"]),
                     ).fetchone():
+                        continue
+                    if target in in_conflict:
+                        refused.append({
+                            "id": entry_id, "target": target,
+                            "reason": "the target id is in conflict in this import, so "
+                                      "which entry the link means is not known",
+                        })
                         continue
                     authority = "same_author"
                     if old["source"] != new["source"]:
@@ -5778,7 +5849,7 @@ class Store:
                 "conflicts": conflicts, "links_made": made,
                 "links_pending": pending, "links_refused": refused,
                 "links_unauthorized": unauthorized, "already_removed": removed,
-                "links_to_removed": to_removed}
+                "links_to_removed": to_removed, "chain_refused": chain_refused}
 
     def supersession_problem(self, *, old_id: str, new_id: str) -> str | None:
         """Why a proposed link would be refused, or None if it would record.

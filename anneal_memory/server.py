@@ -1788,6 +1788,36 @@ class Server:
         return _tool_result("\n".join(lines))
 
 
+def _warn_on_stderr(text: str) -> None:
+    """Write one line to stderr, best effort; never to stdout, never raising.
+
+    With stderr closed at launch ``sys.stderr`` is None, and ``print(file=None)``
+    would write to stdout, the MCP transport, so nothing is written then. A
+    stderr whose reader is gone raises on write or flush: the error is swallowed
+    here. The bytes go straight to the stream's file descriptor when it has
+    one, so a failed write leaves nothing in the stream's buffer for the
+    interpreter's flush at exit to fail on (that exits 120).
+    """
+    stream = sys.stderr
+    if stream is None:
+        return
+    line = text + "\n"
+    try:
+        try:
+            fd = stream.fileno()
+        except (OSError, ValueError, AttributeError):
+            fd = None  # e.g. a StringIO standing in for stderr
+        if fd is None:
+            stream.write(line)
+            stream.flush()
+        else:
+            stream.flush()  # keep anything already written ahead of this line
+            encoding = getattr(stream, "encoding", None) or "utf-8"
+            os.write(fd, line.encode(encoding, "replace"))
+    except (OSError, ValueError):
+        pass
+
+
 def start_server(
     *,
     db_path: str,
@@ -1834,13 +1864,13 @@ def start_server(
                 sys.exit(1)
         else:
             # Not an error (a dev checkout before --generate-integrity), but
-            # say so: the README promises this check runs. stderr only —
-            # stdout is the MCP transport.
-            print(
+            # say so: the README promises this check runs. Best effort, on
+            # stderr only: stdout is the MCP transport, and this line must
+            # never stop the server.
+            _warn_on_stderr(
                 f"[anneal-memory] warning: tool manifest {integrity_path} is "
                 "missing; the tool description integrity check did not run. "
-                "Starting anyway.",
-                file=sys.stderr,
+                "Starting anyway."
             )
 
     # Open store and run server

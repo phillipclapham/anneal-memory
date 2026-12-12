@@ -1,6 +1,7 @@
 """Tests for anneal_memory.integrity — tool description integrity verification."""
 
 import json
+import os
 import sys
 
 import pytest
@@ -927,3 +928,53 @@ class TestStartupManifestCheck:
         stdout, stderr = self._start(tmp_path, monkeypatch, manifest_present=True)
         assert stdout == ""
         assert "tool-integrity.json" not in stderr
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="closes or breaks the child's stderr via POSIX fds"
+)
+class TestMissingManifestWarningNeverStopsTheServer:
+    """A real server process, launched from a copy of the package without
+    tool-integrity.json: the missing-manifest warning is best effort. With
+    stderr closed at launch (sys.stderr is None, and print(file=None) writes
+    to stdout) or piped to a reader that is gone (a write raises; exit 120),
+    one ping still gets exactly one reply on stdout and the server exits 0."""
+
+    def _ping(self, tmp_path, **stderr_kw):
+        import shutil
+        import subprocess
+
+        pkg = Path(__file__).parent.parent / "anneal_memory"
+        shutil.copytree(
+            pkg,
+            tmp_path / "anneal_memory",
+            ignore=shutil.ignore_patterns("tool-integrity.json", "__pycache__"),
+        )
+        env = dict(os.environ, PYTHONPATH=str(tmp_path))
+        env.pop("ANNEAL_MEMORY_SESSION_ID", None)
+        ping = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n"
+        proc = subprocess.run(
+            [sys.executable, "-m", "anneal_memory",
+             "--db", str(tmp_path / "mcp.db"), "serve"],
+            input=ping.encode("utf-8"),
+            stdout=subprocess.PIPE,
+            env=env,
+            cwd=str(tmp_path),
+            timeout=60,
+            **stderr_kw,
+        )
+        replies = proc.stdout.decode("utf-8").splitlines()
+        assert len(replies) == 1, replies
+        assert json.loads(replies[0]) == {"jsonrpc": "2.0", "id": 1, "result": {}}
+        assert proc.returncode == 0
+
+    def test_stderr_closed_at_launch(self, tmp_path):
+        self._ping(tmp_path, preexec_fn=lambda: os.close(2))
+
+    def test_stderr_piped_to_a_reader_that_is_gone(self, tmp_path):
+        r, w = os.pipe()
+        os.close(r)
+        try:
+            self._ping(tmp_path, stderr=w)
+        finally:
+            os.close(w)

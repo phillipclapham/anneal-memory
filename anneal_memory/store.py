@@ -1107,7 +1107,7 @@ class WrapOwnershipError(AnnealMemoryError):
                 f"wrap_cancelled: caller claims wrap {expected!r} but NO wrap is "
                 f"in progress — it already completed or was cancelled. Nothing "
                 f"was changed. Treat this as already done: a cancel without "
-                f"expect_token would end whatever wrap is open when it runs."
+                f"expect_token can end a wrap opened since."
             )
         elif bound:
             # No recipe, as for a gated wrap: only the holder of the token, or the
@@ -1145,8 +1145,8 @@ class WrapOwnershipError(AnnealMemoryError):
                 f"`wrap_status_snapshot()` for its start time; to end it, call wrap_cancelled("
                 f"expect_token={actual!r}, session_id={session_id!r}), which "
                 f"refuses if yet another wrap has replaced it. Do not call "
-                f"without expect_token: that ends whatever wrap is open when it "
-                f"runs."
+                f"without expect_token: that can end a wrap that replaced the "
+                f"one you checked."
             )
         else:
             super().__init__(
@@ -1157,8 +1157,8 @@ class WrapOwnershipError(AnnealMemoryError):
                 f"changed. Check `wrap_status_snapshot()` for its start time; if "
                 f"it really is abandoned, call wrap_cancelled(expect_token={actual!r}), which "
                 f"refuses if yet another wrap has replaced it. Do not call "
-                f"without expect_token: that ends whatever wrap is open when it "
-                f"runs."
+                f"without expect_token: that can end a wrap that replaced the "
+                f"one you checked."
             )
 
     def __reduce__(self) -> tuple:

@@ -826,7 +826,8 @@ def validated_save_continuity(
     a string, not empty once surrounding whitespace is gone, and at most the step's
     ``max_chars`` characters. The file is stored exactly as checked (surrounding
     whitespace trimmed, nothing added). A refused save writes nothing: follow what the refusal says. An empty or
-    over-limit text leaves the step open to run again; ``Store.wrap_cancelled`` abandons one.
+    over-limit text changes nothing: the step stays open to run again unless a cancel closed it
+    meanwhile (check ``wrap_status``). ``Store.wrap_cancelled`` abandons one.
 
     On success the text is the store's current memory file, the step's episodes are
     marked wrapped, and the text is appended to the version history, which keeps every

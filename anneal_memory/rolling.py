@@ -278,8 +278,8 @@ def too_long_message(chars: int, max_chars: int) -> str:
     """What ``save`` says to a reply over the limit, ending in the measured retry line."""
     return (
         f"the memory file is {_n(chars)} characters, over the {_n(max_chars)} limit. "
-        f"Nothing was saved and the step is still open. Run the same step again and "
-        f"append this to the user message:{RETRY_LINE.format(retry=_n(_retry(max_chars)))}"
+        f"Nothing was saved. If the step is still open (a cancel may have closed it), run "
+        f"the same step again and append this to the user message:{RETRY_LINE.format(retry=_n(_retry(max_chars)))}"
     )
 
 
@@ -293,7 +293,7 @@ def check_reply(text: object, max_chars: int) -> str:
         raise ValueError(f"the memory file must be text, got {type(text).__name__}")
     body = text.strip()
     if not body:
-        raise ValueError("the memory file is empty. Nothing was saved and the step is still open.")
+        raise ValueError("the memory file is empty. Nothing was saved. The step is still open unless a cancel closed it.")
     if len(body) > max_chars:
         raise ValueError(too_long_message(len(body), max_chars))
     return body

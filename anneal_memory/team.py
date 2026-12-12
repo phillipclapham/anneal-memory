@@ -16,8 +16,7 @@ What it guarantees:
   ``sha256(prev + canonical(entry))`` and its ``prev`` is the hash of the entry
   before it, back to the chain start (``prev == ""``). Entries after a break, a
   fork or a gap are refused and reported; the verified prefix imports. A fork is also
-  refused against the branch an earlier import stored, as long as the store still holds
-  that branch's first imported entry.
+  refused against the branch an earlier import took.
 - **Never re-attributed.** ``source`` is ``team:<author>`` from the entry's own
   ``author`` field, and a chain whose entries name different authors is cut at
   the first change. The chain proves the file was not edited after the fact; it
@@ -333,7 +332,7 @@ def _is_str_list(v: object) -> bool:
 def _owns_id(e: dict) -> bool:
     """The entry's id is one its own author may write."""
     return isinstance(e.get("id"), str) and isinstance(e.get("author"), str) and bool(
-        re.fullmatch(re.escape(_id_prefix(e["author"])) + r"-[0-9]{14}-[0-9a-f]{8}",
+        _HANDLE.fullmatch(e["author"]) and re.fullmatch(re.escape(_id_prefix(e["author"])) + r"-[0-9]{14}-[0-9a-f]{8}",
                      e["id"], re.ASCII))
 
 
@@ -1002,11 +1001,13 @@ def import_ledger(
             )
         else:
             valid.append(e)
-    # The same ledger id with two different hashes inside one batch (an ack and a
-    # retire included): import neither, so the outcome does not depend on line order.
+    # The same ledger id with two different hashes inside one batch (an ack, a retire
+    # and an entry refused above included): import neither, so the outcome does not
+    # depend on line order.
     by_id: dict[str, set[str]] = {}
-    for e in valid:
-        by_id.setdefault(e["id"], set()).add(e["hash"])
+    for e in verified:
+        if _owns_id(e):
+            by_id.setdefault(e["id"], set()).add(e["hash"])
     clash = {i for i, hs in by_id.items() if len(hs) > 1}
     for i in sorted(clash):
         report.conflicts.append(
@@ -1020,7 +1021,7 @@ def import_ledger(
     for e in verified:
         # Descent is read over every chain-verified entry: a semantically rejected
         # middle entry must not let its descendants slip past a dropped ancestor.
-        if (e["hash"] in valid_hashes and e["id"] in clash) or e["prev"] in dropped:
+        if (_owns_id(e) and e["id"] in clash) or e["prev"] in dropped:
             dropped.add(e["hash"])
             continue
         if e["hash"] not in valid_hashes:

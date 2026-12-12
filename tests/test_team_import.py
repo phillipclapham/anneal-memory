@@ -1152,7 +1152,7 @@ def test_a_fork_across_two_imports_is_refused(store, shared, first, second):
     import_ledger(store, _branch("one", before=shared, after=first))
     rep = import_ledger(store, _branch("two", before=shared, after=second))
     assert rep.imported == [] and not rep.clean
-    assert len([p for p in rep.chain_problems if "fork" in p or "refused" in p]) == 2
+    assert len([p for p in rep.chain_problems if "fork" in p or "refused" in p]) == 2 + len(second)
     assert not any("two" in t for t in _texts(store))
     # the branch the store holds still grows
     held = _branch("one", before=shared, after=first)
@@ -1164,10 +1164,9 @@ def test_a_fork_across_two_imports_is_refused(store, shared, first, second):
     assert [i["id"] for i in rep.imported] == ["alice-20261004120000-000000ff"]
 
 
-def test_a_fork_is_seen_against_a_row_stored_before_chain_path(store):
+def test_a_fork_is_seen_against_a_row_stored_before_team_chain(store):
     import_ledger(store, _branch("one"))
-    store._conn.execute("UPDATE episodes SET metadata = json_remove(metadata, '$.team.chain_path')")
-    store._conn.commit()
+    _forget_chain(store)
     rep = import_ledger(store, _branch("two"))
     assert rep.imported == [] and not rep.clean
 
@@ -1204,9 +1203,9 @@ def test_a_retire_whose_link_was_not_made_does_not_claim_the_retirement(store):
     assert "retired" not in text and f"asks to retire {A0}" in text
 
 
-def _forget_paths(store):
-    """Rows as an earlier version stored them."""
-    store._conn.execute("UPDATE episodes SET metadata = json_remove(metadata, '$.team.chain_path')")
+def _forget_chain(store):
+    """The store as an earlier version left it: no line of a chain recorded."""
+    store._conn.execute("DELETE FROM team_chain")
     store._conn.commit()
 
 
@@ -1258,7 +1257,7 @@ def test_a_conflict_carries_through_a_child_stored_earlier(store):
 def test_importing_the_ledger_again_restores_fork_detection_across_an_ack(store):
     one = ledger("alice", [RULING, ACK, {"type": "finding", "reason": "one"}])
     import_ledger(store, one)
-    _forget_paths(store)
+    _forget_chain(store)
     assert import_ledger(store, one).clean
     rep = import_ledger(store, ledger("alice", [
         RULING, {"type": "retire", "supersedes": [A0], "reason": "x", "id": _id(20)}]))
@@ -1302,7 +1301,7 @@ def test_a_link_onto_a_new_clashing_id_is_refused_not_pending(store):
 
 def test_a_planted_row_with_a_non_string_hash_cannot_crash_import(store):
     store.record("x", "observation", source="team:zed",
-                 metadata={"team": {"entry_id": "zed-1", "hash": {"a": 1}, "chain_path": [{}]}})
+                 metadata={"team": {"entry_id": "zed-1", "hash": {"a": 1}}})
     assert len(import_ledger(store, ledger("alice", [RULING])).imported) == 1
 
 
@@ -1320,3 +1319,71 @@ def test_a_store_holding_both_branches_lets_both_grow(store):
                     json.loads(lines[-1])["hash"])
         rep = import_ledger(store, [*lines, json.dumps(more)])
         assert rep.clean and [i["id"] for i in rep.imported] == [_id(n)]
+
+
+def _retire(n):
+    return {"type": "retire", "supersedes": [A0], "reason": "x", "id": _id(n)}
+
+
+def test_a_stored_row_without_a_hash_still_conflicts(store):
+    store.record("do not rename export_nightly", "decision", source="team:alice",
+                 metadata={"team": {"entry_id": A0}})
+    rep = import_ledger(store, ledger("alice", [ACK | {"id": A0}, _retire(1)]))
+    assert rep.conflicts and rep.links_made == [] and _ruling_shows(store)
+
+
+def test_a_ledger_field_cannot_stand_in_for_the_chain_record(store):
+    one = ledger("alice", [RULING, ACK, {"type": "finding", "reason": "one", "chain_path": []}])
+    import_ledger(store, one)
+    _forget_chain(store)
+    assert import_ledger(store, one).clean
+    rep = import_ledger(store, ledger("alice", [RULING, _retire(20)]))
+    assert rep.imported == [] and not rep.clean and _ruling_shows(store)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_a_deleted_branch_does_not_reopen_its_fork(store, legacy):
+    x = {"type": "finding", "reason": "x", "id": _id(10)}
+    import_ledger(store, ledger("alice", [RULING, x]))
+    store.delete(next(e.id for e in store.recall(limit=9).episodes if '"x"' in e.content))
+    if legacy:  # an earlier version then took the other branch
+        _forget_chain(store)
+    y = import_ledger(store, ledger("alice", [RULING, {"type": "finding", "reason": "y", "id": _id(11)}]))
+    assert bool(y.imported) is legacy
+    rep = import_ledger(store, ledger("alice", [RULING, x, _retire(12)]))
+    assert bool(rep.links_made) is not legacy and _ruling_shows(store) is legacy
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_refused_entry_sharing_an_id_takes_both_chains_out(store, order):
+    import_ledger(store, ledger("alice", [RULING]))
+    chains = [ledger("alice", [{**BAD_KIND, "id": _id(7)}, _retire(8)]),
+              ledger("alice", [{"type": "finding", "reason": "ok", "id": _id(7)}])][::order]
+    rep = import_ledger(store, chains[0] + chains[1])
+    assert [c["id"] for c in rep.conflicts] == [_id(7)]
+    assert rep.imported == [] and rep.links_made == [] and _ruling_shows(store)
+
+
+def test_a_fork_is_seen_after_a_trailing_ack(store):
+    import_ledger(store, ledger("alice", [RULING, ACK]))
+    rep = import_ledger(store, ledger("alice", [RULING, _retire(20)]))
+    assert rep.imported == [] and not rep.clean and _ruling_shows(store)
+
+
+def test_a_fork_that_is_only_an_ack_is_reported(store):
+    import_ledger(store, _branch("one"))
+    rep = import_ledger(store, ledger("alice", [RULING, {**ACK, "id": _id(20)}]))
+    assert not rep.clean and _id(20) in rep.chain_problems[0]
+
+
+def test_an_invalid_author_cannot_put_a_valid_authors_id_in_conflict(store):
+    import_ledger(store, ledger("alice", [RULING]))
+    rep = import_ledger(store, ledger("alice ", [{"type": "finding", "reason": "x", "id": A0}])
+                        + ledger("bob", [{"type": "retire", "supersedes": [A0], "reason": "x"}]),
+                        link_authority=("bob",))
+    assert len(rep.rejected) == 1 and rep.conflicts == [] and len(rep.links_made) == 1
+
+
+def test_a_dry_run_records_no_chain(store):
+    import_ledger(store, _branch("one"), dry_run=True)
+    assert import_ledger(store, _branch("two")).clean

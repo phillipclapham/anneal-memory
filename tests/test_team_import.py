@@ -1444,3 +1444,12 @@ def test_a_refused_authors_free_text_is_not_stored(store):
               "author": {"name": "Jane Roe"}, "paths": [], "supersedes": []}, "")
     import_ledger(store, [json.dumps(e)])
     assert {r[0] for r in store._conn.execute("SELECT source FROM team_chain")} == {"team:alice", "team:"}
+
+
+def test_text_in_place_of_a_hash_never_enters_the_chain_table(store):
+    ep = store.record("planted", "observation", source="team:zed", metadata={"team": {
+        "entry_id": "zed-20261004120000-00000000", "hash": "a" * 64, "prev": "Jane Roe, accounts"}})
+    import_ledger(store, ledger("alice", [RULING]))
+    store.delete(ep.id)
+    rows = [tuple(r) for r in store._conn.execute("SELECT prev, source FROM team_chain")]
+    assert rows == [("", "team:alice")]

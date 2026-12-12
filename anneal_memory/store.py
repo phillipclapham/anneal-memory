@@ -2982,6 +2982,8 @@ _ERASURE_VACUUM_KEY = "erasure_vacuum_pending"
 _SALTED_HASH_PREFIX = "hmac-sha256:"
 # The shape of an episode id an import may carry over (``Store._import_record``).
 _EPISODE_ID_SHAPE = re.compile(r"[0-9a-f]{8}")
+# A team ledger line's hash, as ``team.chain_hash`` writes it.
+_LEDGER_HASH = re.compile(r"[0-9a-f]{64}")
 
 
 def _content_hash(content: str, salt: bytes) -> str:
@@ -4793,10 +4795,12 @@ class Store:
 
     def _remember_chain(self, lines: Iterable[tuple[Any, Any, Any]]) -> None:
         """Record ``(hash, prev, source)`` ledger lines in ``team_chain``; a line whose
-        predecessor is not known is left out, never taken for a root."""
+        predecessor is not known is left out, never taken for a root, and so is one
+        whose ``hash`` or ``prev`` is not a hash: no other text enters the table."""
         self._conn.executemany(
             "INSERT OR IGNORE INTO team_chain (hash, prev, source) VALUES (?, ?, ?)",
-            [ln for ln in lines if isinstance(ln[0], str) and isinstance(ln[1], str)])
+            [ln for ln in lines if isinstance(ln[0], str) and isinstance(ln[1], str)
+             and _LEDGER_HASH.fullmatch(ln[0]) and (not ln[1] or _LEDGER_HASH.fullmatch(ln[1]))])
 
     def _remember_team_rows(self, rows: Iterable[sqlite3.Row], removal: str = "auto") -> None:
         """Before episodes are removed: record the ledger id of each imported team
@@ -5723,7 +5727,9 @@ class Store:
         - ``chain`` is every hash-verified entry of the input in chain order, the
           ones left out of ``records`` (acks, refused entries) included, as ``{id,
           hash, prev, source}``; ``id`` is None where the entry may not claim it.
-          Default: the records alone. An id is in conflict when the chain carries it
+          Default: the records alone, which must then be in chain order, and a fork
+          off an entry that makes no record (an ack) or between two branches of one
+          call is not seen: pass the chain. An id is in conflict when the chain carries it
           with a hash other than the stored one, or with two hashes.
         - An entry of another chain than the one this store took (a fork, or an entry
           after a fork or a conflict) is not imported and is returned in
@@ -5831,7 +5837,9 @@ class Store:
                         refused.append({
                             "id": entry_id, "target": target,
                             "reason": "the target id is in conflict in this import, so "
-                                      "which entry the link means is not known",
+                                      "which entry the link means is not known; it is "
+                                      "not tried again, so once the conflict is settled "
+                                      "record a new entry that supersedes the target",
                         })
                         continue
                     authority = "same_author"

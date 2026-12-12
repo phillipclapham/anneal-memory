@@ -110,7 +110,8 @@ the episodes behind it are there to check against.
   cancel only your own wrap. Episodes are not deleted.
 - `save_continuity` refused the reply: nothing was written. Empty or over the
   limit: run the step again only if its token still names the open wrap
-  (the operator's `anneal-memory wrap-status` prints it). Anything else
+  (the operator's `anneal-memory --db <the server's database> wrap-status`
+  prints it). Anything else
   (a wrong token included): follow what the message says.
 - A save refused for authority (the baton): surface the message to your
   human; don't try to work around it.

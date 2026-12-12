@@ -1026,8 +1026,9 @@ class WrapOwnershipError(AnnealMemoryError):
 
     ⛔ **THE STATE IS THREE-WAY AND THE THIRD ONE IS LOAD-BEARING:**
 
-    * ``actual`` is a token — a healthy wrap belonging to a DIFFERENT session.
-      Cancelling it destroys that session's compression. Back off.
+    * ``actual`` is a token — a healthy, different wrap: another session's, or
+      one prepared since the caller's token was issued. Cancelling it destroys
+      its compression. Back off.
     * ``actual is None`` and ``partial_state`` False — the store is IDLE. The
       caller's own wrap already completed or was cancelled. Retry-safe; there
       is nothing to do.
@@ -1117,7 +1118,7 @@ class WrapOwnershipError(AnnealMemoryError):
                 f"holds {actual!r}, opened with a token its preparer holds. "
                 f"Cancelling it discards that caller's compression, which is the "
                 f"operator's decision.{ignored} Nothing was changed. Check "
-                f"`status` for its start time."
+                f"`wrap_status_snapshot()` for its start time."
             )
         elif gated_session and gated_session != session_id and force:
             super().__init__(
@@ -1134,14 +1135,14 @@ class WrapOwnershipError(AnnealMemoryError):
                 f"holds {actual!r}, prepared under the consolidate gate by another "
                 f"session. Cancelling it discards that session's compression, "
                 f"which is the operator's decision. Nothing was changed. Check "
-                f"`status` for its start time."
+                f"`wrap_status_snapshot()` for its start time."
             )
         elif gated_session:
             super().__init__(
                 f"wrap_cancelled: caller claims wrap {expected!r} but the store "
                 f"holds {actual!r}, a different wrap prepared under the caller's "
-                f"own session {session_id!r}. Nothing was changed. Check `status` "
-                f"for its start time; to end it, call wrap_cancelled("
+                f"own session {session_id!r}. Nothing was changed. Check "
+                f"`wrap_status_snapshot()` for its start time; to end it, call wrap_cancelled("
                 f"expect_token={actual!r}, session_id={session_id!r}), which "
                 f"refuses if yet another wrap has replaced it. Do not call "
                 f"without expect_token: that ends whatever wrap is open when it "
@@ -1150,10 +1151,11 @@ class WrapOwnershipError(AnnealMemoryError):
         else:
             super().__init__(
                 f"wrap_cancelled: caller claims wrap {expected!r} but the store "
-                f"holds {actual!r} — this wrap belongs to a DIFFERENT session and "
-                f"cancelling it would destroy its compression. Nothing was "
-                f"changed. Check `status` for its start time; if it really is "
-                f"abandoned, call wrap_cancelled(expect_token={actual!r}), which "
+                f"holds {actual!r} — a different wrap (another session's, or one "
+                f"prepared since your token was issued); cancelling it would "
+                f"destroy its compression. Nothing was "
+                f"changed. Check `wrap_status_snapshot()` for its start time; if "
+                f"it really is abandoned, call wrap_cancelled(expect_token={actual!r}), which "
                 f"refuses if yet another wrap has replaced it. Do not call "
                 f"without expect_token: that ends whatever wrap is open when it "
                 f"runs."

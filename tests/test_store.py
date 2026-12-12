@@ -1499,7 +1499,7 @@ class TestWrapCancelOwnershipCAS:
                 s.wrap_cancelled(expect_token="b" * 32)
             assert exc_info.value.expected == "b" * 32
             assert exc_info.value.actual == "a" * 32
-            assert "DIFFERENT session" in str(exc_info.value)
+            assert "a different wrap (another session's" in str(exc_info.value)
 
             # ⭐ Refusal must be TOTAL — a partial clear would be worse than no
             # guard, since the owner's wrap would be damaged by the check.

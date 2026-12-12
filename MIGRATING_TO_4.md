@@ -41,7 +41,7 @@ If a wrap went wrong, see "Recovering an earlier version" at the end.
 
 ### The first wrap after you upgrade
 
-The old continuity file seeds the first step as it is. It may be longer than 26,000 characters, and that is allowed: the prompt tells the model the file's current size and the limit, and asks it to compress. The reply, not the seed, has to fit. If a reply is over the limit the save is refused, nothing is written, and the step stays open for another run.
+The old continuity file seeds the first step as it is. It may be longer than 26,000 characters, and that is allowed: the prompt tells the model the file's current size and the limit, and asks it to compress. The reply, not the seed, has to fit. If a reply is over the limit the save is refused and nothing is written; if the step is still open (a cancel may have closed it), run it again.
 
 Everything the old store held stays where it was: episodes, supersession links and state keys, trust classes, the audit trail, the baton and its policy, the spore and intention file, and the old wraps with their counts. The `<stem>.crystal.json` file and the outcome log, if you have them, are no longer read; leave them or delete them. Episode version tokens are not changed by 4.0.
 
@@ -76,9 +76,9 @@ while True:
         subprocess.run(["anneal-memory", "save-continuity", f.name, "--session-id", SESSION,
                         "--wrap-token", wrap["wrap_token"]], check=True)
     finally:
-        os.unlink(f.name)                             # an over-limit reply fails the save and leaves the wrap open:
-                                                      # cancel it (`wrap-cancel`, with `--session-id` or `--force` on a baton store)
-                                                      # or save a shorter reply to the same wrap with the same --wrap-token
+        os.unlink(f.name)                             # an over-limit reply fails the save and leaves the wrap as it was:
+                                                      # if `wrap-status` still prints this wrap's token, save a shorter reply
+                                                      # with the same --wrap-token, or cancel it with `wrap-cancel --wrap-token`
 ```
 
 `save-continuity --json` prints `{saved, path, chars, episodes_compressed, pending_count, wrap_id, content_hash}`. The library call returns the wrap id inside `wrap_result`.

@@ -267,6 +267,7 @@ def test_the_printed_own_session_cancel_runs_and_ends_the_callers_gated_wrap(tmp
     # Codex round 2 (1212): the recovery printed --session-id, which no shell quoting
     # makes safe on cmd.exe (R&D splits on &). The token alone ends the caller's own
     # gated wrap, so the printed command carries no --session-id; run it as printed.
+    import os
     import shlex
     from argparse import Namespace
 
@@ -281,7 +282,10 @@ def test_the_printed_own_session_cancel_runs_and_ends_the_callers_gated_wrap(tmp
                                   wrap_token="0" * 32, session_id="R&D"))
     err = capsys.readouterr().err
     printed = err.split("then `", 1)[1].split("`", 1)[0]
-    argv = shlex.split(printed.replace("<that token>", "a" * 32))
+    # Split the way the printing platform's shell does: _shell_arg prints a Windows
+    # path with list2cmdline (bare backslashes), which a POSIX split eats (Windows CI
+    # on 457febb: `...ion_c0\m.db` came back as `...ion_c0m.db`).
+    argv = shlex.split(printed.replace("<that token>", "a" * 32), posix=os.name != "nt")
     assert argv[:3] == ["anneal-memory", "--db", str(db.resolve())]
     assert argv[3:] == ["wrap-cancel", "--wrap-token", "a" * 32], printed
     cmd_wrap_cancel(Namespace(db=argv[2], project_name=None, json=False,

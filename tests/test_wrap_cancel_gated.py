@@ -261,3 +261,24 @@ def test_force_with_a_stale_token_says_force_was_ignored(tmp_path):
     assert "force is ignored" in text["content"][0]["text"]
     assert store.wrap_gated_session() == "holder"  # nothing changed
     assert store.wrap_cancelled(force=True).token == "a" * 32
+
+
+def test_the_printed_session_id_is_quoted_for_the_shell_it_prints_on(tmp_path, monkeypatch, capsys):
+    # Day-close review 1212: the own-session recovery quoted --session-id with
+    # shlex.quote, so on Windows it printed 'my session' and cmd.exe keeps the quotes.
+    import types
+    from argparse import Namespace
+
+    from anneal_memory import continuity
+    from anneal_memory.cli import cmd_wrap_cancel
+
+    db = tmp_path / "m.db"
+    store = Store(db)
+    _gated(store, "a" * 32, session="my session")
+    store.close()
+    monkeypatch.setattr(continuity, "os", types.SimpleNamespace(name="nt"))
+    with pytest.raises(SystemExit):
+        cmd_wrap_cancel(Namespace(db=str(db), project_name=None, json=False,
+                                  wrap_token="0" * 32, session_id="my session"))
+    err = capsys.readouterr().err
+    assert '--wrap-token <that token> --session-id "my session"`' in err, err

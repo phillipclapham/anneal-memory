@@ -892,17 +892,23 @@ class TestDocumentedToolCount:
 
 class TestStartupManifestCheck:
     """start_server says on stderr when the manifest is missing (the README says
-    the check runs at server start), says nothing when it is present, and never
-    writes to stdout, the MCP transport."""
+    the check runs at server start), says nothing when it matches, exits 1
+    before the server runs when it does not, and never writes to stdout, the
+    MCP transport."""
 
-    def _start(self, tmp_path, monkeypatch, *, manifest_present):
+    def _start(self, tmp_path, monkeypatch, *, manifest):
+        """manifest: "missing", "real" (the shipped file) or a dict to write."""
         import io
 
         from anneal_memory import server as server_mod
 
-        if not manifest_present:
+        if manifest != "real":
             # start_server looks for the manifest next to server.py's __file__.
             monkeypatch.setattr(server_mod, "__file__", str(tmp_path / "server.py"))
+            if manifest != "missing":
+                (tmp_path / "tool-integrity.json").write_text(
+                    json.dumps(manifest), encoding="utf-8"
+                )
         ran = []
         monkeypatch.setattr(server_mod.Server, "run", lambda self: ran.append(True))
         out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
@@ -910,24 +916,36 @@ class TestStartupManifestCheck:
         monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO()))
         monkeypatch.setattr(sys, "stdout", out)
         monkeypatch.setattr(sys, "stderr", err)
-        server_mod.start_server(db_path=str(tmp_path / "mcp.db"))
+        exit_code = None
+        try:
+            server_mod.start_server(db_path=str(tmp_path / "mcp.db"))
+        except SystemExit as exc:
+            exit_code = exc.code
         out.flush()
-        assert ran == [True]  # the server started either way
-        return out.buffer.getvalue().decode("utf-8"), err.getvalue()
+        return exit_code, ran, out.buffer.getvalue().decode("utf-8"), err.getvalue()
 
     def test_a_missing_manifest_is_named_on_stderr_and_the_server_starts(
         self, tmp_path, monkeypatch
     ):
-        stdout, stderr = self._start(tmp_path, monkeypatch, manifest_present=False)
-        assert stdout == ""
+        code, ran, stdout, stderr = self._start(tmp_path, monkeypatch, manifest="missing")
+        assert (code, ran, stdout) == (None, [True], "")
         assert "tool-integrity.json is missing" in stderr
         assert "check did not run" in stderr
         assert "Starting anyway" in stderr
 
-    def test_a_present_manifest_prints_nothing(self, tmp_path, monkeypatch):
-        stdout, stderr = self._start(tmp_path, monkeypatch, manifest_present=True)
-        assert stdout == ""
-        assert "tool-integrity.json" not in stderr
+    def test_a_matching_manifest_prints_nothing(self, tmp_path, monkeypatch):
+        code, ran, stdout, stderr = self._start(tmp_path, monkeypatch, manifest="real")
+        assert (code, ran, stdout, stderr) == (None, [True], "", "")
+
+    def test_a_mismatched_manifest_exits_1_before_the_server_runs(
+        self, tmp_path, monkeypatch
+    ):
+        shipped = Path(__file__).parent.parent / "anneal_memory" / "tool-integrity.json"
+        data = json.loads(shipped.read_text(encoding="utf-8"))
+        name = sorted(data["tools"])[0]
+        data["tools"][name] = "0" * 64
+        code, ran, stdout, _ = self._start(tmp_path, monkeypatch, manifest=data)
+        assert (code, ran, stdout) == (1, [], "")
 
 
 @pytest.mark.skipif(

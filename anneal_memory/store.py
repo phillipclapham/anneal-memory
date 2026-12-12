@@ -3166,7 +3166,7 @@ class Store:
             keyed by the store's salt, ``hmac-sha256:...``; see :meth:`delete`)
             as an existence proof for the audit trail. Original text is erased.
             Default True. Either way, an imported team entry's ledger id and hash
-            stay in ``team_entries`` (see :meth:`import_team_entries`).
+            stay in ``team_entries`` and ``team_chain`` (see :meth:`import_team_entries`).
         project_name: Name for the continuity file header. Default "Agent".
         audit: Enable hash-chained JSONL audit trail. Default True.
         audit_retention_days: Auto-cleanup for rotated audit files, in days (a
@@ -6892,7 +6892,7 @@ class Store:
         the salt too. Tombstones and audit events written before this store had
         a salt carry a bare unsalted sha256, and episodes recorded before it, or
         imported from a team ledger, carry an unkeyed id.
-        An imported team entry's ledger id and hash stay in ``team_entries`` either
+        An imported team entry's ledger id and hash stay in ``team_entries`` and ``team_chain`` either
         way, so a later v2 team import does not bring it back. A v3 replace brings
         back an entry its stream enforces unless ``team_operator=True``: only the
         CLI sets it, after a confirm on a terminal or with ANNEAL_TEAM_OVERRIDE=1.

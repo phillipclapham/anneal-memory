@@ -264,17 +264,21 @@ def test_force_with_a_stale_token_says_force_was_ignored(tmp_path):
     assert store.wrap_cancelled(force=True).token == "a" * 32
 
 
-def test_the_printed_own_session_cancel_runs_and_ends_the_callers_gated_wrap(tmp_path, capsys):
+@pytest.mark.parametrize("folder", ["", "my store"], ids=["bare", "spaced"])
+def test_the_printed_own_session_cancel_runs_and_ends_the_callers_gated_wrap(
+        tmp_path, capsys, folder):
     # Codex round 2 (1212): the recovery printed --session-id, which no shell quoting
     # makes safe on cmd.exe (R&D splits on &). The token alone ends the caller's own
     # gated wrap, so the printed command carries no --session-id; run it as printed.
+    # "spaced": a path with a space is printed quoted, and must split back whole.
     import os
     import shlex
     from argparse import Namespace
 
     from anneal_memory.cli import cmd_wrap_cancel
 
-    db = tmp_path / "m.db"
+    (tmp_path / folder).mkdir(exist_ok=True)
+    db = tmp_path / folder / "m.db"
     store = Store(db)
     _gated(store, "a" * 32, session="R&D")
     store.close()
@@ -288,6 +292,8 @@ def test_the_printed_own_session_cancel_runs_and_ends_the_callers_gated_wrap(tmp
     # on 457febb: `...ion_c0\m.db` came back as `...ion_c0m.db`).
     argv = shlex.split(printed.replace("<that token>", "a" * 32), posix=os.name != "nt")
     argv = [a.strip('"') for a in argv]  # a non-POSIX split keeps the quotes of a quoted path
+    if folder:
+        assert _shell_arg(str(db.resolve())) != str(db.resolve()), printed  # printed quoted
     assert argv[:3] == ["anneal-memory", "--db", str(db.resolve())]
     assert argv[3:] == ["wrap-cancel", "--wrap-token", "a" * 32], printed
     cmd_wrap_cancel(Namespace(db=argv[2], project_name=None, json=False,

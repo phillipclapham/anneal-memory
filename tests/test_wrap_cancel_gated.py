@@ -5,6 +5,7 @@ tokenless ``wrap-cancel`` from a session with no claim cleared the holder's wrap
 
 from __future__ import annotations
 
+import json
 import pickle
 
 import pytest
@@ -292,3 +293,24 @@ def test_the_printed_own_session_cancel_runs_and_ends_the_callers_gated_wrap(tmp
                               wrap_token=argv[5], session_id=None))
     store = Store(db)
     assert store.get_wrap_started_at() is None  # the caller's own gated wrap ended
+
+
+def test_partial_state_recovery_names_the_store_it_inspected(tmp_path, capsys):
+    # Day-close review 1212, finding 8: bare, the printed recovery cleared the default
+    # store and left the inspected one stuck.
+    from argparse import Namespace
+
+    from anneal_memory.cli import cmd_wrap_status, cmd_wrap_token_current
+
+    db = tmp_path / "m.db"
+    store = Store(db)
+    store._conn.execute("INSERT OR REPLACE INTO metadata (key, value) VALUES "
+                        "('wrap_started_at', '2026-09-25T00:00:00Z')")
+    store._conn.commit()
+    store.close()
+    for cmd, as_json in ((cmd_wrap_status, False), (cmd_wrap_status, True), (cmd_wrap_token_current, False)):
+        with pytest.raises(SystemExit):
+            cmd(Namespace(db=str(db), project_name=None, json=as_json))
+        out = capsys.readouterr()
+        said = out.err + (json.loads(out.out)["recovery"] if as_json else "")
+        assert f"`anneal-memory --db {_shell_arg(str(db.resolve()))} wrap-cancel --partial`" in said

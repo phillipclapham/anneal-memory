@@ -698,9 +698,12 @@ def _shell_arg(text: str) -> str:
     """``text`` quoted for the shell of the platform it prints on: POSIX quoting
     (``shlex.quote``) elsewhere; on Windows, double quotes, and only when the text needs
     them: cmd.exe does not treat single quotes as quoting, and double quotes work in both
-    cmd.exe and PowerShell."""
+    cmd.exe and PowerShell. ``list2cmdline`` quotes for spaces only, so a text holding a
+    character either shell acts on (``C:\\R&D\\m.db``) is quoted here; ``%`` and ``$``
+    still expand inside double quotes."""
     if os.name == "nt":
-        return subprocess.list2cmdline([text])
+        arg = subprocess.list2cmdline([text])
+        return f'"{arg}"' if arg == text and re.search(r"[&|<>^(){};,`'@]", text) else arg
     return shlex.quote(text)
 
 

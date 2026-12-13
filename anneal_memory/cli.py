@@ -1439,7 +1439,7 @@ def cmd_wrap_status(args: argparse.Namespace) -> None:
                     "wrap_started_at": started_at,
                     "error": str(exc),
                     "operation": exc.operation,
-                    "recovery": "Run `anneal-memory wrap-cancel --partial` to clear the "
+                    "recovery": f"Run `anneal-memory --db {_db_arg(store)} wrap-cancel --partial` to clear the "
                                 "stale state (it refuses if a healthy wrap has replaced it).",
                 })
                 sys.exit(1)
@@ -1451,7 +1451,7 @@ def cmd_wrap_status(args: argparse.Namespace) -> None:
                 print(f"  wrap_started_at: {started_at}", file=sys.stderr)
             print(f"  integrity error: {exc}", file=sys.stderr)
             print(
-                "  recovery: run `anneal-memory wrap-cancel --partial` to clear the "
+                f"  recovery: run `anneal-memory --db {_db_arg(store)} wrap-cancel --partial` to clear the "
                 "stale state (it refuses if a healthy wrap has replaced it).",
                 file=sys.stderr,
             )
@@ -1622,7 +1622,7 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                     "discards that caller's compression, which is the operator's "
                     "decision. "
                     + ("--force is ignored while --wrap-token is given. " if exc.force else "")
-                    + "Nothing was changed. Run `anneal-memory wrap-status` to see "
+                    + f"Nothing was changed. Run `anneal-memory --db {_db_arg(store)} wrap-status` to see "
                     "when it started.",
                     file=sys.stderr,
                 )
@@ -1642,7 +1642,7 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                     "another session prepared it under the consolidate gate. "
                     "Cancelling it discards that session's compression, which is "
                     "the operator's decision. Nothing was changed. Run "
-                    "`anneal-memory wrap-status` to see when it started.",
+                    f"`anneal-memory --db {_db_arg(store)} wrap-status` to see when it started.",
                     file=sys.stderr,
                 )
             else:
@@ -1769,7 +1769,7 @@ def cmd_wrap_token_current(args: argparse.Namespace) -> None:
                 file=sys.stderr,
             )
             print(
-                "Run `anneal-memory wrap-cancel --partial` to clear the stale state "
+                f"Run `anneal-memory --db {_db_arg(store)} wrap-cancel --partial` to clear the stale state "
                 "(it refuses if a healthy wrap has replaced it).",
                 file=sys.stderr,
             )

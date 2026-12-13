@@ -711,6 +711,9 @@ def test_a_printed_db_path_is_quoted_for_the_shell_it_prints_on(monkeypatch):
     assert _shell_arg(plain) == plain
     assert f"--db {_shell_arg(plain)} wrap-status" == rf"--db {plain} wrap-status"
     assert _shell_arg(spaced) == '"' + spaced + '"'
+    for bare in (r"C:\R&D\m.db", r"C:\a(1)\m.db"):  # no space: list2cmdline leaves it bare
+        assert _shell_arg(bare) == '"' + bare + '"'
+    assert _shell_arg(r"C:\R&D team\m.db") == r'"C:\R&D team\m.db"'  # quoted once
     monkeypatch.setattr(os, "name", "posix")
     assert _shell_arg(plain) == "'" + plain + "'"
     assert _shell_arg("/tmp/x/memory.db") == "/tmp/x/memory.db"

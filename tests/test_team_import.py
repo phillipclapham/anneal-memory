@@ -1453,3 +1453,37 @@ def test_text_in_place_of_a_hash_never_enters_the_chain_table(store):
     store.delete(ep.id)
     rows = [tuple(r) for r in store._conn.execute("SELECT prev, source FROM team_chain")]
     assert rows == [("", "team:alice")]
+
+
+def test_the_store_method_refuses_a_second_branch_in_one_call(store):
+    # Day-close review 1212, finding 5: both branches were imported although the whole
+    # chain was passed, and both then counted as taken.
+    from anneal_memory.team import _record_of
+    one = [json.loads(x) for x in ledger("alice", [RULING, {**RULING, "words": "x1"}, {**RULING, "words": "x2"}])]
+    y1 = seal({**one[1], "id": "alice-20261004120000-000000a1", "words": "y1"}, one[0]["hash"])
+    y2 = seal({**one[1], "id": "alice-20261004120000-000000a2", "words": "y2"}, y1["hash"])
+    both = [*one, one[0], y1, y2]  # the shared root given twice, as two files would
+    out = store.import_team_entries(
+        [_record_of(e) for e in both],
+        chain=[{"id": e["id"], "hash": e["hash"], "prev": e["prev"], "source": "team:alice"} for e in both])
+    assert [i["id"] for i in out["imported"]] == [e["id"] for e in one]
+    assert [r["id"] for r in out["chain_refused"]] == [y1["id"], y2["id"]]
+    assert {r[0] for r in store._conn.execute("SELECT hash FROM team_chain")} == {e["hash"] for e in one}
+
+
+def test_a_source_that_is_no_handle_never_enters_the_chain_table(store):
+    ep = store.record("x", "observation", source="team:internal project label", metadata={
+        "team": {"entry_id": "q", "hash": "a" * 64, "prev": ""}})
+    store.delete(ep.id)
+    assert [r[0] for r in store._conn.execute("SELECT source FROM team_chain")] == ["team:"]
+
+
+def test_a_link_refused_for_a_clash_says_when_it_is_judged_again(store):
+    # Day-close review 1212, finding 1: the refusal said the link is never tried again,
+    # and the import of the settled ledger made it (as a new store would).
+    first, other = ledger("alice", [RULING]), ledger("alice", [{**RULING, "words": "other"}])
+    target = json.loads(first[0])["id"]
+    bob = ledger("bob", [{"type": "retire", "reason": "gone", "supersedes": [target]}])
+    [refused] = import_ledger(store, first + other + bob, link_authority=["bob"]).links_refused
+    assert "judged again when an import brings one in" in refused["reason"]
+    assert len(import_ledger(store, first + bob, link_authority=["bob"]).links_made) == 1

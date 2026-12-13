@@ -2984,6 +2984,8 @@ _SALTED_HASH_PREFIX = "hmac-sha256:"
 _EPISODE_ID_SHAPE = re.compile(r"[0-9a-f]{8}")
 # A team ledger line's hash, as ``team.chain_hash`` writes it.
 _LEDGER_HASH = re.compile(r"[0-9a-f]{64}")
+# An imported entry's source: ``team:<author handle>``, or ``team:`` alone.
+_TEAM_SOURCE = re.compile(r"team:[A-Za-z0-9._@:+-]{0,200}")
 
 
 def _content_hash(content: str, salt: bytes) -> str:
@@ -4796,10 +4798,13 @@ class Store:
     def _remember_chain(self, lines: Iterable[tuple[Any, Any, Any]]) -> None:
         """Record ``(hash, prev, source)`` ledger lines in ``team_chain``; a line whose
         predecessor is not known is left out, never taken for a root, and so is one
-        whose ``hash`` or ``prev`` is not a hash: no other text enters the table."""
+        whose ``hash`` or ``prev`` is not a hash. A source that is not
+        ``team:<handle>`` is recorded as ``team:``, so no free text enters the table."""
         self._conn.executemany(
             "INSERT OR IGNORE INTO team_chain (hash, prev, source) VALUES (?, ?, ?)",
-            [ln for ln in lines if isinstance(ln[0], str) and isinstance(ln[1], str)
+            [(ln[0], ln[1], ln[2] if isinstance(ln[2], str) and _TEAM_SOURCE.fullmatch(ln[2])
+              else "team:")
+             for ln in lines if isinstance(ln[0], str) and isinstance(ln[1], str)
              and _LEDGER_HASH.fullmatch(ln[0]) and (not ln[1] or _LEDGER_HASH.fullmatch(ln[1]))])
 
     def _remember_team_rows(self, rows: Iterable[sqlite3.Row], removal: str = "auto") -> None:
@@ -5538,6 +5543,7 @@ class Store:
             while h in prev_of and h not in taken and h not in implied:
                 implied.add(h)
                 h = prev_of[h]
+        after.update((e["source"], e["prev"]) for e in chain if e["hash"] in implied)
         hashes: dict[str, set[str]] = {}
         for e in chain:
             if e["id"] is not None:
@@ -5568,9 +5574,11 @@ class Store:
                 continue
             elif e["prev"] and e["hash"] not in implied and (e["source"], e["prev"]) in after:
                 off[e["hash"]] = ("a fork: this store took another entry after the same "
-                                  "one in an earlier import")
+                                  "one, in an earlier import or earlier in this one")
             else:
                 accepted.append((e["hash"], e["prev"], e["source"]))
+                taken[e["hash"]] = e["prev"]
+                after.add((e["source"], e["prev"]))
         self._remember_chain(accepted)
         return {"conflicts": conflicts, "ids": ids, "off": off}
 
@@ -5728,15 +5736,17 @@ class Store:
           ones left out of ``records`` (acks, refused entries) included, as ``{id,
           hash, prev, source}``; ``id`` is None where the entry may not claim it.
           Default: the records alone, which must then be in chain order, and a fork
-          off an entry that makes no record (an ack) or between two branches of one
-          call is not seen: pass the chain. An id is in conflict when the chain carries it
+          off an entry that makes no record (an ack) is not seen: pass the chain. An id is in conflict when the chain carries it
           with a hash other than the stored one, or with two hashes.
         - An entry of another chain than the one this store took (a fork, or an entry
           after a fork or a conflict) is not imported and is returned in
           ``chain_refused`` as ``{id, reason}``. The lines taken are kept in
           ``team_chain``, which outlives the episodes. A row imported before that
           table existed brings only its own line, so a fork off an ack or a refused
-          entry above it is not seen until its ledger is imported again.
+          entry above it is not seen until its ledger is imported again, and one taken
+          before then stays. A process running a version without the table checks no
+          fork, and the rows it writes count as taken: upgrade every process that
+          imports into the store together.
         - Links are made from the ledger's own ``supersedes`` ids, mapped to
           episode ids through the stored entry ids, and only between team
           entries. Existence, older-than and no-cycle are checked; the
@@ -5837,9 +5847,13 @@ class Store:
                         refused.append({
                             "id": entry_id, "target": target,
                             "reason": "the target id is in conflict in this import, so "
-                                      "which entry the link means is not known; it is "
-                                      "not tried again, so once the conflict is settled "
-                                      "record a new entry that supersedes the target",
+                                      "which entry the link means is not known; "
+                                      + ("this store holds no entry under that id, so "
+                                         "the link is judged again when an import "
+                                         "brings one in" if old is None else
+                                         "it is not tried again, so once the conflict "
+                                         "is settled record a new entry that "
+                                         "supersedes the target"),
                         })
                         continue
                     authority = "same_author"

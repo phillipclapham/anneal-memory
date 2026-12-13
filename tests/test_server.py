@@ -1823,7 +1823,7 @@ class TestWrapCancelOwnershipOverMCP:
         )
         text = _text_from_result(result)
         assert _is_error(result)
-        assert "another session's, or one prepared since your token" in text, text
+        assert "does not match the wrap in progress, which may be another session's, or one prepared since your token" in text, text
         assert "Nothing was changed" in text, text
         # codex 1211e: a tokenless retry ends whatever is open when it runs; the path
         # offered is a fresh inspection and the inspected token.

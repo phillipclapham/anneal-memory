@@ -4027,7 +4027,7 @@ class TestWrapCancelOwnershipParityOnTheCLI:
             )
         assert exc_info.value.code == 1
         err = capsys.readouterr().err
-        assert "another session's, or one prepared since your token" in err, err
+        assert "does not match the wrap in progress, which may be another session's, or one prepared since your token" in err, err
         assert "Nothing was changed" in err, err
         # codex 1211e: the path offered is a fresh inspection and the inspected token.
         assert "re-run without --wrap-token." not in err, err

@@ -1671,10 +1671,10 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                     )
                 else:
                     print(
-                        "Refused: the wrap in progress is NOT the one you named: "
-                        "it is a different wrap (another session's, or one prepared "
-                        "since your token was issued), and cancelling it would "
-                        "destroy its compression. Nothing was changed. Another "
+                        "Refused: the token given does not match the wrap in "
+                        "progress, which may be another session's, or one prepared "
+                        "since your token was issued; cancelling it would destroy "
+                        "its compression. Nothing was changed. Another "
                         "wrap may replace it before you act. If it really is "
                         "abandoned, " + inspect + "`" + never,
                         file=sys.stderr,

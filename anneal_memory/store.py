@@ -5741,9 +5741,9 @@ class Store:
           Default: the records alone, which must then be in chain order, and a fork
           off an entry that makes no record (an ack) is not seen: pass the chain. An id is in conflict when the chain carries it
           with a hash other than the stored one, or with two hashes. A ``chain``
-          that leaves out the hash of any record is refused with ``ValueError``
-          before anything is written: conflicts are judged over the chain, so a
-          record missing from it would be checked by nothing.
+          without a line that carries a record's entry id with its hash is refused
+          with ``ValueError`` before anything is written: conflicts are judged over
+          the chain, so a record missing from it would be checked by nothing.
         - An entry of another chain than the one this store took (a fork, or an entry
           after a fork or a conflict) is not imported and is returned in
           ``chain_refused`` as ``{id, reason}``. The lines taken are kept in
@@ -5796,15 +5796,18 @@ class Store:
         """
         if dry_run and self._defer_commit:
             raise ValueError("import_team_entries: dry_run cannot run inside a batch")
+        # Read more than once below: an iterator would be spent by the first pass.
+        records = list(records)
         if chain is not None:
-            in_chain = {e["hash"] for e in chain}
+            chain = list(chain)
+            in_chain = {(e["id"], e["hash"]) for e in chain}
             missing = [str(rec.get("entry_id") or rec["hash"]) for rec in records
-                       if rec["hash"] not in in_chain]
+                       if (rec["entry_id"], rec["hash"]) not in in_chain]
             if missing:
                 raise ValueError(
-                    "import_team_entries: record hashes not in chain "
-                    f"({', '.join(missing)}); chain must hold every record's hash. "
-                    "Nothing was written.")
+                    "import_team_entries: record ids and hashes not in chain "
+                    f"({', '.join(missing)}); chain must hold every record's id with "
+                    "its hash. Nothing was written.")
         made: list[dict[str, str]] = []
         pending: list[dict[str, str]] = []
         refused: list[dict[str, str]] = []

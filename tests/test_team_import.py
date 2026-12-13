@@ -1505,5 +1505,18 @@ def test_the_store_method_refuses_a_record_missing_from_the_chain(store):
     with pytest.raises(ValueError, match="not in chain"):
         store.import_team_entries([_record_of(forged)], chain=[])
     assert store.status().total_episodes == before
+    # The chain carries the hash, but not under the record's id: still refused.
+    for other in (None, "alice-20261004120000-0000abcd"):
+        row = {"id": other, "hash": forged["hash"], "prev": a1["hash"],
+               "source": "team:alice"}
+        with pytest.raises(ValueError, match="not in chain"):
+            store.import_team_entries([_record_of(forged)], chain=[row])
+    assert store.status().total_episodes == before
     assert {r[0] for r in store._conn.execute("SELECT hash FROM team_chain")} == {
         root["hash"], a1["hash"]}
+    # Records and chain given as iterators are each read once, then imported.
+    a2 = seal({**a1, "id": "alice-20261004120000-0000abce", "reason": "a2"}, a1["hash"])
+    row = {"id": a2["id"], "hash": a2["hash"], "prev": a1["hash"], "source": "team:alice"}
+    result = store.import_team_entries(iter([_record_of(a2)]), chain=iter([row]))
+    assert [r["id"] for r in result["imported"]] == [a2["id"]]
+    assert store.status().total_episodes == before + 1

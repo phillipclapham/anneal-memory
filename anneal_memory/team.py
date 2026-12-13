@@ -19,8 +19,10 @@ What it guarantees:
   refused against the branch an earlier import took.
 - **Never re-attributed.** ``source`` is ``team:<author>`` from the entry's own
   ``author`` field, and a chain whose entries name different authors is cut at
-  the first change. The chain proves the file was not edited after the fact; it
-  does not prove who wrote it (the git host's access control does that).
+  the first change. The chain shows a line edited, removed or reordered inside the
+  file when the hashes after it were not recomputed; it cannot show that lines were cut
+  off the end, and it does not prove who wrote the file (the git host's access control
+  is what guards both).
 - **Idempotent by ledger id.** Re-importing changes nothing; the same id with a
   different hash is reported as a conflict and never overwritten, the entries after it
   are refused, and no link is made onto that id in that import. An entry the store

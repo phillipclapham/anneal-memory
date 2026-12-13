@@ -1491,3 +1491,19 @@ def test_a_link_refused_for_a_clash_says_when_it_is_judged_again(store, tmp_path
         import_ledger(alone, first, link_authority=["bob"])
         assert not import_ledger(alone, first + bob, link_authority=["bob"]).links_made
     assert len(import_ledger(store, first + bob, link_authority=["bob"]).links_made) == 1
+
+
+def test_the_store_method_refuses_a_record_missing_from_the_chain(store):
+    # A record whose hash the caller's chain leaves out was judged by nothing: a
+    # re-sealed entry with a stored id came back with no conflict reported anywhere.
+    from anneal_memory.team import _record_of
+    lines = ledger("alice", [RULING, {"type": "finding", "reason": "a1"}])
+    import_ledger(store, lines)
+    root, a1 = (json.loads(x) for x in lines)
+    forged = seal({**a1, "reason": "different text"}, root["hash"])
+    before = store.status().total_episodes
+    with pytest.raises(ValueError, match="not in chain"):
+        store.import_team_entries([_record_of(forged)], chain=[])
+    assert store.status().total_episodes == before
+    assert {r[0] for r in store._conn.execute("SELECT hash FROM team_chain")} == {
+        root["hash"], a1["hash"]}

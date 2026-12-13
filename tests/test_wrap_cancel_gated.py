@@ -129,7 +129,7 @@ def test_a_mismatch_refusal_never_offers_an_override_the_gate_refuses(tmp_path):
     assert "WITHOUT wrap_token" not in held_text
     assert "wrap_cancel again with THAT wrap_token, keeping session_id" in held_text
     assert f"--db {_shell_arg(str(db.resolve()))} wrap-status" in held_text
-    assert "different session" not in held_text
+    assert "another session's" not in held_text
     store.close()
 
     import os

@@ -4027,7 +4027,7 @@ class TestWrapCancelOwnershipParityOnTheCLI:
             )
         assert exc_info.value.code == 1
         err = capsys.readouterr().err
-        assert "different session" in err, err
+        assert "another session's, or one prepared since your token" in err, err
         assert "Nothing was changed" in err, err
         # codex 1211e: the path offered is a fresh inspection and the inspected token.
         assert "re-run without --wrap-token." not in err, err
@@ -4051,7 +4051,7 @@ class TestWrapCancelOwnershipParityOnTheCLI:
             )
         err = capsys.readouterr().err
         assert "already" in err, err
-        assert "different session" not in err, err
+        assert "another session's" not in err, err
 
     def test_the_owner_token_cancels(self, tmp_path, capsys):
         db = self._store_with_wrap(tmp_path, "d" * 32)
@@ -4102,7 +4102,7 @@ class TestWrapCancelOwnershipParityOnTheCLI:
         assert exc_info.value.code == 1
         err = capsys.readouterr().err
         assert "32-character hex" in err, err
-        assert "different session" not in err, (
+        assert "another session's" not in err, (
             "a malformed token was reported as an ownership mismatch: " + err
         )
 

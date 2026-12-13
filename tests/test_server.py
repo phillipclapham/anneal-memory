@@ -1823,7 +1823,7 @@ class TestWrapCancelOwnershipOverMCP:
         )
         text = _text_from_result(result)
         assert _is_error(result)
-        assert "different session" in text.lower(), text
+        assert "another session's, or one prepared since your token" in text, text
         assert "Nothing was changed" in text, text
         # codex 1211e: a tokenless retry ends whatever is open when it runs; the path
         # offered is a fresh inspection and the inspected token.
@@ -1844,7 +1844,7 @@ class TestWrapCancelOwnershipOverMCP:
         text = _text_from_result(result)
         assert _is_error(result)
         assert "already completed" in text, text
-        assert "different session" not in text.lower(), (
+        assert "another session's" not in text.lower(), (
             "blamed a peer for a wrap that simply finished: " + text
         )
 
@@ -1885,7 +1885,7 @@ class TestWrapCancelOwnershipOverMCP:
         text = _text_from_result(result)
         assert _is_error(result)
         assert "32-character hex" in text, text
-        assert "different session" not in text.lower(), text
+        assert "another session's" not in text.lower(), text
         assert store.load_wrap_snapshot() is not None
 
     def test_partial_state_offers_the_override_not_a_false_all_clear(

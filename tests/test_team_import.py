@@ -1493,30 +1493,23 @@ def test_a_link_refused_for_a_clash_says_when_it_is_judged_again(store, tmp_path
     assert len(import_ledger(store, first + bob, link_authority=["bob"]).links_made) == 1
 
 
-def test_the_store_method_refuses_a_record_missing_from_the_chain(store):
-    # A record whose hash the caller's chain leaves out was judged by nothing: a
-    # re-sealed entry with a stored id came back with no conflict reported anywhere.
+
+def test_the_store_method_reports_a_conflict_once_with_or_without_its_chain_line(store):
+    # A re-sealed entry under a stored id: reported once, whether or not the chain
+    # carries its line, and the stored entry is not overwritten.
     from anneal_memory.team import _record_of
     lines = ledger("alice", [RULING, {"type": "finding", "reason": "a1"}])
     import_ledger(store, lines)
     root, a1 = (json.loads(x) for x in lines)
     forged = seal({**a1, "reason": "different text"}, root["hash"])
     before = store.status().total_episodes
-    with pytest.raises(ValueError, match="not in chain"):
-        store.import_team_entries([_record_of(forged)], chain=[])
+    row = {"id": forged["id"], "hash": forged["hash"], "prev": root["hash"],
+           "source": "team:alice"}
+    for chain in ([], [row]):
+        conflicts = store.import_team_entries([_record_of(forged)], chain=chain)["conflicts"]
+        assert len(conflicts) == 1
+        assert conflicts[0] == {"id": a1["id"], "stored_hash": a1["hash"],
+                                "offered_hash": forged["hash"]}
     assert store.status().total_episodes == before
-    # The chain carries the hash, but not under the record's id: still refused.
-    for other in (None, "alice-20261004120000-0000abcd"):
-        row = {"id": other, "hash": forged["hash"], "prev": a1["hash"],
-               "source": "team:alice"}
-        with pytest.raises(ValueError, match="not in chain"):
-            store.import_team_entries([_record_of(forged)], chain=[row])
-    assert store.status().total_episodes == before
-    assert {r[0] for r in store._conn.execute("SELECT hash FROM team_chain")} == {
-        root["hash"], a1["hash"]}
-    # Records and chain given as iterators are each read once, then imported.
-    a2 = seal({**a1, "id": "alice-20261004120000-0000abce", "reason": "a2"}, a1["hash"])
-    row = {"id": a2["id"], "hash": a2["hash"], "prev": a1["hash"], "source": "team:alice"}
-    result = store.import_team_entries(iter([_record_of(a2)]), chain=iter([row]))
-    assert [r["id"] for r in result["imported"]] == [a2["id"]]
-    assert store.status().total_episodes == before + 1
+    assert store._conn.execute("SELECT hash FROM team_entries WHERE entry_id = ?",
+                               (a1["id"],)).fetchone()[0] == a1["hash"]

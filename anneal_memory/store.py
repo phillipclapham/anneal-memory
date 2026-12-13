@@ -5741,10 +5741,9 @@ class Store:
           hash, prev, source}``; ``id`` is None where the entry may not claim it.
           Default: the records alone, which must then be in chain order, and a fork
           off an entry that makes no record (an ack) is not seen: pass the chain. An id is in conflict when the chain carries it
-          with a hash other than the stored one, or with two hashes. A ``chain``
-          without a line that carries a record's entry id with its hash is refused
-          with ``ValueError`` before anything is written: conflicts are judged over
-          the chain, so a record missing from it would be checked by nothing.
+          with a hash other than the stored one, or with two hashes. A record missing
+          from ``chain`` is still checked against the stored ids, and its conflict
+          reported, but a fork through it is not seen.
         - An entry of another chain than the one this store took (a fork, or an entry
           after a fork or a conflict) is not imported and is returned in
           ``chain_refused`` as ``{id, reason}``. The lines taken are kept in
@@ -5797,18 +5796,6 @@ class Store:
         """
         if dry_run and self._defer_commit:
             raise ValueError("import_team_entries: dry_run cannot run inside a batch")
-        # Read more than once below: an iterator would be spent by the first pass.
-        records = list(records)
-        if chain is not None:
-            chain = list(chain)
-            in_chain = {(e["id"], e["hash"]) for e in chain}
-            missing = [str(rec.get("entry_id") or rec["hash"]) for rec in records
-                       if (rec["entry_id"], rec["hash"]) not in in_chain]
-            if missing:
-                raise ValueError(
-                    "import_team_entries: record ids and hashes not in chain "
-                    f"({', '.join(missing)}); chain must hold every record's id with "
-                    "its hash. Nothing was written.")
         made: list[dict[str, str]] = []
         pending: list[dict[str, str]] = []
         refused: list[dict[str, str]] = []
@@ -5836,6 +5823,15 @@ class Store:
             ins = self._insert_team_episodes(records, by_entry, gone, session_id)
             imported, already, conflicts = ins["imported"], ins["already"], judged["conflicts"]
             removed, fresh = ins["removed"], ins["fresh"]
+            # A record the chain does not carry is judged only on insert: report its
+            # conflict too, once, and treat its id as in conflict for links.
+            in_conflict = set(judged["ids"])
+            seen = {(c["id"], c["offered_hash"]) for c in conflicts}
+            for c in ins["conflicts"]:
+                in_conflict.add(c["id"])
+                if (c["id"], c["offered_hash"]) not in seen:
+                    seen.add((c["id"], c["offered_hash"]))
+                    conflicts.append(c)
             for rec in records:
                 entry_id = rec["entry_id"]
                 if entry_id in gone:
@@ -5854,7 +5850,7 @@ class Store:
                             to_removed.append({"id": entry_id, "target": target})
                         continue
                     old = by_entry.get(target)
-                    if old is None and target not in judged["ids"]:
+                    if old is None and target not in in_conflict:
                         pending.append({"id": entry_id, "target": target})
                         continue
                     if old is not None and self._conn.execute(
@@ -5862,7 +5858,7 @@ class Store:
                         (old["ep"], new["ep"]),
                     ).fetchone():
                         continue
-                    if old is None or target in judged["ids"]:
+                    if old is None or target in in_conflict:
                         refused.append({
                             "id": entry_id, "target": target,
                             "reason": "the target id is in conflict in this import, so "

@@ -1478,12 +1478,16 @@ def test_a_source_that_is_no_handle_never_enters_the_chain_table(store):
     assert [r[0] for r in store._conn.execute("SELECT source FROM team_chain")] == ["team:"]
 
 
-def test_a_link_refused_for_a_clash_says_when_it_is_judged_again(store):
+def test_a_link_refused_for_a_clash_says_when_it_is_judged_again(store, tmp_path):
     # Day-close review 1212, finding 1: the refusal said the link is never tried again,
     # and the import of the settled ledger made it (as a new store would).
     first, other = ledger("alice", [RULING]), ledger("alice", [{**RULING, "words": "other"}])
     target = json.loads(first[0])["id"]
     bob = ledger("bob", [{"type": "retire", "reason": "gone", "supersedes": [target]}])
     [refused] = import_ledger(store, first + other + bob, link_authority=["bob"]).links_refused
-    assert "judged again when an import brings one in" in refused["reason"]
+    assert "judged again by an import that brings one in together with this entry" in refused["reason"]
+    with Store(tmp_path / "alone.db") as alone:
+        import_ledger(alone, first + other + bob, link_authority=["bob"])
+        import_ledger(alone, first, link_authority=["bob"])
+        assert not import_ledger(alone, first + bob, link_authority=["bob"]).links_made
     assert len(import_ledger(store, first + bob, link_authority=["bob"]).links_made) == 1

@@ -287,6 +287,7 @@ def test_the_printed_own_session_cancel_runs_and_ends_the_callers_gated_wrap(tmp
     # path with list2cmdline (bare backslashes), which a POSIX split eats (Windows CI
     # on 457febb: `...ion_c0\m.db` came back as `...ion_c0m.db`).
     argv = shlex.split(printed.replace("<that token>", "a" * 32), posix=os.name != "nt")
+    argv = [a.strip('"') for a in argv]  # a non-POSIX split keeps the quotes of a quoted path
     assert argv[:3] == ["anneal-memory", "--db", str(db.resolve())]
     assert argv[3:] == ["wrap-cancel", "--wrap-token", "a" * 32], printed
     cmd_wrap_cancel(Namespace(db=argv[2], project_name=None, json=False,
@@ -314,3 +315,7 @@ def test_partial_state_recovery_names_the_store_it_inspected(tmp_path, capsys):
         out = capsys.readouterr()
         said = out.err + (json.loads(out.out)["recovery"] if as_json else "")
         assert f"`anneal-memory --db {_shell_arg(str(db.resolve()))} wrap-cancel --partial`" in said
+        # The shared exception text printed beside it cannot know the path: it says to name it.
+        shown = out.err + out.out
+        assert shown.count("`anneal-memory wrap-cancel --partial`, with --db naming this store") == \
+            shown.count("`anneal-memory wrap-cancel --partial`") == 1

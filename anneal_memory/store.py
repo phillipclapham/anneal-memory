@@ -712,7 +712,8 @@ _WRAP_FINISH_PATHS = (
 )
 _WRAP_CANCEL_PATHS = (
     "cancel it (MCP: the `wrap_cancel` tool · CLI: "
-    "`anneal-memory wrap-cancel` · Python: `store.wrap_cancelled()`)"
+    "`anneal-memory wrap-cancel`, with --db naming this store · Python: "
+    "`store.wrap_cancelled()`)"
 )
 # Partial (corrupt) state is cleared by the partial-only compare-and-swap, never a
 # plain cancel: a peer may clear it and start a healthy wrap before the retry, and
@@ -720,7 +721,7 @@ _WRAP_CANCEL_PATHS = (
 # token, so a surviving token the transports cannot accept is no obstacle.
 _WRAP_PARTIAL_CANCEL_PATHS = (
     "clear the partial state (MCP: `wrap_cancel` with partial=true · CLI: "
-    "`anneal-memory wrap-cancel --partial` · Python: "
+    "`anneal-memory wrap-cancel --partial`, with --db naming this store · Python: "
     "`store.wrap_cancelled(expect_partial=True)`), which refuses if a healthy "
     "wrap has replaced it"
 )
@@ -5849,8 +5850,10 @@ class Store:
                             "reason": "the target id is in conflict in this import, so "
                                       "which entry the link means is not known; "
                                       + ("this store holds no entry under that id, so "
-                                         "the link is judged again when an import "
-                                         "brings one in" if old is None else
+                                         "the link is judged again by an import "
+                                         "that brings one in together with this "
+                                         "entry, not by one that brings it in "
+                                         "alone" if old is None else
                                          "it is not tried again, so once the conflict "
                                          "is settled record a new entry that "
                                          "supersedes the target"),

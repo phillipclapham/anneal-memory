@@ -1496,45 +1496,56 @@ def test_a_link_refused_for_a_clash_says_when_it_is_judged_again(store, tmp_path
 
 
 
-def test_the_store_method_reports_a_conflict_once_with_or_without_its_chain_line(store):
-    # A re-sealed entry under a stored id: reported once, whether or not the chain
-    # carries its line, and the stored entry is not overwritten.
-    from anneal_memory.team import _record_of
+def test_the_store_method_reports_a_conflict_once_however_often_its_line_is_given(store):
+    # A re-sealed entry under a stored id; the stored entry is not overwritten.
     lines = ledger("alice", [RULING, {"type": "finding", "reason": "a1"}])
     import_ledger(store, lines)
     root, a1 = (json.loads(x) for x in lines)
     forged = seal({**a1, "reason": "different text"}, root["hash"])
     before = store.status().total_episodes
-    row = {"id": forged["id"], "hash": forged["hash"], "prev": root["hash"],
-           "source": "team:alice"}
-    for chain in ([], [row], [row, row]):
-        conflicts = store.import_team_entries([_record_of(forged)], chain=chain)["conflicts"]
-        assert len(conflicts) == 1
-        assert conflicts[0] == {"id": a1["id"], "stored_hash": a1["hash"],
-                                "offered_hash": forged["hash"]}
+    for n in (1, 2):
+        out = store.import_team_entries(_records([json.dumps(forged)]), chain=[_line(forged)] * n)
+        assert out["conflicts"] == [{"id": a1["id"], "stored_hash": a1["hash"],
+                                     "offered_hash": forged["hash"]}]
     assert store.status().total_episodes == before
     assert store._conn.execute("SELECT hash FROM team_entries WHERE entry_id = ?",
                                (a1["id"],)).fetchone()[0] == a1["hash"]
 
 
-@pytest.mark.parametrize("given", [(), (0,), (1,), (2,), (0, 1), (1, 2), (0, 2)])
-def test_nothing_after_a_conflict_is_imported_whatever_the_chain_leaves_out(store, given):
-    # Codex 1213: with the conflicting parent's line left out of chain, its retire child
-    # was imported and hid another ruling.
+def _line(e):
+    return {"id": e["id"], "hash": e["hash"], "prev": e["prev"], "source": "team:alice"}
+
+
+def test_a_chain_that_lacks_a_record_or_is_out_of_order_is_refused_before_any_write(store):
+    # Codex 1213: a conflicting parent's line left out of chain, or given after its retire
+    # child, let the child in, and it hid another ruling.
     import_ledger(store, ledger("alice", [RULING, {"type": "finding", "reason": "a1", "id": _id(5)}]))
-    offered = [json.loads(x) for x in ledger("alice", [
+    parent, mid, kid = offered = [json.loads(x) for x in ledger("alice", [
         {"type": "finding", "reason": "other", "id": _id(5)},
         {"type": "finding", "reason": "mid", "id": _id(6)}, _retire(7)])]
-    out = store.import_team_entries(
-        _records([json.dumps(e) for e in offered]),
-        chain=[{"id": offered[i]["id"], "hash": offered[i]["hash"], "prev": offered[i]["prev"],
-                "source": "team:alice"} for i in given])
-    assert [c["id"] for c in out["conflicts"]] == [_id(5)]
-    assert [c["id"] for c in out["chain_refused"]] == [_id(6), _id(7)]
-    assert out["imported"] == [] and out["links_made"] == [] and _ruling_shows(store)
+    records = _records([json.dumps(e) for e in offered])
+    changes = store._conn.total_changes
+    other_id = {**_line(parent), "id": None}  # the hash alone is not the record's line
+    for chain in ([], [mid, kid], [parent, kid], [parent, mid], [mid, kid, parent], [mid, parent, kid]):
+        with pytest.raises(ValueError, match="Nothing was written"):
+            store.import_team_entries(records, chain=[_line(e) for e in chain])
+    with pytest.raises(ValueError, match="Nothing was written"):
+        store.import_team_entries(records, chain=[other_id, _line(mid), _line(kid)])
+    with pytest.raises(ValueError, match="chain order"):
+        store.import_team_entries(records[::-1])
+    assert store._conn.total_changes == changes
+    for chain in (None, [_line(e) for e in offered], [_line(e) for e in (*offered, parent)]):
+        out = store.import_team_entries(records, chain=chain)
+        assert [c["id"] for c in out["conflicts"]] == [_id(5)]
+        assert [c["id"] for c in out["chain_refused"]] == [_id(6), _id(7)]
+        assert out["imported"] == [] and out["links_made"] == [] and _ruling_shows(store)
 
 
 def test_the_store_method_takes_one_shot_iterators(store):
     # Codex 1213: a map() of records was spent building the chain; the call committed
     # the chain line, imported nothing and reported nothing.
-    assert len(store.import_team_entries(iter(_records(ledger("alice", [RULING]))))["imported"]) == 1
+    [e] = (json.loads(x) for x in ledger("alice", [RULING]))
+    out = store.import_team_entries(iter(_records([json.dumps(e)])), chain=iter([_line(e)]))
+    assert len(out["imported"]) == 1
+    [e] = (json.loads(x) for x in ledger("bob", [{**RULING, "id": "bob-20261004120000-00000001"}]))
+    assert len(store.import_team_entries(iter(_records([json.dumps(e)])))["imported"]) == 1

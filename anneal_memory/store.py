@@ -711,10 +711,9 @@ _WRAP_FINISH_PATHS = (
     "`anneal-memory save-continuity` · Python: `validated_save_continuity()`)"
 )
 # The cancel names the wrap by its token: a tokenless one ends whatever wrap is open
-# when it runs, which may have replaced the one that raised.
+# when it runs, and a token looked up later may be that of the wrap that replaced it.
 _WRAP_CANCEL_PATHS = (
-    "cancel it by its token, which its prepare returned and "
-    "`anneal-memory --db <this store> wrap-status` prints (MCP: the `wrap_cancel` tool "
+    "cancel it with the token its prepare returned (MCP: the `wrap_cancel` tool "
     "with wrap_token · CLI: `anneal-memory --db <this store> wrap-cancel --wrap-token "
     "<that token>` · Python: `store.wrap_cancelled(expect_token=<that token>)`)"
 )
@@ -872,7 +871,10 @@ class WrapInProgressError(AnnealMemoryError):
         return (
             f"a wrap is already in progress{when}. Either "
             f"{_WRAP_FINISH_PATHS}, or {_WRAP_CANCEL_PATHS}, "
-            "before starting a new wrap. If it was prepared under the consolidate "
+            "before starting a new wrap. Without that token, "
+            "`anneal-memory --db <this store> wrap-status` shows the wrap open when it "
+            "runs and its token; another may have replaced this one, so check its start "
+            "time before you cancel it. If it was prepared under the consolidate "
             "gate, or opened with a token its preparer holds, it is the preparer's "
             "or the operator's to end, and a plain cancel of it is refused."
         )
@@ -5521,35 +5523,32 @@ class Store:
                 "superseded": superseded}
 
     @staticmethod
-    def _chain_with_records(
-        chain: list[dict[str, Any]], records: list[dict[str, Any]],
+    def _checked_chain(
+        chain: list[dict[str, Any]] | None, records: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        """``chain`` with the line of each record it leaves out, every line after its
-        predecessor: :meth:`_judge_chain` refuses what follows a refused line only
-        when it has met that line first."""
+        """``chain``, or the records' own lines without one. Raises where
+        :meth:`_judge_chain`, one pass in order, would accept a line before it met the
+        refused one above it: a record with no line, or a line before its predecessor."""
+        own = [{"id": rec["entry_id"], "hash": rec["hash"],
+                "prev": (rec["metadata"].get("team") or {}).get("prev"),
+                "source": rec["source"]} for rec in records]
+        if chain is None:
+            chain = own
         given = {(e["id"], e["hash"]) for e in chain}
-        missing = [{"id": rec["entry_id"], "hash": rec["hash"],
-                    "prev": (rec["metadata"].get("team") or {}).get("prev"),
-                    "source": rec["source"]}
-                   for rec in records if (rec["entry_id"], rec["hash"]) not in given]
-        if not chain or not missing:
-            return chain or missing
-        todo: dict[str, list[dict[str, Any]]] = {}
-        for e in missing:
-            todo.setdefault(e["hash"], []).append(e)
-        out: list[dict[str, Any]] = []
-        for e in [*chain, *missing]:
-            own = (e["id"], e["hash"]) in given
-            above: list[dict[str, Any]] = []
-            h = e["prev"] if own else e["hash"]
-            while h in todo:
-                lines = todo.pop(h)
-                above.extend(reversed(lines))
-                h = lines[0]["prev"]
-            out.extend(reversed(above))
-            if own:
-                out.append(e)
-        return out
+        bad = [str(e["id"]) for e in own if (e["id"], e["hash"]) not in given]
+        if bad:
+            raise ValueError(
+                "import_team_entries: chain has no line with the id and hash of "
+                f"{', '.join(bad)}; it must hold every record's line. Nothing was written.")
+        hashes = {e["hash"] for e in chain}
+        met: set[str] = set()
+        for e in chain:
+            if e["prev"] in hashes and e["prev"] not in met:
+                raise ValueError(
+                    f"import_team_entries: {e['id'] or e['hash']} comes before the entry it "
+                    "follows; give the entries in chain order. Nothing was written.")
+            met.add(e["hash"])
+        return chain
 
     def _judge_chain(
         self, chain: list[dict[str, Any]], by_entry: dict[str, dict[str, Any]],
@@ -5753,12 +5752,12 @@ class Store:
 
     def import_team_entries(
         self,
-        records: list[dict[str, Any]],
+        records: Iterable[dict[str, Any]],
         *,
         dry_run: bool = False,
         link_authority: tuple[str, ...] = (),
         call_owners: tuple[str, ...] = (),
-        chain: list[dict[str, Any]] | None = None,
+        chain: Iterable[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Import verified team-ledger entries as episodes, idempotently, in ONE
         write transaction (so two concurrent imports cannot both insert an entry).
@@ -5778,9 +5777,9 @@ class Store:
           Default: the records alone, which must then be in chain order, and a fork
           off an entry that makes no record (an ack) is not seen: pass the chain. An
           id is in conflict when the chain carries it with a hash other than the
-          stored one, or with two hashes. The line of a record missing from ``chain``
-          is taken from the record itself and judged with the rest; a missing line
-          that has no record is not seen.
+          stored one, or with two hashes. A ``chain`` without a line for each record
+          (its id with its hash), or with a line before its predecessor, is refused
+          with ``ValueError`` before anything is written.
         - An entry of another chain than the one this store took (a fork, or an entry
           after a fork or a conflict) is not imported and is returned in
           ``chain_refused`` as ``{id, reason}``. The lines taken are kept in
@@ -5835,7 +5834,7 @@ class Store:
             raise ValueError("import_team_entries: dry_run cannot run inside a batch")
         # Read more than once below: an iterator would be spent by the first pass.
         records = list(records)
-        chain = self._chain_with_records(list(chain or ()), records)
+        chain = self._checked_chain(None if chain is None else list(chain), records)
         made: list[dict[str, str]] = []
         pending: list[dict[str, str]] = []
         refused: list[dict[str, str]] = []

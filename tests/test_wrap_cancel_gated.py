@@ -377,3 +377,107 @@ def test_a_mistyped_token_on_your_own_gated_wrap_is_told_it_does_not_match(
         assert text.startswith("Refused: the token given does not match the wrap in "
                                "progress, which was prepared under your own session."), text
         assert "different wrap" not in text
+
+
+@pytest.mark.parametrize("kind, session, force, which", [
+    ("bound", "holder", False, "which was opened with a token its preparer holds."),
+    ("bound", "holder", True, "which was opened with a token its preparer holds."),
+    ("gated", "other", False, "which another session prepared under the consolidate gate."),
+    ("gated", "other", True, "which another session prepared under the consolidate gate."),
+])
+def test_a_mistyped_token_on_a_held_wrap_is_told_it_does_not_match(
+        tmp_path, capsys, kind, session, force, which):
+    """A caller who prepared with both session_id and its own token, then mistyped the
+    token, was told the open wrap was "NOT the one you named" (CLI and MCP): the wrap
+    never changed. Likewise for another session's gated wrap. Still no recipe."""
+    from argparse import Namespace
+
+    from anneal_memory.cli import cmd_wrap_cancel
+
+    db = tmp_path / "m.db"
+    store = Store(db)
+    e = store.record("x" * 90, "observation")
+    store.wrap_started(token="a" * 32, episode_ids=[e.id], gated_session_id="holder",
+                       token_bound=(kind == "bound"))
+    mistyped = "a" * 31 + "b"
+    said = Server(store)._tool_wrap_cancel(
+        {"wrap_token": mistyped, "session_id": session, "force": force})["content"][0]["text"]
+    lib = pytest.raises(Exception, store.wrap_cancelled, expect_token=mistyped,
+                        session_id=session, force=force)
+    store.close()
+    with pytest.raises(SystemExit):
+        cmd_wrap_cancel(Namespace(db=str(db), project_name=None, json=False,
+                                  wrap_token=mistyped, session_id=session, force=force))
+    for text in (said, capsys.readouterr().err):
+        assert text.startswith("Refused: the token given does not match the wrap in "
+                               "progress, " + which), text
+        assert "NOT the one you named" not in text and "wrap-token <" not in text, text
+    assert "different wrap" not in str(lib.value)
+    assert Store(db).load_wrap_snapshot()["token"] == "a" * 32  # nothing changed
+
+
+@pytest.mark.parametrize("opts", [{}, {"gated_session_id": "holder"}, {"token_bound": True},
+                                  {"gated_session_id": "holder", "token_bound": True}])
+def test_a_partial_wrap_in_progress_is_refused_as_partial_not_as_held(tmp_path, opts):
+    """With wrap_episode_ids cleared (the partial fixture's corruption), a second prepare
+    of a gated or bound wrap was told it was its preparer's to finish or cancel; a save
+    of it is refused, so that was a dead end. It names wrap-status and the partial-only
+    clear, never the healthy wrap's token recipe."""
+    from anneal_memory import WrapInProgressError, prepare_wrap
+
+    store = Store(tmp_path / "m.db")
+    e = store.record("first " + "x" * 90, "observation")
+    store.wrap_started(token="a" * 32, episode_ids=[e.id], **opts)
+    store._conn.execute("UPDATE metadata SET value='' WHERE key='wrap_episode_ids'")
+    store._conn.commit()
+    store.record("second " + "x" * 90, "observation")
+    with pytest.raises(WrapInProgressError) as lib:  # the library prepare path
+        prepare_wrap(store)
+    with pytest.raises(WrapInProgressError) as low:  # the store's own guard
+        store.wrap_started(token="1" * 32, episode_ids=[])
+    for exc in (lib.value, low.value, pickle.loads(pickle.dumps(lib.value))):
+        text = str(exc)
+        assert exc.held == "partial", text
+        assert "PARTIAL" in text and "wrap-status" in text, text
+        assert "wrap-cancel --partial" in text and "expect_partial=True" in text, text
+        assert "--wrap-token" not in text and "expect_token" not in text, text
+        assert "preparer's to finish" not in text, text
+    store.close()
+
+
+@pytest.mark.parametrize("raiser", ["prepare_wrap", "wrap_started"])
+def test_a_wrap_replaced_between_the_guards_reads_lends_it_no_kind(tmp_path, raiser):
+    """The unlocked guards read started_at, then gated, then bound, each on its own. A
+    peer that cancelled a bound wrap and opened a gated one between the gated and the
+    bound read made the refusal a plain wrap's, with its token recipe, though neither
+    wrap was plain. The reads now share one snapshot: the refusal is the bound wrap's."""
+    from anneal_memory import WrapInProgressError, prepare_wrap
+
+    db = tmp_path / "m.db"
+    peer = Store(db)
+    e = peer.record("first " + "x" * 90, "observation")
+    peer.wrap_started(token="b" * 32, episode_ids=[e.id], token_bound=True)
+    peer.record("second " + "x" * 90, "observation")
+    store = Store(db)
+    real, calls = store.wrap_bound_token, []
+    fire_on = 2 if raiser == "prepare_wrap" else 1  # prepare_wrap's first read observes
+
+    def replaced_meanwhile():
+        calls.append(1)
+        if len(calls) == fire_on:
+            peer.wrap_cancelled(expect_token="b" * 32)
+            peer.wrap_started(token="c" * 32, episode_ids=[e.id], gated_session_id="holder")
+        return real()
+
+    store.wrap_bound_token = replaced_meanwhile
+    with pytest.raises(WrapInProgressError) as exc:
+        if raiser == "prepare_wrap":
+            prepare_wrap(store)
+        else:
+            store.wrap_started(token="1" * 32, episode_ids=[])
+    assert len(calls) >= fire_on  # the peer did act between the reads
+    assert peer.wrap_gated_session() == "holder"
+    assert exc.value.held == "bound", str(exc.value)
+    assert "wrap-cancel --wrap-token" not in str(exc.value)
+    peer.close()
+    store.close()

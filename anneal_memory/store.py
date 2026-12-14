@@ -853,7 +853,9 @@ class WrapInProgressError(AnnealMemoryError):
     ``_WRAP_CANCEL_PATHS`` above) for a plain wrap. For a wrap prepared under
     the consolidate gate or opened with a token its preparer holds (``held``),
     it says only whose the wrap is to end, and no recipe, as the cancel
-    refusals of those wraps do. A deliberate
+    refusals of those wraps do. For a wrap in partial state (``held="partial"``,
+    whatever its kind) it names ``wrap-status`` and the partial-only clear, never
+    the healthy wrap's recipe. A deliberate
     "discard the in-progress wrap and restart compression" path passes
     ``allow_restart=True`` to :meth:`Store.wrap_started` — though
     :meth:`Store.wrap_cancelled` followed by a fresh ``prepare_wrap``
@@ -866,15 +868,27 @@ class WrapInProgressError(AnnealMemoryError):
 
     def __init__(self, started_at: str | None = None, held: str | None = None) -> None:
         self.started_at = started_at
-        # "gated" (prepared under the consolidate gate) or "bound" (opened with a
-        # token its preparer holds) when the raiser read it; None for a plain wrap,
-        # or when the raiser did not know.
+        # "partial" (its state is partial, checked first), "gated" (prepared under
+        # the consolidate gate) or "bound" (opened with a token its preparer holds)
+        # when the raiser read it; None for a plain wrap, or when the raiser did not
+        # know.
         self.held = held
         super().__init__(self._build_message(started_at, held))
 
     @staticmethod
     def _build_message(started_at: str | None, held: str | None = None) -> str:
         when = f" (started {started_at})" if started_at else ""
+        if held == "partial":
+            # Never the healthy wrap's recipe: a save of this wrap is refused, and a
+            # cancel by token meets the partial refusal. wrap-status diagnoses it and
+            # prints the partial-only recovery, which this names too.
+            return (
+                f"a wrap is already in progress{when}, but its state is PARTIAL — a "
+                "crash or a hand edit left it half-written, and it cannot be saved. "
+                "Nothing was changed. `anneal-memory --db <this store> wrap-status` "
+                f"diagnoses it; to recover, {_WRAP_PARTIAL_CANCEL_PATHS}, then start "
+                "a new wrap."
+            )
         if held:
             # No recipe, as in WrapCancelGatedError and WrapCancelBoundError: the
             # reader may be the caller those bounds exist to stop (Diogenes
@@ -1166,8 +1180,8 @@ class WrapOwnershipError(AnnealMemoryError):
         elif gated_session:
             super().__init__(
                 f"wrap_cancelled: caller claims wrap {expected!r} but the store "
-                f"holds {actual!r}, a different wrap prepared under the caller's "
-                f"own session {session_id!r}. Nothing was changed. Check "
+                f"holds {actual!r}, prepared under the caller's own session "
+                f"{session_id!r}; the token given does not match it. Nothing was changed. Check "
                 f"`wrap_status_snapshot()` for its start time; to end it, call wrap_cancelled("
                 f"expect_token={actual!r}, session_id={session_id!r}), which "
                 f"refuses if yet another wrap has replaced it. Do not call "
@@ -1177,8 +1191,9 @@ class WrapOwnershipError(AnnealMemoryError):
         else:
             super().__init__(
                 f"wrap_cancelled: caller claims wrap {expected!r} but the store "
-                f"holds {actual!r} — a different wrap (another session's, or one "
-                f"prepared since your token was issued); cancelling it would "
+                f"holds {actual!r}; the token given does not match it, and it may "
+                f"be another session's wrap, or one prepared since your token was "
+                f"issued; cancelling it would "
                 f"destroy its compression. Nothing was "
                 f"changed. Check `wrap_status_snapshot()` for its start time; if "
                 f"it really is abandoned, call wrap_cancelled(expect_token={actual!r}), which "
@@ -7957,10 +7972,9 @@ class Store:
             if idempotency is not None:
                 self._wrap_started_idempotency(idempotency)
             if not allow_restart:
-                existing_started = self._get_metadata("wrap_started_at")
+                existing_started, held = self._open_wrap_state("wrap_started")
                 if existing_started:
-                    raise WrapInProgressError(
-                        started_at=existing_started, held=self._open_wrap_held())
+                    raise WrapInProgressError(started_at=existing_started, held=held)
 
             # AM-PREPARE-GUARD (0.4.2): single-writer refusal at the true
             # write-point. BEGIN IMMEDIATE takes the write lock BEFORE the
@@ -7989,10 +8003,9 @@ class Store:
             if idempotency is not None:
                 self._wrap_started_idempotency(idempotency)
             if not allow_restart:
-                existing_started = self._get_metadata("wrap_started_at")
+                existing_started, held = self._open_wrap_state("wrap_started")
                 if existing_started:
-                    raise WrapInProgressError(
-                        started_at=existing_started, held=self._open_wrap_held())
+                    raise WrapInProgressError(started_at=existing_started, held=held)
             # A token names one wrap. The save checks the reply's token against the
             # open wrap's, so a token reused for a later wrap would let a reply
             # written for the earlier one commit against it, marking episodes it
@@ -8648,14 +8661,29 @@ class Store:
             bound = self.wrap_bound_token()
         return WrapStatusSnapshot(started_at, snapshot, partial_error, gated, bound)
 
-    def _open_wrap_held(self) -> str | None:
-        """``"gated"`` or ``"bound"`` for the wrap in progress (see
-        :class:`WrapInProgressError`), else ``None``."""
-        if self.wrap_gated_session():
-            return "gated"
-        if self.wrap_bound_token():
-            return "bound"
-        return None
+    def _open_wrap_state(
+        self, operation: StoreOperation = "get_wrap_started_at",
+    ) -> tuple[str | None, str | None]:
+        """``(started_at, held)`` for the wrap in progress, read in one snapshot:
+        ``held`` is ``"partial"`` when its state is partial (:meth:`load_wrap_snapshot`
+        refuses it), else ``"gated"`` or ``"bound"`` (see :class:`WrapInProgressError`),
+        else ``None``. One snapshot, so a wrap replaced between the reads cannot lend
+        its kind to another's refusal. Inside a caller's transaction it reads that."""
+        with self._db_boundary(operation), self._read_snapshot():
+            started = self._get_metadata("wrap_started_at") or None
+            if not started:
+                return None, None
+            try:
+                self.load_wrap_snapshot()
+            except StoreDatabaseError:
+                raise
+            except StoreError:
+                return started, "partial"
+            if self.wrap_gated_session():
+                return started, "gated"
+            if self.wrap_bound_token():
+                return started, "bound"
+            return started, None
 
     def wrap_bound_token(self) -> str | None:
         """The token of the wrap in progress when it was opened with a

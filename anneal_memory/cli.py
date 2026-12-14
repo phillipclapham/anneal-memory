@@ -1617,8 +1617,8 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                 # A re-run without --wrap-token would hit WrapCancelBoundError, so no
                 # override is offered, and no recipe.
                 print(
-                    "Refused: the wrap in progress is NOT the one you named, and it "
-                    "was opened with a token its preparer holds. Cancelling it "
+                    "Refused: the token given does not match the wrap in progress, "
+                    "which was opened with a token its preparer holds. Cancelling it "
                     "discards that caller's compression, which is the operator's "
                     "decision. "
                     + ("--force is ignored while --wrap-token is given. " if exc.force else "")
@@ -1628,8 +1628,8 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                 )
             elif exc.gated_session and exc.gated_session != exc.session_id and exc.force:
                 print(
-                    "Refused: the wrap in progress is NOT the one you named, and "
-                    "another session prepared it under the consolidate gate. "
+                    "Refused: the token given does not match the wrap in progress, "
+                    "which another session prepared under the consolidate gate. "
                     "--force is ignored while --wrap-token is given, so nothing "
                     "was changed.",
                     file=sys.stderr,
@@ -1638,8 +1638,8 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                 # Parity with the MCP handler: a re-run without --wrap-token would
                 # hit the gated refusal, so it is not offered, and no recipe.
                 print(
-                    "Refused: the wrap in progress is NOT the one you named, and "
-                    "another session prepared it under the consolidate gate. "
+                    "Refused: the token given does not match the wrap in progress, "
+                    "which another session prepared under the consolidate gate. "
                     "Cancelling it discards that session's compression, which is "
                     "the operator's decision. Nothing was changed. Run "
                     f"`anneal-memory --db {_db_arg(store)} wrap-status` to see when it started.",

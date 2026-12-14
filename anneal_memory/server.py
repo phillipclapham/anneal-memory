@@ -1358,8 +1358,8 @@ class Server:
                 # A call without wrap_token would hit WrapCancelBoundError, so no
                 # override is offered, and no recipe.
                 return _tool_result(
-                    "Refused: the wrap in progress is NOT the one you named, and it "
-                    "was opened with a token its preparer holds. Cancelling it "
+                    "Refused: the token given does not match the wrap in progress, "
+                    "which was opened with a token its preparer holds. Cancelling it "
                     "discards that caller's compression, which is the operator's "
                     "decision. "
                     + ("force is ignored while wrap_token is given. " if exc.force else "")
@@ -1368,8 +1368,8 @@ class Server:
                 )
             if exc.gated_session and exc.gated_session != session_id and exc.force:
                 return _tool_result(
-                    "Refused: the wrap in progress is NOT the one you named, and "
-                    "another session prepared it under the consolidate gate. force "
+                    "Refused: the token given does not match the wrap in progress, "
+                    "which another session prepared under the consolidate gate. force "
                     "is ignored while wrap_token is given, so nothing was changed.",
                     is_error=True,
                 )
@@ -1377,8 +1377,8 @@ class Server:
                 # The override below would hit WrapCancelGatedError, so it is not
                 # offered; and, as there, no recipe (Diogenes 10-03, edd780d2e03e).
                 return _tool_result(
-                    "Refused: the wrap in progress is NOT the one you named, and "
-                    "another session prepared it under the consolidate gate. "
+                    "Refused: the token given does not match the wrap in progress, "
+                    "which another session prepared under the consolidate gate. "
                     "Cancelling it discards that session's compression, which is "
                     "the operator's decision. Nothing was changed. Call `status` "
                     "to see when that wrap started.",

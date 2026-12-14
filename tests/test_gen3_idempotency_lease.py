@@ -73,8 +73,15 @@ def test_t4_an_idempotency_key_reused_for_another_request_is_refused(tmp_path):
     # later wrap-in-progress check, prepare_wrap's own and wrap_started's.
     with mock.patch.object(Store, "_idempotency_replay", side_effect=[(False, None), (True, row[0])]):
         assert prepare_wrap(s, idempotency_key="prep-1")["wrap_token"] == p["wrap_token"]
+    # prepare_wrap's own read (the first) sees no wrap; wrap_started's guards read for real.
+    real_state, reads = Store._open_wrap_state, []
+
+    def first_read_idle(self, *args):
+        reads.append(1)
+        return (None, None) if len(reads) == 1 else real_state(self, *args)
+
     with mock.patch.object(Store, "_idempotency_replay", return_value=(False, None)), \
-            mock.patch.object(Store, "get_wrap_started_at", return_value=None):
+            mock.patch.object(Store, "_open_wrap_state", first_read_idle):
         assert prepare_wrap(s, idempotency_key="prep-1")["wrap_token"] == p["wrap_token"]
     saved = validated_save_continuity(
         s, _TEXT, wrap_token=p["wrap_token"], idempotency_key="save-1")

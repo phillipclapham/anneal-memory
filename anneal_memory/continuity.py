@@ -519,7 +519,8 @@ def prepare_wrap(
 
     # Real episodes to compress AND a wrap already in progress = a clobber. The consolidate
     # is single-writer by design; refuse structurally so every adapter inherits it.
-    started = store.get_wrap_started_at()
+    # One read snapshot, so the refusal's kind is that of the wrap whose start it names.
+    started, held = store._open_wrap_state()
     if started:
         if idempotency_key is not None:
             # A keyed retry whose first call opened the wrap after the early check
@@ -527,7 +528,7 @@ def prepare_wrap(
             replayed, stored = store._idempotency_replay(idempotency_key, idem_hash, "wrap_started")
             if replayed:
                 return _replay_prepare(store, stored, max_chars=limit, tz=zone)
-        raise WrapInProgressError(started_at=started, held=store._open_wrap_held())
+        raise WrapInProgressError(started_at=started, held=held)
 
     # All reads and the prompt build happen BEFORE wrap_started(): if any of them raises,
     # the store is left with no stale wrap-in-progress flag.

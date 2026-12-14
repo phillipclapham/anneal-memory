@@ -355,3 +355,25 @@ def test_a_held_wrap_in_progress_refusal_carries_no_token_cancel_recipe(tmp_path
                 assert not any(r in text for r in recipe), text
         store.close()
 
+
+def test_a_mistyped_token_on_your_own_gated_wrap_is_told_it_does_not_match(
+        tmp_path, capsys):
+    """Diogenes 0b62cd855823 / 1b033f771870: a mistyped token on the caller's own gated
+    wrap was told the open wrap was "a different wrap" (CLI and MCP)."""
+    from argparse import Namespace
+
+    from anneal_memory.cli import cmd_wrap_cancel
+
+    db = tmp_path / "m.db"
+    store = Store(db)
+    _gated(store, "a" * 32)
+    said = Server(store)._tool_wrap_cancel(
+        {"wrap_token": "0" * 32, "session_id": "holder"})["content"][0]["text"]
+    store.close()
+    with pytest.raises(SystemExit):
+        cmd_wrap_cancel(Namespace(db=str(db), project_name=None, json=False,
+                                  wrap_token="0" * 32, session_id="holder"))
+    for text in (said, capsys.readouterr().err):
+        assert text.startswith("Refused: the token given does not match the wrap in "
+                               "progress, which was prepared under your own session."), text
+        assert "different wrap" not in text

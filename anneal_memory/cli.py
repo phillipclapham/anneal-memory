@@ -1663,8 +1663,8 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                 )
                 if exc.gated_session:
                     print(
-                        "Refused: the wrap in progress is NOT the one you named; it "
-                        "is a different wrap prepared under your own session. "
+                        "Refused: the token given does not match the wrap in "
+                        "progress, which was prepared under your own session. "
                         "Nothing was changed. Another wrap may replace it before you "
                         "act. To end it, " + inspect + "`" + never,
                         file=sys.stderr,

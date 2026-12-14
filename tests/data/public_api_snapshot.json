@@ -6095,7 +6095,7 @@
    "bases": [
     "anneal_memory.store.AnnealMemoryError"
    ],
-   "init": "(started_at: 'str | None' = None) -> 'None'",
+   "init": "(started_at: 'str | None' = None, held: 'str | None' = None) -> 'None'",
    "kind": "class",
    "members": {},
    "module": "anneal_memory.store"

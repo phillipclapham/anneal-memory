@@ -850,7 +850,10 @@ class WrapInProgressError(AnnealMemoryError):
     ``save_continuity`` / ``wrap_cancel`` MCP tools and the
     ``save-continuity`` / ``wrap-cancel`` CLI subcommands — and the
     message this class raises names all three (``_WRAP_FINISH_PATHS``,
-    ``_WRAP_CANCEL_PATHS`` above). A deliberate
+    ``_WRAP_CANCEL_PATHS`` above) for a plain wrap. For a wrap prepared under
+    the consolidate gate or opened with a token its preparer holds (``held``),
+    it says only whose the wrap is to end, and no recipe, as the cancel
+    refusals of those wraps do. A deliberate
     "discard the in-progress wrap and restart compression" path passes
     ``allow_restart=True`` to :meth:`Store.wrap_started` — though
     :meth:`Store.wrap_cancelled` followed by a fresh ``prepare_wrap``
@@ -861,13 +864,30 @@ class WrapInProgressError(AnnealMemoryError):
     operator-facing messages. Pickle-safe via ``__reduce__``.
     """
 
-    def __init__(self, started_at: str | None = None) -> None:
+    def __init__(self, started_at: str | None = None, held: str | None = None) -> None:
         self.started_at = started_at
-        super().__init__(self._build_message(started_at))
+        # "gated" (prepared under the consolidate gate) or "bound" (opened with a
+        # token its preparer holds) when the raiser read it; None for a plain wrap,
+        # or when the raiser did not know.
+        self.held = held
+        super().__init__(self._build_message(started_at, held))
 
     @staticmethod
-    def _build_message(started_at: str | None) -> str:
+    def _build_message(started_at: str | None, held: str | None = None) -> str:
         when = f" (started {started_at})" if started_at else ""
+        if held:
+            # No recipe, as in WrapCancelGatedError and WrapCancelBoundError: the
+            # reader may be the caller those bounds exist to stop (Diogenes
+            # b368b17b15aa: the token-lookup recipe ended a gated wrap).
+            how = (
+                "was prepared under the consolidate gate"
+                if held == "gated" else "was opened with a token its preparer holds"
+            )
+            return (
+                f"a wrap is already in progress{when}. It {how}, so it is its "
+                "preparer's to finish or cancel, or the operator's to end. Nothing "
+                "was changed. Start a new wrap once it has ended."
+            )
         return (
             f"a wrap is already in progress{when}. Either "
             f"{_WRAP_FINISH_PATHS}, or {_WRAP_CANCEL_PATHS}, "
@@ -879,13 +899,13 @@ class WrapInProgressError(AnnealMemoryError):
             "or the operator's to end, and a plain cancel of it is refused."
         )
 
-    def __reduce__(self) -> "tuple[type[WrapInProgressError], tuple[str | None]]":
-        # Reconstruct via the single positional arg so both ``str(e)``
-        # and ``.started_at`` survive a pickle round-trip. No
+    def __reduce__(self) -> "tuple[type[WrapInProgressError], tuple[str | None, str | None]]":
+        # Reconstruct via the positional args so ``str(e)``, ``.started_at``
+        # and ``.held`` survive a pickle round-trip. No
         # module-level reconstructor needed (cf. ``_reconstruct_store_error``)
         # because this class has no subclasses whose identity would need
         # disambiguating — ``self.__class__`` is always WrapInProgressError.
-        return (self.__class__, (self.started_at,))
+        return (self.__class__, (self.started_at, self.held))
 
 
 def _safe_unlink(path: Path) -> None:
@@ -7939,7 +7959,8 @@ class Store:
             if not allow_restart:
                 existing_started = self._get_metadata("wrap_started_at")
                 if existing_started:
-                    raise WrapInProgressError(started_at=existing_started)
+                    raise WrapInProgressError(
+                        started_at=existing_started, held=self._open_wrap_held())
 
             # AM-PREPARE-GUARD (0.4.2): single-writer refusal at the true
             # write-point. BEGIN IMMEDIATE takes the write lock BEFORE the
@@ -7970,7 +7991,8 @@ class Store:
             if not allow_restart:
                 existing_started = self._get_metadata("wrap_started_at")
                 if existing_started:
-                    raise WrapInProgressError(started_at=existing_started)
+                    raise WrapInProgressError(
+                        started_at=existing_started, held=self._open_wrap_held())
             # A token names one wrap. The save checks the reply's token against the
             # open wrap's, so a token reused for a later wrap would let a reply
             # written for the earlier one commit against it, marking episodes it
@@ -8625,6 +8647,15 @@ class Store:
             gated = self.wrap_gated_session()
             bound = self.wrap_bound_token()
         return WrapStatusSnapshot(started_at, snapshot, partial_error, gated, bound)
+
+    def _open_wrap_held(self) -> str | None:
+        """``"gated"`` or ``"bound"`` for the wrap in progress (see
+        :class:`WrapInProgressError`), else ``None``."""
+        if self.wrap_gated_session():
+            return "gated"
+        if self.wrap_bound_token():
+            return "bound"
+        return None
 
     def wrap_bound_token(self) -> str | None:
         """The token of the wrap in progress when it was opened with a

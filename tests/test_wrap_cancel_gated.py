@@ -114,7 +114,8 @@ def test_a_mismatch_refusal_never_offers_an_override_the_gate_refuses(tmp_path):
 
     with pytest.raises(WrapInProgressError) as wip:
         store.wrap_started(token="1" * 32, episode_ids=[])
-    assert "a plain cancel of it is refused" in str(wip.value)
+    # Diogenes b368b17b15aa: a gated wrap's refusal says whose it is, no recipe.
+    assert "operator's to end" in str(wip.value) and "wrap-status" not in str(wip.value)
     with pytest.raises(WrapCancelGatedError):  # true for the holder's own plain cancel too
         store.wrap_cancelled()
 
@@ -325,3 +326,32 @@ def test_partial_state_recovery_names_the_store_it_inspected(tmp_path, capsys):
         shown = out.err + out.out
         assert shown.count("`anneal-memory --db <this store> wrap-cancel --partial`") == 1
         assert "`anneal-memory wrap-cancel" not in shown
+
+
+def test_a_held_wrap_in_progress_refusal_carries_no_token_cancel_recipe(tmp_path):
+    """Diogenes b368b17b15aa: a second prepare was told to look the open wrap's token
+    up with wrap-status and cancel with it, which ends a gated or bound wrap (reproduced
+    on dcb8f5b). A plain wrap keeps that way out; a held one is told only whose it is."""
+    from anneal_memory import WrapInProgressError, prepare_wrap
+
+    recipe = ("wrap-status", "wrap-cancel", "expect_token", "wrap_token")
+    for kind, opts in (("plain", {}), ("gated", {"gated_session_id": "holder"}),
+                       ("bound", {"token_bound": True})):
+        store = Store(tmp_path / f"{kind}.db")
+        e = store.record("first " + "x" * 90, "observation")
+        store.wrap_started(token="a" * 32, episode_ids=[e.id], **opts)
+        store.record("second " + "x" * 90, "observation")
+        with pytest.raises(WrapInProgressError) as lib:  # the library prepare path
+            prepare_wrap(store)
+        with pytest.raises(WrapInProgressError) as low:  # the store's own guard
+            store.wrap_started(token="1" * 32, episode_ids=[])
+        for exc in (lib.value, low.value, pickle.loads(pickle.dumps(lib.value))):
+            text = str(exc)
+            if kind == "plain":
+                assert exc.held is None and all(r in text for r in recipe[:2]), text
+            else:
+                assert exc.held == kind, text
+                assert "preparer's to finish or cancel, or the operator's to end" in text
+                assert not any(r in text for r in recipe), text
+        store.close()
+

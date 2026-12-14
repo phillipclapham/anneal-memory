@@ -527,7 +527,7 @@ def prepare_wrap(
             replayed, stored = store._idempotency_replay(idempotency_key, idem_hash, "wrap_started")
             if replayed:
                 return _replay_prepare(store, stored, max_chars=limit, tz=zone)
-        raise WrapInProgressError(started_at=started)
+        raise WrapInProgressError(started_at=started, held=store._open_wrap_held())
 
     # All reads and the prompt build happen BEFORE wrap_started(): if any of them raises,
     # the store is left with no stale wrap-in-progress flag.

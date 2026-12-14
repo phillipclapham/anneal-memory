@@ -1489,7 +1489,9 @@ def test_a_link_refused_for_a_clash_says_when_it_is_judged_again(store, tmp_path
     with Store(tmp_path / "alone.db") as alone:
         import_ledger(alone, first + other + bob, link_authority=["bob"])
         import_ledger(alone, first, link_authority=["bob"])
+        assert not alone.supersession_links()
         assert not import_ledger(alone, first + bob, link_authority=["bob"]).links_made
+        assert not alone.supersession_links()
     assert len(import_ledger(store, first + bob, link_authority=["bob"]).links_made) == 1
 
 
@@ -1505,7 +1507,7 @@ def test_the_store_method_reports_a_conflict_once_with_or_without_its_chain_line
     before = store.status().total_episodes
     row = {"id": forged["id"], "hash": forged["hash"], "prev": root["hash"],
            "source": "team:alice"}
-    for chain in ([], [row]):
+    for chain in ([], [row], [row, row]):
         conflicts = store.import_team_entries([_record_of(forged)], chain=chain)["conflicts"]
         assert len(conflicts) == 1
         assert conflicts[0] == {"id": a1["id"], "stored_hash": a1["hash"],
@@ -1513,3 +1515,26 @@ def test_the_store_method_reports_a_conflict_once_with_or_without_its_chain_line
     assert store.status().total_episodes == before
     assert store._conn.execute("SELECT hash FROM team_entries WHERE entry_id = ?",
                                (a1["id"],)).fetchone()[0] == a1["hash"]
+
+
+@pytest.mark.parametrize("given", [(), (0,), (1,), (2,), (0, 1), (1, 2), (0, 2)])
+def test_nothing_after_a_conflict_is_imported_whatever_the_chain_leaves_out(store, given):
+    # Codex 1213: with the conflicting parent's line left out of chain, its retire child
+    # was imported and hid another ruling.
+    import_ledger(store, ledger("alice", [RULING, {"type": "finding", "reason": "a1", "id": _id(5)}]))
+    offered = [json.loads(x) for x in ledger("alice", [
+        {"type": "finding", "reason": "other", "id": _id(5)},
+        {"type": "finding", "reason": "mid", "id": _id(6)}, _retire(7)])]
+    out = store.import_team_entries(
+        _records([json.dumps(e) for e in offered]),
+        chain=[{"id": offered[i]["id"], "hash": offered[i]["hash"], "prev": offered[i]["prev"],
+                "source": "team:alice"} for i in given])
+    assert [c["id"] for c in out["conflicts"]] == [_id(5)]
+    assert [c["id"] for c in out["chain_refused"]] == [_id(6), _id(7)]
+    assert out["imported"] == [] and out["links_made"] == [] and _ruling_shows(store)
+
+
+def test_the_store_method_takes_one_shot_iterators(store):
+    # Codex 1213: a map() of records was spent building the chain; the call committed
+    # the chain line, imported nothing and reported nothing.
+    assert len(store.import_team_entries(iter(_records(ledger("alice", [RULING]))))["imported"]) == 1

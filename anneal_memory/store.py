@@ -710,10 +710,13 @@ _WRAP_FINISH_PATHS = (
     "finish it (MCP: the `save_continuity` tool · CLI: "
     "`anneal-memory save-continuity` · Python: `validated_save_continuity()`)"
 )
+# The cancel names the wrap by its token: a tokenless one ends whatever wrap is open
+# when it runs, which may have replaced the one that raised.
 _WRAP_CANCEL_PATHS = (
-    "cancel it (MCP: the `wrap_cancel` tool · CLI: "
-    "`anneal-memory wrap-cancel`, with --db naming this store · Python: "
-    "`store.wrap_cancelled()`)"
+    "cancel it by its token, which its prepare returned and "
+    "`anneal-memory --db <this store> wrap-status` prints (MCP: the `wrap_cancel` tool "
+    "with wrap_token · CLI: `anneal-memory --db <this store> wrap-cancel --wrap-token "
+    "<that token>` · Python: `store.wrap_cancelled(expect_token=<that token>)`)"
 )
 # Partial (corrupt) state is cleared by the partial-only compare-and-swap, never a
 # plain cancel: a peer may clear it and start a healthy wrap before the retry, and
@@ -721,7 +724,7 @@ _WRAP_CANCEL_PATHS = (
 # token, so a surviving token the transports cannot accept is no obstacle.
 _WRAP_PARTIAL_CANCEL_PATHS = (
     "clear the partial state (MCP: `wrap_cancel` with partial=true · CLI: "
-    "`anneal-memory wrap-cancel --partial`, with --db naming this store · Python: "
+    "`anneal-memory --db <this store> wrap-cancel --partial` · Python: "
     "`store.wrap_cancelled(expect_partial=True)`), which refuses if a healthy "
     "wrap has replaced it"
 )
@@ -5517,6 +5520,37 @@ class Store:
                 "replaced": replaced, "replaced_audit": replaced_audit,
                 "superseded": superseded}
 
+    @staticmethod
+    def _chain_with_records(
+        chain: list[dict[str, Any]], records: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """``chain`` with the line of each record it leaves out, every line after its
+        predecessor: :meth:`_judge_chain` refuses what follows a refused line only
+        when it has met that line first."""
+        given = {(e["id"], e["hash"]) for e in chain}
+        missing = [{"id": rec["entry_id"], "hash": rec["hash"],
+                    "prev": (rec["metadata"].get("team") or {}).get("prev"),
+                    "source": rec["source"]}
+                   for rec in records if (rec["entry_id"], rec["hash"]) not in given]
+        if not chain or not missing:
+            return chain or missing
+        todo: dict[str, list[dict[str, Any]]] = {}
+        for e in missing:
+            todo.setdefault(e["hash"], []).append(e)
+        out: list[dict[str, Any]] = []
+        for e in [*chain, *missing]:
+            own = (e["id"], e["hash"]) in given
+            above: list[dict[str, Any]] = []
+            h = e["prev"] if own else e["hash"]
+            while h in todo:
+                lines = todo.pop(h)
+                above.extend(reversed(lines))
+                h = lines[0]["prev"]
+            out.extend(reversed(above))
+            if own:
+                out.append(e)
+        return out
+
     def _judge_chain(
         self, chain: list[dict[str, Any]], by_entry: dict[str, dict[str, Any]],
         gone: dict[str, str],
@@ -5584,7 +5618,9 @@ class Store:
                 taken[e["hash"]] = e["prev"]
                 after.add((e["source"], e["prev"]))
         self._remember_chain(accepted)
-        return {"conflicts": conflicts, "ids": ids, "off": off}
+        # A line offered twice is one conflict.
+        once = {(c["id"], c["offered_hash"]): c for c in conflicts}
+        return {"conflicts": list(once.values()), "ids": ids, "off": off}
 
     @staticmethod
     def _team_held_fields(rec: dict[str, Any], ep_id: str) -> dict[str, Any]:
@@ -5740,10 +5776,11 @@ class Store:
           ones left out of ``records`` (acks, refused entries) included, as ``{id,
           hash, prev, source}``; ``id`` is None where the entry may not claim it.
           Default: the records alone, which must then be in chain order, and a fork
-          off an entry that makes no record (an ack) is not seen: pass the chain. An id is in conflict when the chain carries it
-          with a hash other than the stored one, or with two hashes. A record missing
-          from ``chain`` is still checked against the stored ids, and its conflict
-          reported, but a fork through it is not seen.
+          off an entry that makes no record (an ack) is not seen: pass the chain. An
+          id is in conflict when the chain carries it with a hash other than the
+          stored one, or with two hashes. The line of a record missing from ``chain``
+          is taken from the record itself and judged with the rest; a missing line
+          that has no record is not seen.
         - An entry of another chain than the one this store took (a fork, or an entry
           after a fork or a conflict) is not imported and is returned in
           ``chain_refused`` as ``{id, reason}``. The lines taken are kept in
@@ -5796,6 +5833,9 @@ class Store:
         """
         if dry_run and self._defer_commit:
             raise ValueError("import_team_entries: dry_run cannot run inside a batch")
+        # Read more than once below: an iterator would be spent by the first pass.
+        records = list(records)
+        chain = self._chain_with_records(list(chain or ()), records)
         made: list[dict[str, str]] = []
         pending: list[dict[str, str]] = []
         refused: list[dict[str, str]] = []
@@ -5807,10 +5847,6 @@ class Store:
                 self._conn.execute("BEGIN IMMEDIATE")
             session_id = self._current_session_id()
             by_entry, gone = self._team_held()
-            if chain is None:
-                chain = [{"id": rec["entry_id"], "hash": rec["hash"],
-                          "prev": (rec["metadata"].get("team") or {}).get("prev"),
-                          "source": rec["source"]} for rec in records]
             judged = self._judge_chain(chain, by_entry, gone)
             off = judged["off"]
             # Not repeated here: a conflict (its own list) and an entry stored now.
@@ -5823,15 +5859,6 @@ class Store:
             ins = self._insert_team_episodes(records, by_entry, gone, session_id)
             imported, already, conflicts = ins["imported"], ins["already"], judged["conflicts"]
             removed, fresh = ins["removed"], ins["fresh"]
-            # A record the chain does not carry is judged only on insert: report its
-            # conflict too, once, and treat its id as in conflict for links.
-            in_conflict = set(judged["ids"])
-            seen = {(c["id"], c["offered_hash"]) for c in conflicts}
-            for c in ins["conflicts"]:
-                in_conflict.add(c["id"])
-                if (c["id"], c["offered_hash"]) not in seen:
-                    seen.add((c["id"], c["offered_hash"]))
-                    conflicts.append(c)
             for rec in records:
                 entry_id = rec["entry_id"]
                 if entry_id in gone:
@@ -5850,7 +5877,7 @@ class Store:
                             to_removed.append({"id": entry_id, "target": target})
                         continue
                     old = by_entry.get(target)
-                    if old is None and target not in in_conflict:
+                    if old is None and target not in judged["ids"]:
                         pending.append({"id": entry_id, "target": target})
                         continue
                     if old is not None and self._conn.execute(
@@ -5858,7 +5885,7 @@ class Store:
                         (old["ep"], new["ep"]),
                     ).fetchone():
                         continue
-                    if old is None or target in in_conflict:
+                    if old is None or target in judged["ids"]:
                         refused.append({
                             "id": entry_id, "target": target,
                             "reason": "the target id is in conflict in this import, so "

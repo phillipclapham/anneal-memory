@@ -323,5 +323,5 @@ def test_partial_state_recovery_names_the_store_it_inspected(tmp_path, capsys):
         assert f"`anneal-memory --db {_shell_arg(str(db.resolve()))} wrap-cancel --partial`" in said
         # The shared exception text printed beside it cannot know the path: it says to name it.
         shown = out.err + out.out
-        assert shown.count("`anneal-memory wrap-cancel --partial`, with --db naming this store") == \
-            shown.count("`anneal-memory wrap-cancel --partial`") == 1
+        assert shown.count("`anneal-memory --db <this store> wrap-cancel --partial`") == 1
+        assert "`anneal-memory wrap-cancel" not in shown

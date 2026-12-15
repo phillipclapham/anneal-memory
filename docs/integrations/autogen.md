@@ -122,7 +122,8 @@ while True:
         messages=[{"role": "user", "content": step["user"]}]
     )
     text = reply if isinstance(reply, str) else reply.get("content", "")
-    result = validated_save_continuity(store, text, wrap_token=wrap["wrap_token"])
+    result = validated_save_continuity(store, text, wrap_token=wrap["wrap_token"],
+                                       prepare_id=wrap["prepare_id"])  # prepare_id: 4.2 or later
     if result["pending_count"] == 0:
         break
 

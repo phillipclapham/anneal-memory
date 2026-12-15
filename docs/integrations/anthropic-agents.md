@@ -58,7 +58,8 @@ async def on_session_stop(input_data, tool_use_id, context):
         # claude-agent-sdk query with no project settings loaded). It returns
         # the reply text.
         reply = await run_model_fresh(step["system"], step["user"])
-        result = validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"])
+        result = validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"],
+                                           prepare_id=wrap["prepare_id"])  # prepare_id: 4.2 or later
         if result["pending_count"] == 0:
             break
     return {}

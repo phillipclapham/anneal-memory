@@ -138,7 +138,8 @@ class AnnealMemoryHooks(RunHooks):
             wrapper = Agent(name="memory-wrapper", instructions=step["system"])
             out = await Runner.run(wrapper, input=step["user"])
             result = validated_save_continuity(
-                store, out.final_output, wrap_token=wrap["wrap_token"]
+                store, out.final_output, wrap_token=wrap["wrap_token"],
+                prepare_id=wrap["prepare_id"],  # prepare_id: 4.2 or later
             )
             if result["pending_count"] == 0:
                 break

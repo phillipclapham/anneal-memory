@@ -122,7 +122,8 @@ class AnnealMemoryService(BaseMemoryService):
             # agent's session, and returns the reply text.
             reply = run_model_fresh(step["system"], step["user"])
             result = validated_save_continuity(
-                self.store, reply, wrap_token=wrap["wrap_token"]
+                self.store, reply, wrap_token=wrap["wrap_token"],
+                prepare_id=wrap["prepare_id"],  # prepare_id: 4.2 or later
             )
             if result["pending_count"] == 0:
                 break

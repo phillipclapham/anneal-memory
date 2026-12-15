@@ -157,7 +157,8 @@ while True:
         ]
     )
     reply = out["replies"][0].text
-    result = validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"])
+    result = validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"],
+                                       prepare_id=wrap["prepare_id"])  # prepare_id: 4.2 or later
     if result["pending_count"] == 0:
         break
 

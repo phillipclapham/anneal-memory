@@ -74,7 +74,8 @@ while True:
         f.write(reply)
     try:
         subprocess.run(["anneal-memory", "save-continuity", f.name, "--session-id", SESSION,
-                        "--wrap-token", wrap["wrap_token"]], check=True)
+                        "--wrap-token", wrap["wrap_token"],
+                        "--prepare-id", wrap["prepare_id"]], check=True)  # --prepare-id: 4.2 or later
     finally:
         os.unlink(f.name)                             # an over-limit reply fails the save and leaves the wrap as it was:
                                                       # if `wrap-status` still prints this wrap's token, save a shorter reply
@@ -104,7 +105,8 @@ while True:
         break
     step = wrap["step"]
     reply = run_model(step["system"], step["user"])    # a fresh context, this prompt only
-    result = validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"])
+    result = validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"],
+                                       prepare_id=wrap["prepare_id"])  # prepare_id: 4.2 or later
     if result["pending_count"] == 0:
         break
 ```
@@ -176,9 +178,9 @@ anneal-memory save-continuity out.md --session-id me --wrap-token "$WRAP_TOKEN" 
 4.0:
 
 ```bash
-anneal-memory prepare-wrap --session-id me        # prints "Wrap token: <hex>" and the prompt
+anneal-memory prepare-wrap --session-id me        # prints "Wrap token: <hex>", "Prepare id: <hex>" (4.2 or later) and the prompt
 # run the prompt in a fresh context; write the model's whole reply to out.md
-anneal-memory save-continuity out.md --session-id me --wrap-token "$WRAP_TOKEN"
+anneal-memory save-continuity out.md --session-id me --wrap-token "$WRAP_TOKEN" --prepare-id "$PREPARE_ID"   # --prepare-id: 4.2 or later
 ```
 
 - `prepare-wrap` takes `--max-chars`, `--tz` and `--session-id`. `--json` gives `step.system`, `step.user` and `wrap_token` as fields. It still exits 3 when the wrap is downgraded.

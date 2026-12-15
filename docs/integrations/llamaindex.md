@@ -105,7 +105,8 @@ while True:
         ]
     )
     result = validated_save_continuity(
-        store, reply.message.content, wrap_token=wrap["wrap_token"]
+        store, reply.message.content, wrap_token=wrap["wrap_token"],
+        prepare_id=wrap["prepare_id"],  # prepare_id: 4.2 or later
     )
     if result["pending_count"] == 0:
         break

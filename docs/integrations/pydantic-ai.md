@@ -119,7 +119,8 @@ async def wrap_all(store):
         step = wrap["step"]
         wrapper = Agent(WRAP_MODEL, instructions=step["system"])
         out = await wrapper.run(step["user"])
-        saved = validated_save_continuity(store, out.output, wrap_token=wrap["wrap_token"])
+        saved = validated_save_continuity(store, out.output, wrap_token=wrap["wrap_token"],
+                                          prepare_id=wrap["prepare_id"])  # prepare_id: 4.2 or later
         if saved["pending_count"] == 0:
             return
 

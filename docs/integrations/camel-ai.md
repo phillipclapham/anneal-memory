@@ -113,7 +113,8 @@ class AnnealMemoryCallback(WorkforceCallback):
                 BaseMessage.make_user_message(role_name="User", content=step["user"])
             )
             result = validated_save_continuity(
-                store, response.msgs[0].content, wrap_token=wrap["wrap_token"]
+                store, response.msgs[0].content, wrap_token=wrap["wrap_token"],
+                prepare_id=wrap["prepare_id"],  # prepare_id: 4.2 or later
             )
             if result["pending_count"] == 0:
                 break

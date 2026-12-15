@@ -7919,8 +7919,10 @@ class Store:
                 recorded, and the wrap's save is refused when it moved.
             idempotency: ``(key, request_hash, result_json)`` from
                 ``prepare_wrap(idempotency_key=...)``: the key row is inserted in
-                this transaction. Looked up first, before either wrap-in-progress
-                check, so a retry racing its own first call is a replay, not a
+                this transaction. The unlocked guard reads the open wrap first and
+                the key after it; under the lock the key is read first. Either way
+                the key is decided before a wrap in progress refuses, so a retry
+                racing its own first call is a replay, not a
                 :class:`WrapInProgressError`: a key already committed for the same
                 request raises ``_IdempotentReplay`` (its stored result, the wrap
                 token); for another request, :class:`IdempotencyConflictError`.

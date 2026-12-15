@@ -96,7 +96,7 @@ Any client works in place of `anthropic`; `run_model` only has to return the mod
 
 A dict with `status`, `message`, `episode_count` (episodes in this step), `pending_count` (all episodes waiting), `wrap_token`, `prepare_id` and `step`.
 
-- `status == "ready"`: a step is open. `wrap_token`, `prepare_id` and `step` are set.
+- `status == "ready"`: a step is open. `wrap_token`, `prepare_id` and `step` are set. (Only a retry, under an idempotency key, of a wrap opened before 4.2 has `prepare_id` `None`; a save given `None` checks the token alone.)
 - `status == "empty"`: no episodes since the last wrap. Nothing was opened; skip the save.
 - `status == "downgraded"`: the consolidate baton gate declined the call, so it is capture-only. `message` says why and the store is untouched. See "The baton" below.
 

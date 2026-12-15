@@ -754,7 +754,7 @@ class SporeStore:
             raise SporeError(
                 f"{self.path} is not UTF-8 ({e}); refusing to proceed so recoverable "
                 f"open loops aren't overwritten — inspect it by hand.") from e
-        except json.JSONDecodeError as e:
+        except (ValueError, RecursionError) as e:  # an over-long integer or deep nesting too
             raise SporeError(
                 f"{self.path} is not valid JSON ({e}); refusing to proceed so "
                 f"recoverable open loops aren't overwritten on the next save — "

@@ -467,6 +467,24 @@ def test_unreadable_episode_ids_are_partial_at_every_guard(tmp_path, ids):
         assert prepare_wrap(store)["status"] == "ready"
 
 
+@pytest.mark.parametrize("bad", [b"\xff\xfe not utf8", b"1" * 5000, b"[" * 200_000])
+def test_the_same_unreadable_json_elsewhere_is_handled_as_malformed_json_is(tmp_path, capsys, bad):
+    """One such metadata value made every read of its episode raise raw; a spores file
+    holding one raised past SporeError."""
+    from anneal_memory.spores import SporeError, SporeStore
+
+    with Store(tmp_path / "m.db") as store:
+        e = store.record("kept " + "x" * 90, "observation", metadata={"a": 1})
+        store._conn.execute("UPDATE episodes SET metadata=? WHERE id=?", (bad, e.id))
+        store._conn.commit()
+        assert [x.id for x in store.recall().episodes] == [e.id]
+    assert "corrupt metadata JSON" in capsys.readouterr().err
+    path = tmp_path / "spores.json"
+    path.write_bytes(bad)
+    with pytest.raises(SporeError):
+        SporeStore(path)._load()
+
+
 @pytest.mark.parametrize("raiser", ["prepare_wrap", "wrap_started"])
 def test_a_wrap_replaced_between_the_guards_reads_lends_it_no_kind(tmp_path, raiser):
     """The unlocked guards read started_at, then gated, then bound, each on its own. A

@@ -11827,14 +11827,13 @@ class Store:
         consumers, e.g. a per-turn recall hook) is covered by its existing
         ``except StoreError`` — a data-integrity failure surfaces as the store's
         own error type, not a bare ``ValueError`` that escapes the boundary uncaught.
-        (``metadata`` needs no such guard: a TEXT-affinity column only ever yields
-        ``None``/``str``/``bytes``, all of which ``json.loads`` accepts — a malformed
-        value is a ``JSONDecodeError``, already tolerated below.)"""
+        Unreadable ``metadata`` is tolerated below with a warning, whatever
+        ``json.loads`` raises on it."""
         meta = None
         if row["metadata"]:
             try:
                 meta = json.loads(row["metadata"])
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):  # undecodable bytes and an over-long integer too
                 import sys
                 print(
                     f"[anneal-memory] WARNING: corrupt metadata JSON for episode {row['id']}",

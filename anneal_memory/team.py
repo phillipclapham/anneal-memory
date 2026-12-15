@@ -988,16 +988,19 @@ def _stored_fork_text(fork: dict[str, Any]) -> str:
     branches = fork["branches"]
 
     def names(rows: list[dict[str, str]]) -> str:
-        named = ", ".join(f"{r['id']} (episode {r['episode']})" for r in rows[:10])
-        more = f", and {len(rows) - 10} more" if len(rows) > 10 else ""
-        return f"[{named or 'no episode left here'}{more}]"
+        # Every one: an entry left out would be left stored, a retire among them active.
+        named = ", ".join(f"{r['id']} (episode {r['episode']})" for r in rows)
+        return f"[{named or 'no episode left here'}]"
 
     def branch(n: int, b: dict[str, Any]) -> str:
         return (f"branch {n} ({'in' if b['offered'] else 'not in'} this import): "
                 f"{names(b['entries'])}")
 
-    unplaced = (f"; on one of them, which one is not known until a ledger that has it is "
-                f"imported: {names(fork['unplaced'])}" if fork["unplaced"] else "")
+    unplaced = (f"; on a branch not known until a ledger that has them is imported: "
+                f"{names(fork['unplaced'])}" if fork["unplaced"] else "")
+    first = ("Import the author's current ledger first: an entry whose branch is still not "
+             "known after that is not in it, and goes with the others. "
+             if fork["unplaced"] else "")
 
     offered = [n for n, b in enumerate(branches, 1) if b["offered"]]
     if len(offered) == 1:
@@ -1010,10 +1013,11 @@ def _stored_fork_text(fork: dict[str, Any]) -> str:
         f"{fork['source']}: this store took two branches of one ledger chain after "
         f"{fork['after']} (an earlier version checks no fork across imports): "
         f"{'; '.join(branch(n, b) for n, b in enumerate(branches, 1))}{unplaced}. No branch grows "
-        f"while another one holds episodes here. {which}. Delete every episode of the "
-        "others, each with `anneal-memory --db <this store> delete <episode id>`; the next "
-        "import then takes the growth of the one left. Check first: this import never "
-        "brings a deleted entry back")
+        f"while another one holds, or may hold, episodes here. {which}. {first}Back up the "
+        "store (this import never brings a deleted entry back, so the backup is the way back "
+        "from a wrong choice), then delete every episode of the others, each with "
+        "`anneal-memory --db <this store> delete <episode id>`; the next import takes the "
+        "growth of the one left")
 
 
 def import_ledger(

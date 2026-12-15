@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -1681,12 +1682,14 @@ def test_an_entry_below_an_unseen_ack_is_named_with_the_fork(store, monkeypatch)
     _as_an_older_writer(store, monkeypatch, two)
     assert not _ruling_shows(store)
     [problem] = import_ledger(store, _branch("one")).chain_problems
-    assert "which one is not known" in problem and _id(22) in problem.split("not known")[1]
+    assert "a branch not known" in problem and _id(22) in problem.split("not known")[1]
     # Its own ledger places it.
     [problem] = import_ledger(store, two, dry_run=True).chain_problems
     assert "not known" not in problem and _id(22) in _part(problem, _id(20))
     _delete_branch(store, "two")
-    assert not import_ledger(store, _branch("one")).clean
+    # Growth waits for the entry whose branch is not known.
+    rep = import_ledger(store, _grown("one"))
+    assert rep.imported == [] and _id(22) in rep.chain_problems[-1]
     store.delete(next(e.id for e in store.recall(limit=20).episodes if "asks to retire" in e.content))
     assert _ruling_shows(store) and import_ledger(store, _grown("one")).clean
 
@@ -1706,3 +1709,54 @@ def test_an_entry_refused_when_taken_does_not_arrive_on_a_frozen_branch(store, m
     rep = import_ledger(store, one)
     assert rep.imported == [] and rep.links_made == [] and _ruling_shows(store)
     assert _id(11) in rep.chain_problems[0] and _id(20) in rep.chain_problems[-1]
+
+
+def test_a_nested_fork_below_an_unseen_ack_keeps_the_outer_fork_frozen(store, monkeypatch):
+    head = [RULING, {"type": "finding", "reason": "branch two", "id": _id(20)}, ACK | {"id": _id(21)}]
+    late = {"ts": "2026-10-04T13:00:00Z"}
+    import_ledger(store, _branch("one"))
+    _as_an_older_writer(store, monkeypatch, ledger(
+        "alice", [*head, {"type": "finding", "reason": "more of two", "id": _id(22)}]))
+    _as_an_older_writer(store, monkeypatch, ledger("alice", [*head, _retire(23) | late]))
+    _delete_branch(store, "two")
+    rep = import_ledger(store, _grown("one"))
+    assert rep.imported == [] and any(_id(23) in p for p in rep.chain_problems)
+
+
+def test_one_call_cannot_regrow_both_branches_of_a_deleted_fork(store, monkeypatch):
+    _as_an_older_writer(store, monkeypatch, _branch("one"))
+    _as_an_older_writer(store, monkeypatch, _branch("two"))
+    import_ledger(store, _branch("one"))  # the store knows the fork now
+    _delete_branch(store, "one")
+    _delete_branch(store, "two")
+    two = _branch("two")
+    retire = seal({"v": 1, "id": _id(30), "ts": "2026-10-04T13:00:00Z", "author": "alice",
+                   "paths": [], **{k: v for k, v in _retire(30).items() if k != "id"}},
+                  json.loads(two[-1])["hash"])
+    lines = [*_grown("one"), *two[1:], json.dumps(retire)]
+    chain = [{"id": e["id"], "hash": e["hash"], "prev": e["prev"], "source": "team:alice"}
+             for e in map(json.loads, lines)]
+    out = store.import_team_entries(_records(lines), chain=chain)
+    assert [i["id"] for i in out["imported"]] == [_id(0xff)]
+    assert [r["id"] for r in out["chain_refused"]] == [_id(30)] and _ruling_shows(store)
+
+
+def test_a_refused_line_contests_a_stored_row_without_a_hash(store):
+    store.record("do not rename export_nightly", "decision", source="team:alice",
+                 metadata={"team": {"entry_id": A0}})
+    gap = ledger("alice", [{"type": "finding", "reason": "f", "id": _id(5)}, {**RULING, "id": A0}])[1:]
+    soon = (datetime.now(timezone.utc) + timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rep = import_ledger(store, gap + ledger("bob", [
+        {"type": "retire", "supersedes": [A0], "reason": "x", "ts": soon}]),
+        link_authority=("bob",))
+    assert len(rep.imported) == 1 and [c["id"] for c in rep.conflicts] == [A0]
+    assert rep.links_made == [] and _ruling_shows(store)
+
+
+def test_the_recovery_names_every_episode_to_delete(store, monkeypatch):
+    many = ledger("alice", [RULING, *({"type": "finding", "reason": f"n{i}", "id": _id(20 + i)}
+                                      for i in range(12))])
+    import_ledger(store, _branch("one"))
+    _as_an_older_writer(store, monkeypatch, many)
+    problem = import_ledger(store, _branch("one")).chain_problems[-1]
+    assert all(_id(20 + i) in problem for i in range(12)) and "Back up" in problem

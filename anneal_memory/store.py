@@ -5613,8 +5613,9 @@ class Store:
         (``{source, after, branches}``: ``after`` the entry id, else the hash, of the
         line the branches follow; ``branches`` each ``{offered, entries}``: whether
         this call carries the branch, and its stored entries as ``{id, episode}``;
-        ``unplaced`` the source's stored entries whose line is not linked to the rest,
-        because an ack above it is not known yet: each is on one of the branches)."""
+        ``unplaced`` the source's other stored entries that cannot be placed, because an
+        ack above them is not known yet: each may be on any branch, and while there is
+        one no branch grows)."""
         # Rows imported before team_chain, or by a v3 stream.
         self._remember_chain((held["hash"], held["prev"], held["source"])
                              for held in by_entry.values())
@@ -5649,8 +5650,8 @@ class Store:
         blocking: set[tuple[str, str]] = set()  # the forks a line was refused over
 
         def continues_held_fork(h: str, source: str) -> bool:
-            """Whether line ``h`` or a line above it is one branch of a taken fork
-            whose other branch has a stored episode."""
+            """Whether line ``h`` or a line above it is one branch of a taken fork and
+            an episode of the author is, or may be, on another branch of it."""
             path: list[str] = []
             while h and h not in under_held:
                 path.append(h)
@@ -5667,6 +5668,18 @@ class Store:
             under_held.update(dict.fromkeys(path, found))
             return found
 
+        reserved: set[str] = set()
+
+        def reserve(h: str, source: str) -> None:
+            """Line ``h`` makes an episode in this call: it holds its branch from here."""
+            while h and h not in reserved:
+                reserved.add(h)
+                p = taken.get(h, "")
+                if (source, p) in held_kids and h not in held_kids[source, p]:
+                    held_kids[source, p].add(h)
+                    under_held.clear()
+                h = p
+
         hashes: dict[str, set[str]] = {}
         for e in chain:
             if e["id"] is not None:
@@ -5676,7 +5689,8 @@ class Store:
         off: dict[str, str] = {}
         accepted: list[tuple[Any, Any, Any]] = []
         frozen = ("it continues one branch of a fork this store already holds, and the "
-                  "store holds entries of another branch")
+                  "store holds entries of another branch, or entries whose branch is not "
+                  "known")
         for e in chain:
             held = by_entry.get(e["id"])
             if held is not None or e["id"] in gone:
@@ -5696,9 +5710,12 @@ class Store:
             elif e["prev"] in off:
                 off[e["hash"]] = "it follows an entry that was refused or is in conflict"
             elif e["hash"] in taken:
-                if (held_kids and held is None and e["id"] not in gone and e["hash"] in offers
-                        and continues_held_fork(e["hash"], e["source"])):
-                    off[e["hash"]] = frozen
+                if (held_kids and held is None and e["id"] not in gone
+                        and e["hash"] in offers):
+                    if continues_held_fork(e["hash"], e["source"]):
+                        off[e["hash"]] = frozen
+                    else:
+                        reserve(e["hash"], e["source"])
             elif e["prev"] and (e["source"], e["prev"]) in after:
                 off[e["hash"]] = ("a fork: this store took another entry after the same "
                                   "one, in an earlier import or earlier in this one")
@@ -5708,6 +5725,8 @@ class Store:
                 accepted.append((e["hash"], e["prev"], e["source"]))
                 taken[e["hash"]] = e["prev"]
                 after.add((e["source"], e["prev"]))
+                if held_kids and e["hash"] in offers:
+                    reserve(e["hash"], e["source"])
         self._remember_chain(accepted)
         said = {i: set(hs) for i, hs in hashes.items()}
         for c in claims:
@@ -5718,13 +5737,14 @@ class Store:
             i = c["id"]
             if i is None or i in ids:
                 continue
+            known = i in by_entry or i in gone  # a stored row may have no hash
             was = by_entry[i]["hash"] if i in by_entry else gone.get(i)
-            if said[i] - {c["hash"]} or was not in (None, c["hash"]):
+            if said[i] - {c["hash"]} or (known and was != c["hash"]):
                 contested.add(i)
                 if was != c["hash"]:
                     conflicts.append({
                         "id": i, "offered_hash": c["hash"],
-                        **({} if was is None else {"stored_hash": str(was)}),
+                        **({"stored_hash": str(was)} if known else {}),
                         "reason": "a line of this import that was refused carries this id "
                                   "with other content, so no link onto it is made in this "
                                   "import; find out which one is right and import "
@@ -5735,14 +5755,16 @@ class Store:
         # A planted row's hash may be any JSON value.
         by_hash = {row["hash"]: entry_id for entry_id, row in by_entry.items()
                    if isinstance(row["hash"], str)}
-        stored_forks = [
-            {"source": source, "after": by_hash.get(prev, prev),
-             "branches": [{"offered": h in offered, "entries": fork_rows.get(h, [])}
-                          for h in sorted(kids[source, prev]) if h in held or h in offered],
-             "unplaced": unplaced.get(source, [])}
-            for (source, prev), held in sorted(held_kids.items())
-            if len(held) > 1 or (source, prev) in blocking
-            or (held and source in unplaced)]
+        stored_forks = []
+        for (source, prev), on in sorted(held_kids.items(), key=lambda kv: kv[0]):
+            if len(on) < 2 and (source, prev) not in blocking:
+                continue
+            branches = [{"offered": h in offered, "entries": fork_rows.get(h, [])}
+                        for h in sorted(kids[source, prev]) if h in on or h in offered]
+            named = {r["id"] for b in branches for r in b["entries"]}
+            stored_forks.append({
+                "source": source, "after": by_hash.get(prev, prev), "branches": branches,
+                "unplaced": [r for r in unplaced.get(source, []) if r["id"] not in named]})
         return {"conflicts": list(once.values()), "ids": ids, "contested": contested,
                 "off": off, "stored_forks": stored_forks}
 
@@ -5750,13 +5772,14 @@ class Store:
     def _held_forks(
         kids: dict[tuple[str, str], list[str]], taken: dict[str, str],
         by_entry: dict[str, dict[str, Any]],
-    ) -> tuple[dict[tuple[str, str], set[str]], dict[str, list[dict[str, str]]],
+    ) -> tuple[dict[tuple[str, str], set[str | None]], dict[str, list[dict[str, str]]],
                dict[str, list[dict[str, str]]]]:
         """For each taken line with two taken successors (a fork the store holds):
         the successors that have a stored episode at or below them, keyed by
         ``(source, line)``, and per such successor those episodes as ``{id, episode}``.
-        A line above an ack that ``team_chain`` lacks is not reached (a row imported
-        before the table): such rows come third, by source."""
+        A stored row that cannot be walked up to its root (``team_chain`` lacks an ack
+        above it: it was imported before the table) comes third, by source. It may be on
+        any branch, so each fork of its source counts None among its held successors."""
         forks = {k: v for k, v in kids.items() if len(v) > 1}
         if not forks:
             return {}, {}, {}
@@ -5764,7 +5787,7 @@ class Store:
         # Every taken line at or above a stored episode -> the nearest fork successor
         # at or above it (None when there is none); its keys are the held lines.
         nearest: dict[str, str | None] = {}
-        loose: set[str] = set()  # lines whose walk up ends at a line not known
+        rooted: set[str] = {""}  # lines whose walk up ends at a root
         rows: dict[str, list[dict[str, str]]] = {}
         unplaced: dict[str, list[dict[str, str]]] = {}
         for entry_id, row in sorted(by_entry.items()):
@@ -5773,21 +5796,22 @@ class Store:
             while isinstance(h, str) and h in taken and h not in nearest:
                 path.append(h)
                 h = taken[h]
-            if path and (h in loose if h in nearest else h != ""):
-                loose.update(path)
+            if isinstance(h, str) and h in rooted:
+                rooted.update(path)
+            else:
+                unplaced.setdefault(row["source"], []).append(
+                    {"id": entry_id, "episode": row["ep"]})
             kid = nearest.get(h) if isinstance(h, str) else None
             for x in reversed(path):
                 kid = x if x in fork_kids else kid
                 nearest[x] = kid
             kid = nearest.get(row["hash"]) if isinstance(row["hash"], str) else None
-            if kid is None and isinstance(row["hash"], str) and row["hash"] in loose:
-                unplaced.setdefault(row["source"], []).append(
-                    {"id": entry_id, "episode": row["ep"]})
             while kid is not None:  # every branch above it, a nested fork's included
                 rows.setdefault(kid, []).append({"id": entry_id, "episode": row["ep"]})
                 kid = nearest.get(taken[kid])
         held = set(nearest)
-        return {k: {h for h in v if h in held} for k, v in forks.items()}, rows, unplaced
+        return ({k: {*(h for h in v if h in held), *([None] if k[0] in unplaced else [])}
+                 for k, v in forks.items()}, rows, unplaced)
 
     @staticmethod
     def _team_held_fields(rec: dict[str, Any], ep_id: str) -> dict[str, Any]:
@@ -5968,7 +5992,8 @@ class Store:
           branch's episodes ends it. Each branch is ``{offered, entries}``: whether
           this call carries it, and its stored ``{id, episode}`` pairs; ``unplaced``
           is the author's stored entries that sit below an ack this store has not seen,
-          so on which branch is not known (while there are any, the fork is returned). An
+          so on which branch is not known (while there are any, the fork is returned and
+          does not grow). An
           earlier version still takes a fork and grows it: upgrade every process that
           imports into the store together.
         - Links are made from the ledger's own ``supersedes`` ids, mapped to

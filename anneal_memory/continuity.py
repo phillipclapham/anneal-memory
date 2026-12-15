@@ -737,19 +737,23 @@ def _shell_arg(text: str) -> str:
 
 def _open_wrap_advice(store: Store) -> str:
     """How the wrap open now ends, for a save refused because its token no longer names
-    it. The cancel is the one that names the store and that wrap's token: a bare
-    wrap-cancel ends the wrap open when it runs (one opened with a caller's token, or
-    under the gate, refuses it), which may have replaced the one checked."""
+    it. The cancel is the one that names the store and that wrap's token and prepare
+    id: a bare wrap-cancel ends the wrap open when it runs (one opened with a caller's
+    token, or under the gate, refuses it), which may have replaced the one checked."""
     db = _db_arg(store)
     return (
         "prepare_wrap refuses while the open wrap stands: it ends when its own reply is "
         "saved with its own token, or when it is cancelled by its token. Abandoning it "
         "discards its compression and is the operator's decision: check it first with "
         f"`anneal-memory --db {db} wrap-status` (a wrap that began moments ago is probably "
-        "a live session), and cancel it only by naming the store and that wrap's token "
-        f"(`anneal-memory --db {db} wrap-cancel --wrap-token <that wrap's token>`; MCP: "
-        "wrap_cancel with that wrap_token), which refuses if a wrap with another token has "
-        "replaced it. A wrap-cancel without a token can end another wrap than the one checked."
+        "a live session; it prints the wrap's token and prepare id), and cancel it only by "
+        "naming the store, that wrap's token and its prepare id "
+        f"(`anneal-memory --db {db} wrap-cancel --wrap-token <that wrap's token> "
+        "--prepare-id <its prepare id>`; MCP: wrap_cancel with that wrap_token and "
+        "prepare_id), which refuses if yet another wrap has replaced it. A wrap that shows "
+        "no prepare id is cancelled by its token alone, which refuses only a wrap with "
+        "another token. A wrap-cancel without a token can end another wrap than the one "
+        "checked."
     )
 
 

@@ -1285,6 +1285,20 @@ class Server:
         partial = args.get("partial", False)
         if not isinstance(partial, bool):
             return _tool_result("partial must be true or false.", is_error=True)
+        prepare_id = args.get("prepare_id")
+        if prepare_id is not None:
+            if not isinstance(prepare_id, str) or not _WRAP_TOKEN_RE.fullmatch(prepare_id):
+                return _tool_result(
+                    "prepare_id must be the 32-char hex string on the prepare_wrap "
+                    "reply's 'Prepare id:' line.",
+                    is_error=True,
+                )
+            if expect_token is None:
+                return _tool_result(
+                    "prepare_id needs wrap_token: a prepare id names a wrap together "
+                    "with its token.",
+                    is_error=True,
+                )
         if partial and expect_token is not None:
             return _tool_result(
                 "partial and wrap_token cannot be combined: partial clears the "
@@ -1300,6 +1314,8 @@ class Server:
                 session_id=session_id,
                 force=force,
                 **(cast(dict[str, Any], {"expect_partial": True}) if partial else {}),
+                # Only when given, as expect_partial: the plain call is unchanged.
+                **(cast(dict[str, Any], {"prepare_id": prepare_id}) if prepare_id else {}),
             )
         except LeaseFencedError as exc:
             return _tool_result(lease_refusal_text(
@@ -1366,6 +1382,40 @@ class Server:
                     "was changed — prepare_wrap will start a fresh one.",
                     is_error=True,
                 )
+            # The recovery names a wrap someone inspected: a cancel without
+            # wrap_token ends whatever is open when it runs, which may be a wrap
+            # opened after this refusal (codex 1211e, followed and reproduced).
+            # `status` does not print the token; wrap-status does.
+            inspect = (
+                "end only a wrap you have inspected: the operator runs `anneal-memory --db "
+                f"{_db_arg(self._store)} wrap-status`, which prints the open "
+                "wrap's token, its prepare id and when it started, and you call "
+                "wrap_cancel again with THAT wrap_token and prepare_id"
+            )
+            never = (
+                " (it refuses if yet another wrap has replaced it; a wrap that shows no "
+                "prepare id is cancelled by its token alone, which refuses only a wrap "
+                "with another token). Do not call wrap_cancel without wrap_token: that "
+                "ends whatever wrap is open when it runs."
+            )
+            if exc.prepare_id is not None and exc.actual == exc.expected:
+                # The token matched, the prepare id did not: the wrap this caller
+                # prepared is gone. No recipe for another session's gated wrap.
+                has = (f"its prepare id is {exc.actual_prepare_id}" if exc.actual_prepare_id
+                       else "it has no prepare id (a process before 4.2.0 prepared it, "
+                            "or it was opened without prepare_wrap)")
+                then = ""
+                if not (exc.gated_session and exc.gated_session != session_id):
+                    then = (" Call `status` to see when it started. If it really is "
+                            "abandoned, " + inspect + never)
+                return _tool_result(
+                    "Refused: the wrap open under that token is not the one you "
+                    f"prepared: {has}, not the one given. Your wrap was ended and "
+                    "another was prepared under the same token. Nothing was changed; "
+                    "treat your cancel as already done. Cancelling the open wrap "
+                    "would destroy its compression." + then,
+                    is_error=True,
+                )
             if exc.bound:
                 # A call without wrap_token would hit WrapCancelBoundError, so no
                 # override is offered, and no recipe.
@@ -1396,21 +1446,6 @@ class Server:
                     "to see when that wrap started.",
                     is_error=True,
                 )
-            # The recovery names a wrap someone inspected: a cancel without
-            # wrap_token ends whatever is open when it runs, which may be a wrap
-            # opened after this refusal (codex 1211e, followed and reproduced).
-            # `status` does not print the token; wrap-status does.
-            inspect = (
-                "end only a wrap you have inspected: the operator runs `anneal-memory --db "
-                f"{_db_arg(self._store)} wrap-status`, which prints the open "
-                "wrap's token and when it started, and you call wrap_cancel "
-                "again with THAT wrap_token"
-            )
-            never = (
-                " (it refuses if yet another wrap has replaced it). Do not call "
-                "wrap_cancel without wrap_token: that ends whatever wrap is open "
-                "when it runs."
-            )
             if exc.gated_session:
                 return _tool_result(
                     "Refused: the token given does not match the wrap in progress, "
@@ -1565,13 +1600,25 @@ class Server:
             # reported only a boolean, so the check it named could not be
             # performed. Advice pointing at a surface that cannot answer it is
             # the same defect this release exists to close (codex L3).
-            started_at = self._store.get_wrap_started_at()
+            # Start time and prepare id from one read, so they name one wrap.
+            open_wrap = self._store.wrap_status_snapshot()
+            started_at = open_wrap.started_at
             lines.append(
                 "Wrap in progress (prepare_wrap called, save_continuity pending)"
                 + (f" — started {started_at}" if started_at else "")
                 + ". One started moments ago is probably a live peer's: finish your own, "
                 "and cancel only a wrap that is abandoned."
             )
+            if open_wrap.prepare_id is not None:
+                lines.append(
+                    f"Prepare id: {open_wrap.prepare_id} (save_continuity and wrap_cancel "
+                    "with it, beside the wrap's token, act only on this wrap)")
+            else:
+                lines.append(
+                    "Prepare id: none (a process before 4.2.0 prepared this wrap, or it "
+                    "was opened without prepare_wrap): it is saved or cancelled by its "
+                    "token alone, which cannot tell it from a wrap prepared again under "
+                    "that token")
 
         if status.consolidate_requires_baton:
             lines.append(self._baton_status_line(status.episodes_since_wrap))

@@ -4033,7 +4033,7 @@ class TestWrapCancelOwnershipParityOnTheCLI:
         assert "re-run without --wrap-token." not in err, err
         from anneal_memory.continuity import _shell_arg
         assert (f"anneal-memory --db {_shell_arg(str(db.resolve()))} wrap-cancel --wrap-token "
-                "<that token>`") in err, err
+                "<that token> --prepare-id <that prepare id>`") in err, err
 
         s = Store(path=db, project_name="P")
         try:

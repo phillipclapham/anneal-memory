@@ -128,7 +128,7 @@ def test_a_mismatch_refusal_never_offers_an_override_the_gate_refuses(tmp_path):
     # codex 1211e: the recovery is a re-inspection and the inspected token, never a
     # tokenless retry (it ended a wrap opened after this refusal).
     assert "WITHOUT wrap_token" not in held_text
-    assert "wrap_cancel again with THAT wrap_token, keeping session_id" in held_text
+    assert "wrap_cancel again with THAT wrap_token and prepare_id, keeping session_id" in held_text
     assert f"--db {_shell_arg(str(db.resolve()))} wrap-status" in held_text
     assert "another session's" not in held_text
     store.close()
@@ -150,7 +150,7 @@ def test_a_mismatch_refusal_never_offers_an_override_the_gate_refuses(tmp_path):
     assert "without --wrap-token" not in out.stderr and "operator's decision" in out.stderr
     out = run("--wrap-token", wrong, "--session-id", "holder")
     assert "re-run without --wrap-token, keeping" not in out.stderr
-    assert (f"--db {_shell_arg(str(db.resolve()))} wrap-cancel --wrap-token <that token>`"
+    assert (f"--db {_shell_arg(str(db.resolve()))} wrap-cancel --wrap-token <that token> --prepare-id <that prepare id>`"
             in out.stderr)
     out = run("--session-id", "holder")
     assert out.returncode == 0, out.stderr
@@ -289,6 +289,10 @@ def test_the_printed_own_session_cancel_runs_and_ends_the_callers_gated_wrap(
     # Split the way the printing platform's shell does: _shell_arg prints a Windows
     # path with list2cmdline (bare backslashes), which a POSIX split eats (Windows CI
     # on 457febb: `...ion_c0\m.db` came back as `...ion_c0m.db`).
+    # This wrap has no prepare id (opened by wrap_started directly), so, as the text
+    # says, it is cancelled by its token alone: the --prepare-id pair is left off.
+    assert printed.endswith(" --prepare-id <that prepare id>"), printed
+    printed = printed[: -len(" --prepare-id <that prepare id>")]
     argv = shlex.split(printed.replace("<that token>", "a" * 32), posix=os.name != "nt")
     argv = [a.strip('"') for a in argv]  # a non-POSIX split keeps the quotes of a quoted path
     if folder:

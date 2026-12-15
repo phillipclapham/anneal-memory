@@ -1474,6 +1474,7 @@ def cmd_wrap_status(args: argparse.Namespace) -> None:
                     "wrap_token": None,
                     "wrap_episode_count": 0,
                     "wrap_episode_ids": [],
+                    "wrap_prepare_id": None,
                 })
                 return
             print("no wrap in progress")
@@ -1488,11 +1489,21 @@ def cmd_wrap_status(args: argparse.Namespace) -> None:
                 "wrap_episode_ids": snapshot["episode_ids"],
                 "wrap_gated_session": status.gated_session,
                 "wrap_token_bound": status.bound_token == snapshot["token"],
+                # null: a process before 4.2.0 prepared it, or it was opened
+                # without prepare-wrap.
+                "wrap_prepare_id": status.prepare_id,
             })
             return
 
         print(f"wrap in progress since {started_at or '(unknown)'}")
         print(f"  token:    {snapshot['token']}")
+        pid = status.prepare_id
+        if pid is not None:
+            print(f"  prepare id: {pid}")
+        else:
+            print("  prepare id: none (a process before 4.2.0 prepared it, or it was opened")
+            print("  without prepare-wrap): it is saved or cancelled by its token alone,")
+            print("  which cannot tell it from a wrap prepared again under that token")
         gated_by = status.gated_session
         if gated_by is not None:
             print(f"  prepared under the consolidate gate by session {gated_by!r}: only that")
@@ -1511,10 +1522,26 @@ def cmd_wrap_status(args: argparse.Namespace) -> None:
         token = snapshot["token"]
         if _WRAP_TOKEN_RE.fullmatch(token):
             db_arg = shlex.quote(str(_db_path(args.db).resolve()))
+            # With the prepare id when the wrap has one (always 32 hex), so the
+            # command refuses a wrap prepared again under the same token.
+            by_id = f" --prepare-id {pid}" if pid is not None and _WRAP_TOKEN_RE.fullmatch(pid) else ""
             print(f"  complete: anneal-memory --db {db_arg} save-continuity "
-                  f"--wrap-token {token} <file>")
+                  f"--wrap-token {token}{by_id} <file>")
             if gated_by is None and not bound:
-                print(f"  abandon:  anneal-memory --db {db_arg} wrap-cancel --wrap-token {token}")
+                print(f"  abandon:  anneal-memory --db {db_arg} wrap-cancel --wrap-token {token}{by_id}")
+
+
+def _inspected_cancel_text(db: str) -> str:
+    """The cancel a wrap-cancel refusal offers: of a wrap the operator inspected, by
+    its token and prepare id, so it refuses any wrap that replaced the one checked."""
+    return (
+        f"end only a wrap you have inspected: run `anneal-memory --db {db} "
+        "wrap-status`, which prints the open wrap's token, its prepare id and when it "
+        f"started, then `anneal-memory --db {db} wrap-cancel --wrap-token <that token> "
+        "--prepare-id <that prepare id>` (it refuses if yet another wrap has replaced "
+        "it; a wrap that shows no prepare id is cancelled by its token alone, which "
+        "refuses only a wrap with another token)"
+    )
 
 
 def cmd_wrap_cancel(args: argparse.Namespace) -> None:
@@ -1539,6 +1566,22 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
             file=sys.stderr,
         )
         sys.exit(1)
+    prepare_id = getattr(args, "prepare_id", None)
+    if prepare_id is not None:
+        if not _WRAP_TOKEN_RE.fullmatch(prepare_id):
+            print(
+                "Error: --prepare-id must be 32 lowercase hex characters (the 'Prepare id:' "
+                "line of the prepare-wrap, or the prepare id wrap-status prints).",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        if expect_token is None:
+            print(
+                "Error: --prepare-id needs --wrap-token: a prepare id names a wrap together "
+                "with its token.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
     partial = bool(getattr(args, "partial", False))
     if partial and expect_token is not None:
         print(
@@ -1564,6 +1607,8 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                 session_id=getattr(args, "session_id", None),
                 force=bool(getattr(args, "force", False)),
                 **(cast(dict[str, Any], {"expect_partial": True}) if partial else {}),
+                # Only when given, as expect_partial: the plain call is unchanged.
+                **(cast(dict[str, Any], {"prepare_id": prepare_id}) if prepare_id else {}),
             )
         except LeaseFencedError as exc:
             print(lease_refusal_text(
@@ -1623,6 +1668,24 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                     "now. Nothing was changed.",
                     file=sys.stderr,
                 )
+            elif exc.prepare_id is not None and exc.actual == exc.expected:
+                # The token matched, the prepare id did not: the wrap this caller
+                # prepared is gone. No recipe for another session's gated wrap.
+                has = (f"its prepare id is {exc.actual_prepare_id}" if exc.actual_prepare_id
+                       else "it has no prepare id (a process before 4.2.0 prepared it, "
+                            "or it was opened without prepare-wrap)")
+                then = ""
+                if not (exc.gated_session and exc.gated_session != exc.session_id):
+                    then = (" If it really is abandoned, "
+                            + _inspected_cancel_text(_db_arg(store)) + ".")
+                print(
+                    "Refused: the wrap open under that token is not the one you "
+                    f"prepared: {has}, not the one given. Your wrap was ended and "
+                    "another was prepared under the same token. Nothing was changed; "
+                    "treat your cancel as already done. Cancelling the open wrap "
+                    "would destroy its compression." + then,
+                    file=sys.stderr,
+                )
             elif exc.bound:
                 # A re-run without --wrap-token would hit WrapCancelBoundError, so no
                 # override is offered, and no recipe.
@@ -1659,24 +1722,17 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                 # Parity with the MCP handler: the recovery names a wrap someone
                 # inspected; a re-run without --wrap-token ends whatever is open
                 # when it runs (codex 1211e).
-                db = _db_arg(store)
-                inspect = (
-                    f"end only a wrap you have inspected: run `anneal-memory --db {db} "
-                    "wrap-status`, which prints the open wrap's token and when it "
-                    f"started, then `anneal-memory --db {db} wrap-cancel "
-                    "--wrap-token <that token>"
-                )
+                inspect = _inspected_cancel_text(_db_arg(store))
                 never = (
-                    " (it refuses if yet another wrap has replaced it). Do not "
-                    "re-run without --wrap-token: that ends whatever wrap is open "
-                    "when it runs."
+                    ". Do not re-run without --wrap-token: that ends whatever wrap "
+                    "is open when it runs."
                 )
                 if exc.gated_session:
                     print(
                         "Refused: the token given does not match the wrap in "
                         "progress, which was prepared under your own session. "
                         "Nothing was changed. Another wrap may replace it before you "
-                        "act. To end it, " + inspect + "`" + never,
+                        "act. To end it, " + inspect + never,
                         file=sys.stderr,
                     )
                 else:
@@ -1686,7 +1742,7 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                         "since your token was issued; cancelling it would destroy "
                         "its compression. Nothing was changed. Another "
                         "wrap may replace it before you act. If it really is "
-                        "abandoned, " + inspect + "`" + never,
+                        "abandoned, " + inspect + never,
                         file=sys.stderr,
                     )
             sys.exit(1)
@@ -4080,6 +4136,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Clear PARTIAL (corrupt, unsaveable) wrap state, and only that: "
              "refused with no change if a healthy wrap is in progress or the "
              "store is idle. Needs no token; cannot be combined with --wrap-token.",
+    )
+    sub.add_argument(
+        "--prepare-id",
+        help=(
+            "The id from the same prepare-wrap (the 'Prepare id: <hex>' line; "
+            "wrap-status prints the open wrap's). Needs --wrap-token. Given, the "
+            "cancel is refused with no change unless it names the open wrap, also "
+            "when that wrap was prepared again under the same token. Without it only "
+            "the token is checked."
+        ),
     )
     sub.set_defaults(func=cmd_wrap_cancel)
 

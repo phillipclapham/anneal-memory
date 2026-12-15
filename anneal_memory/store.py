@@ -964,6 +964,8 @@ def _reconstruct_wrap_ownership_error(
     force: bool = False,
     expect_partial: bool = False,
     bound: bool = False,
+    prepare_id: str | None = None,
+    actual_prepare_id: str | None = None,
 ) -> "WrapOwnershipError":
     """Module-level reconstructor for pickling :class:`WrapOwnershipError`.
 
@@ -978,6 +980,7 @@ def _reconstruct_wrap_ownership_error(
         expected=expected, actual=actual, partial_state=partial_state,
         gated_session=gated_session, session_id=session_id, force=force,
         expect_partial=expect_partial, bound=bound,
+        prepare_id=prepare_id, actual_prepare_id=actual_prepare_id,
     )
 
 
@@ -1079,6 +1082,11 @@ class WrapOwnershipError(AnnealMemoryError):
       ``expect_partial=True``, which clears only while the state is still
       partial; a plain cancel would also end a healthy wrap a peer started
       after clearing it.
+    * ``actual == expected`` with ``prepare_id`` set — the caller named the token
+      and the prepare id (4.2.0), and the open wrap has that token but another
+      prepare id, or none (``actual_prepare_id``): the caller's wrap was ended and
+      another prepared under the same token (a process before 4.0.7 can do that).
+      Cancelling it destroys that wrap's compression. Back off.
     * ``expect_partial`` True — the caller asked for ``expect_partial=True`` and
       the store is no longer partial: ``actual`` is the healthy wrap now in
       progress, or ``None`` when idle. Test the attribute, never ``expected``:
@@ -1103,6 +1111,8 @@ class WrapOwnershipError(AnnealMemoryError):
         force: bool = False,
         expect_partial: bool = False,
         bound: bool = False,
+        prepare_id: str | None = None,
+        actual_prepare_id: str | None = None,
     ) -> None:
         self.expected = expected
         self.actual = actual
@@ -1126,6 +1136,25 @@ class WrapOwnershipError(AnnealMemoryError):
         # ``wrap_token``), so a tokenless cancel of it raises WrapCancelBoundError
         # and no override is offered in the text.
         self.bound = bound
+        # The prepare id the caller named (None when it named none), and the open
+        # wrap's, read under the same lock as the compare (None: idle, or the open
+        # wrap has none, as one prepared before 4.2.0 or without prepare_wrap).
+        self.prepare_id = prepare_id
+        self.actual_prepare_id = actual_prepare_id
+        # The cancel the refusals below offer for the open wrap: by its token and, when
+        # it has one, its prepare id. Only the id tells it from a wrap prepared again
+        # under the same token.
+        own = f", session_id={session_id!r}" if gated_session and gated_session == session_id else ""
+        if actual_prepare_id:
+            recipe = (f"wrap_cancelled(expect_token={actual!r}, prepare_id={actual_prepare_id!r}"
+                      f"{own}), which refuses if yet another wrap has replaced it, one "
+                      f"prepared again under the same token included")
+        else:
+            recipe = (f"wrap_cancelled(expect_token={actual!r}{own}), which refuses if a wrap "
+                      f"with another token has replaced it (this wrap has no prepare id: a "
+                      f"process before 4.2.0 prepared it, or it was opened without "
+                      f"prepare_wrap, so a wrap prepared again under its token is not told "
+                      f"apart)")
         if expect_partial:
             now = f"wrap {actual!r} is in progress" if actual else "it is idle"
             super().__init__(
@@ -1148,6 +1177,23 @@ class WrapOwnershipError(AnnealMemoryError):
                 f"in progress — it already completed or was cancelled. Nothing "
                 f"was changed. Treat this as already done: a cancel without "
                 f"expect_token can end a wrap opened since."
+            )
+        elif prepare_id is not None and actual == expected:
+            # The token matched; the prepare id did not. The wrap the caller prepared
+            # is gone, so its cancel is done; the open one is another caller's.
+            has = (f"prepare id {actual_prepare_id!r}" if actual_prepare_id else
+                   "no prepare id")
+            then = (
+                "" if gated_session and gated_session != session_id else
+                f" Check `wrap_status_snapshot()` for its start time and prepare id; if it "
+                f"really is abandoned, call {recipe}."
+            )
+            super().__init__(
+                f"wrap_cancelled: caller claims wrap {expected!r} with prepare id "
+                f"{prepare_id!r}, but the wrap open under that token has {has}: the wrap "
+                f"you prepared was ended and another was prepared under the same token. "
+                f"Nothing was changed. Treat your cancel as already done; cancelling the "
+                f"open wrap would destroy its compression.{then}"
             )
         elif bound:
             # No recipe, as for a gated wrap: only the holder of the token, or the
@@ -1182,11 +1228,9 @@ class WrapOwnershipError(AnnealMemoryError):
                 f"wrap_cancelled: caller claims wrap {expected!r} but the store "
                 f"holds {actual!r}, prepared under the caller's own session "
                 f"{session_id!r}; the token given does not match it. Nothing was changed. Check "
-                f"`wrap_status_snapshot()` for its start time; to end it, call wrap_cancelled("
-                f"expect_token={actual!r}, session_id={session_id!r}), which "
-                f"refuses if yet another wrap has replaced it. Do not call "
-                f"without expect_token: that can end a wrap that replaced the "
-                f"one you checked."
+                f"`wrap_status_snapshot()` for its start time; to end it, call "
+                f"{recipe}. Do not call without expect_token: that can end a wrap "
+                f"that replaced the one you checked."
             )
         else:
             super().__init__(
@@ -1196,8 +1240,7 @@ class WrapOwnershipError(AnnealMemoryError):
                 f"issued; cancelling it would "
                 f"destroy its compression. Nothing was "
                 f"changed. Check `wrap_status_snapshot()` for its start time; if "
-                f"it really is abandoned, call wrap_cancelled(expect_token={actual!r}), which "
-                f"refuses if yet another wrap has replaced it. Do not call "
+                f"it really is abandoned, call {recipe}. Do not call "
                 f"without expect_token: that can end a wrap that replaced the "
                 f"one you checked."
             )
@@ -1216,6 +1259,8 @@ class WrapOwnershipError(AnnealMemoryError):
                 self.force,
                 self.expect_partial,
                 self.bound,
+                self.prepare_id,
+                self.actual_prepare_id,
             ),
         )
 
@@ -3054,6 +3099,9 @@ class WrapStatusSnapshot(NamedTuple):
     partial_error: "StoreError | None"
     gated_session: str | None
     bound_token: str | None
+    # The open wrap's prepare id (4.2.0), or None: idle, or a wrap with none (a
+    # process before 4.2.0 prepared it, or it was opened without prepare_wrap).
+    prepare_id: str | None = None
 
 
 # Team episodes retention keeps: the copy (entry id AND hash) of an entry that an
@@ -8403,6 +8451,7 @@ class Store:
         force: bool = False,
         expect_partial: bool = False,
         lease_token: str | None = None,
+        prepare_id: str | None = None,
     ) -> "WrapCancelReceipt":
         """Clear wrap-in-progress flag without recording a completed wrap.
 
@@ -8449,6 +8498,15 @@ class Store:
                 :class:`LeaseFencedError` (``token_mismatch``) and nothing
                 changes, ``force`` included. A wrap prepared without a lease, or
                 any wrap while no lease is live, cancels as before.
+            prepare_id: The ``prepare_id`` the wrap's ``prepare_wrap`` returned (since
+                4.2.0; :meth:`wrap_status_snapshot` reads the open wrap's), named as
+                the save names it. Needs ``expect_token``. Given, the wrap is cleared
+                only if its prepare id is this one, compared under the same write lock
+                as the token: a wrap prepared again under the caller's token (a process
+                before 4.0.7 can do that) raises :class:`WrapOwnershipError` with
+                ``actual == expected`` and ``actual_prepare_id`` set to the open wrap's
+                id, or ``None`` when it has none, and nothing changes. ``None`` (the
+                default) compares the token alone, as before 4.2.0.
 
         Returns a :class:`WrapCancelReceipt` describing **what this call
         actually cleared**, read inside the same transaction as the clear —
@@ -8527,6 +8585,13 @@ class Store:
             )
         if expect_partial and expect_token is not None:
             raise ValueError("wrap_cancelled: expect_partial and expect_token are exclusive.")
+        if prepare_id is not None:
+            if not isinstance(prepare_id, str) or not prepare_id:
+                raise ValueError("wrap_cancelled: prepare_id must be None or a non-empty str")
+            if expect_token is None:
+                raise ValueError(
+                    "wrap_cancelled: prepare_id needs expect_token: a prepare id names a "
+                    "wrap together with the token its prepare_wrap returned.")
         if lease_token is not None and (not isinstance(lease_token, str) or not lease_token):
             raise ValueError("wrap_cancelled: lease_token must be a non-empty str")
         with self._db_boundary("wrap_cancelled"):
@@ -8543,6 +8608,10 @@ class Store:
             cancelled_gated_raw = self._get_metadata("wrap_gated_session")
             cancelled_roots_raw = self._get_metadata("wrap_derive_roots")
             cancelled_bound_raw = self._get_metadata("wrap_bound_token")
+            # Read under the same lock as the clear, like the token: the id itself,
+            # not only the start time it is bound to, since two wraps can share a
+            # clock tick (the save compares it the same way).
+            cancelled_prepare_id = self._wrap_prepare_id()
 
             # ⚠ PARSE AND CLASSIFY BEFORE THE COMMIT, NOT AFTER. This ran
             # after the clear at first, and codex reproduced the consequence:
@@ -8624,6 +8693,22 @@ class Store:
                     session_id=session_id,
                     force=force is True,
                     bound=bound,
+                    prepare_id=prepare_id,
+                    actual_prepare_id=cancelled_prepare_id,
+                )
+            if prepare_id is not None and cancelled_prepare_id != prepare_id:
+                # The token matched but the wrap is not the one the caller prepared:
+                # it was ended and another prepared under the same token.
+                raise WrapOwnershipError(
+                    expected=expect_token or "",
+                    actual=cancelled_token or None,
+                    partial_state=partial_state,
+                    gated_session=(cancelled_gated_raw or None) if complete else None,
+                    session_id=session_id,
+                    force=force is True,
+                    bound=bound,
+                    prepare_id=prepare_id,
+                    actual_prepare_id=cancelled_prepare_id,
                 )
 
             # A wrap opened with a caller-supplied token ends only by that token or
@@ -8865,8 +8950,11 @@ class Store:
         """The wrap lifecycle as one committed state: ``started_at``
         (:meth:`get_wrap_started_at`), ``snapshot`` (:meth:`load_wrap_snapshot`, or
         ``None`` with ``partial_error`` set when the state is partial), ``gated_session``
-        (:meth:`wrap_gated_session`) and ``bound_token`` (:meth:`wrap_bound_token`).
-        Read in one transaction, so a wrap that completes and is replaced meanwhile
+        (:meth:`wrap_gated_session`), ``bound_token`` (:meth:`wrap_bound_token`) and
+        ``prepare_id``, the open wrap's prepare id (``None`` when idle or when the wrap
+        has none: a process before 4.2.0 prepared it, or it was opened without
+        ``prepare_wrap``); a caller who lost the prepare reply can cancel or save the
+        wrap with it. Read in one transaction, so a wrap that completes and is replaced meanwhile
         cannot lend one wrap's fields to another's."""
         with self._db_boundary("wrap_status_snapshot"), self._read_snapshot():
             started_at = self.get_wrap_started_at()
@@ -8879,7 +8967,8 @@ class Store:
                 snapshot, partial_error = None, exc
             gated = self.wrap_gated_session()
             bound = self.wrap_bound_token()
-        return WrapStatusSnapshot(started_at, snapshot, partial_error, gated, bound)
+            prepare_id = self._wrap_prepare_id()
+        return WrapStatusSnapshot(started_at, snapshot, partial_error, gated, bound, prepare_id)
 
     def _open_wrap_state(
         self, operation: StoreOperation = "get_wrap_started_at",

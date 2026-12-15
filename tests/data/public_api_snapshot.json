@@ -3848,6 +3848,20 @@
       "choices": null,
       "const": null,
       "default": null,
+      "dest": "prepare_id",
+      "flags": [
+       "--prepare-id"
+      ],
+      "metavar": null,
+      "nargs": null,
+      "required": false,
+      "type": null
+     },
+     {
+      "action": "_StoreAction",
+      "choices": null,
+      "const": null,
+      "default": null,
       "dest": "session_id",
       "flags": [
        "--session-id"
@@ -5205,7 +5219,7 @@
     },
     "wrap_cancelled": {
      "kind": "method",
-     "signature": "(self, *, expect_token: 'str | None' = None, session_id: 'str | None' = None, force: 'bool' = False, expect_partial: 'bool' = False, lease_token: 'str | None' = None) -> \"'WrapCancelReceipt'\""
+     "signature": "(self, *, expect_token: 'str | None' = None, session_id: 'str | None' = None, force: 'bool' = False, expect_partial: 'bool' = False, lease_token: 'str | None' = None, prepare_id: 'str | None' = None) -> \"'WrapCancelReceipt'\""
     },
     "wrap_completed": {
      "kind": "method",
@@ -5530,7 +5544,7 @@
      "name": "save_continuity"
     },
     {
-     "description": "Abandon a wrap that is in progress so a fresh prepare_wrap can run. Call this when prepare_wrap refuses with 'a wrap is already in progress' and that wrap is NOT going to be finished. Episodes are NOT deleted: the next prepare_wrap picks them all up. Check who owns the wrap before cancelling it. One server process runs per client session against a shared store, so the wrap may belong to another session that is still running and part-way through composing its compression; cancelling makes that session's save fail and throws its work away. Call `status` first — it reports when the wrap started, and one opened moments ago is probably a live peer rather than a corpse. Prefer finishing a wrap you opened yourself, and do not cancel to get past a save_continuity refusal you can fix by editing the text: save again. Pass the wrap_token prepare_wrap gave you if the wrap is yours; omit it to cancel whatever is current. A refusal says why.",
+     "description": "Abandon a wrap that is in progress so a fresh prepare_wrap can run. Call this when prepare_wrap refuses with 'a wrap is already in progress' and that wrap is NOT going to be finished. Episodes are NOT deleted: the next prepare_wrap picks them all up. Check who owns the wrap before cancelling it. One server process runs per client session against a shared store, so the wrap may belong to another session that is still running and part-way through composing its compression; cancelling makes that session's save fail and throws its work away. Call `status` first — it reports when the wrap started, and one opened moments ago is probably a live peer rather than a corpse. Prefer finishing a wrap you opened yourself, and do not cancel to get past a save_continuity refusal you can fix by editing the text: save again. Pass the wrap_token and prepare_id prepare_wrap gave you if the wrap is yours; omit them to cancel whatever is current. A refusal says why.",
      "inputSchema": {
       "properties": {
        "force": {
@@ -5540,6 +5554,13 @@
        "partial": {
         "description": "Clear corrupt (partial) wrap state only; needs no token.",
         "type": "boolean"
+       },
+       "prepare_id": {
+        "description": "The prepare id from the same prepare_wrap reply; needs wrap_token. Pass it: the cancel is then refused for any other wrap, one prepared again under the same token included.",
+        "maxLength": 32,
+        "minLength": 32,
+        "pattern": "^[0-9a-f]{32}$",
+        "type": "string"
        },
        "session_id": {
         "description": "Your session, for a wrap prepared under the consolidate gate.",
@@ -6127,7 +6148,7 @@
    "bases": [
     "anneal_memory.store.AnnealMemoryError"
    ],
-   "init": "(*, expected: 'str', actual: 'str | None', partial_state: 'bool' = False, gated_session: 'str | None' = None, session_id: 'str | None' = None, force: 'bool' = False, expect_partial: 'bool' = False, bound: 'bool' = False) -> 'None'",
+   "init": "(*, expected: 'str', actual: 'str | None', partial_state: 'bool' = False, gated_session: 'str | None' = None, session_id: 'str | None' = None, force: 'bool' = False, expect_partial: 'bool' = False, bound: 'bool' = False, prepare_id: 'str | None' = None, actual_prepare_id: 'str | None' = None) -> 'None'",
    "kind": "class",
    "members": {},
    "module": "anneal_memory.store"
@@ -7076,6 +7097,13 @@
     "partial": {
      "description": "Clear corrupt (partial) wrap state only; needs no token.",
      "type": "boolean"
+    },
+    "prepare_id": {
+     "description": "The prepare id from the same prepare_wrap reply; needs wrap_token. Pass it: the cancel is then refused for any other wrap, one prepared again under the same token included.",
+     "maxLength": 32,
+     "minLength": 32,
+     "pattern": "^[0-9a-f]{32}$",
+     "type": "string"
     },
     "session_id": {
      "description": "Your session, for a wrap prepared under the consolidate gate.",

@@ -292,8 +292,8 @@ TOOLS: list[dict[str, Any]] = [
             "probably a live peer rather than a corpse. Prefer finishing a wrap "
             "you opened yourself, and do not cancel to get past a "
             "save_continuity refusal you can fix by editing the text: save again. "
-            "Pass the wrap_token prepare_wrap gave you if the wrap is yours; "
-            "omit it to cancel whatever is current. A refusal says why."
+            "Pass the wrap_token and prepare_id prepare_wrap gave you if the wrap "
+            "is yours; omit them to cancel whatever is current. A refusal says why."
         ),
         "inputSchema": {
             "type": "object",
@@ -314,6 +314,17 @@ TOOLS: list[dict[str, Any]] = [
                 "partial": {
                     "type": "boolean",
                     "description": "Clear corrupt (partial) wrap state only; needs no token.",
+                },
+                "prepare_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$",
+                    "minLength": 32,
+                    "maxLength": 32,
+                    "description": (
+                        "The prepare id from the same prepare_wrap reply; needs "
+                        "wrap_token. Pass it: the cancel is then refused for any "
+                        "other wrap, one prepared again under the same token included."
+                    ),
                 },
             },
         },

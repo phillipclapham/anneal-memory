@@ -1644,6 +1644,7 @@ def test_deleting_the_wrong_branch_still_names_what_blocks_the_right_one(store, 
     rep = import_ledger(store, _grown("one"))
     assert rep.imported == [] and _id(20) in rep.chain_problems[-1]
     assert "no episode left here" in rep.chain_problems[-1]
+    assert "the wrong branch was deleted" in rep.chain_problems[-1]
     _delete_branch(store, "two")
     assert [i["id"] for i in import_ledger(store, _grown("one")).imported] == [_id(0xff)]
 
@@ -1760,3 +1761,23 @@ def test_the_recovery_names_every_episode_to_delete(store, monkeypatch):
     _as_an_older_writer(store, monkeypatch, many)
     problem = import_ledger(store, _branch("one")).chain_problems[-1]
     assert all(_id(20 + i) in problem for i in range(12)) and "Back up" in problem
+
+
+def test_a_stored_row_without_prev_is_placed_by_its_ledger(store, monkeypatch):
+    one = _branch("one")
+    recs = _records(one)
+    del recs[-1]["metadata"]["team"]["prev"]
+    store.import_team_entries(recs)
+    _as_an_older_writer(store, monkeypatch, _branch("two"))
+    [problem] = import_ledger(store, one).chain_problems
+    assert "not known" not in problem and _id(11) in _part(problem, _id(10))
+
+
+def test_records_without_chain_do_not_grow_a_fork_from_an_unknown_line(store, monkeypatch):
+    _as_an_older_writer(store, monkeypatch, _branch("one"))
+    _as_an_older_writer(store, monkeypatch, _branch("two"))
+    lines = ledger("alice", [RULING, {"type": "finding", "reason": "branch one", "id": _id(10)},
+                             ACK | {"id": _id(12)}, _retire(13) | {"ts": "2026-10-04T13:00:00Z"}])
+    out = store.import_team_entries(_records(lines[-1:]))
+    assert out["imported"] == [] and out["links_made"] == [] and out["stored_forks"]
+    assert _ruling_shows(store)

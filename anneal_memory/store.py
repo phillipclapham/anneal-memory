@@ -5629,11 +5629,14 @@ class Store:
                 kids.setdefault((row["source"], row["prev"]), []).append(row["hash"])
         # A taken line's hash covers every line above it, so those are taken too (a row
         # from before team_chain brings the acks above it when its ledger comes again).
-        # Before the forks are read: a missing ack can be what hides one.
+        # Before the forks are read: a missing ack can be what hides one. A stored row
+        # whose metadata names no predecessor gets its own line from the ledger.
         prev_of = {e["hash"]: e["prev"] for e in chain}
+        stored = {row["hash"] for row in by_entry.values() if isinstance(row["hash"], str)}
         implied: set[str] = set()
         for e in chain:
-            h = e["prev"] if e["hash"] in taken else ""
+            h = (e["prev"] if e["hash"] in taken else
+                 e["hash"] if e["hash"] in stored and isinstance(e["prev"], str) else "")
             while h in prev_of and h not in taken and h not in implied:
                 implied.add(h)
                 h = prev_of[h]
@@ -5656,9 +5659,11 @@ class Store:
             while h and h not in under_held:
                 path.append(h)
                 p = taken.get(h)
-                if p is None:
-                    h = ""
-                    break
+                if p is None:  # not known to be off the fork: a call without ``chain``
+                    broken = [k for k, on in held_kids.items() if k[0] == source and on]
+                    blocking.update(broken)
+                    under_held.update(dict.fromkeys(path, bool(broken)))
+                    return bool(broken)
                 if held_kids.get((source, p), set()) - {h}:
                     under_held.update(dict.fromkeys(path, True))
                     blocking.add((source, p))

@@ -5594,18 +5594,49 @@ class Store:
         ``team_chain``, and add the accepted ones to it. One rule: after a line the
         store took, only the successor it took is accepted.
 
+        A fork the store already holds (two lines taken after one, by an earlier
+        version or before the upgrade) is returned in ``stored_forks`` while two of
+        its branches still have a stored episode, and a new line that continues one
+        branch of a fork whose other branch has one is refused.
+
         Returns ``conflicts`` (``{id, stored_hash, offered_hash}``: a stored id under
         another hash), ``ids`` (every id in conflict, one offered with two hashes
-        included), and ``off`` (hash -> reason: the lines of another chain, which are
-        a conflicting line, a fork, and all that follow either)."""
+        included), ``off`` (hash -> reason: the lines of another chain, which are
+        a conflicting line, a fork, and all that follow either) and ``stored_forks``
+        (``{source, after, branches}``: ``after`` the entry id, else the hash, of the
+        line both branches follow; ``branches`` per held branch its stored entries as
+        ``{id, episode}``)."""
         # Rows imported before team_chain, or by a v3 stream.
         self._remember_chain((held["hash"], held["prev"], held["source"])
                              for held in by_entry.values())
         taken: dict[str, str] = {}
         after: set[tuple[str, str]] = set()  # (source, hash) with a successor taken
+        kids: dict[tuple[str, str], list[str]] = {}
         for row in self._conn.execute("SELECT hash, prev, source FROM team_chain"):
             taken[row["hash"]] = row["prev"]
             after.add((row["source"], row["prev"]))
+            if row["prev"]:
+                kids.setdefault((row["source"], row["prev"]), []).append(row["hash"])
+        held_kids, stored_forks = self._stored_forks(kids, taken, by_entry)
+        under_held: dict[str, bool] = {}
+
+        def continues_held_fork(h: str, source: str) -> bool:
+            """Whether line ``h`` or a line above it is one branch of a taken fork
+            whose other branch has a stored episode."""
+            path: list[str] = []
+            while h and h not in under_held:
+                path.append(h)
+                p = taken.get(h, prev_of.get(h))
+                if p is None:
+                    h = ""
+                    break
+                if held_kids.get((source, p), set()) - {h}:
+                    under_held.update(dict.fromkeys(path, True))
+                    return True
+                h = p
+            found = under_held.get(h, False) if h else False
+            under_held.update(dict.fromkeys(path, found))
+            return found
         # A taken line's hash covers every line above it, so those are taken too (a row
         # from before team_chain brings the acks above it when its ledger comes again).
         prev_of = {e["hash"]: e["prev"] for e in chain}
@@ -5647,6 +5678,9 @@ class Store:
             elif e["prev"] and e["hash"] not in implied and (e["source"], e["prev"]) in after:
                 off[e["hash"]] = ("a fork: this store took another entry after the same "
                                   "one, in an earlier import or earlier in this one")
+            elif held_kids and continues_held_fork(e["prev"], e["source"]):
+                off[e["hash"]] = ("it continues one branch of a fork this store already "
+                                  "holds, and the store holds entries of another branch")
             else:
                 accepted.append((e["hash"], e["prev"], e["source"]))
                 taken[e["hash"]] = e["prev"]
@@ -5654,7 +5688,49 @@ class Store:
         self._remember_chain(accepted)
         # A line offered twice is one conflict.
         once = {(c["id"], c["offered_hash"]): c for c in conflicts}
-        return {"conflicts": list(once.values()), "ids": ids, "off": off}
+        return {"conflicts": list(once.values()), "ids": ids, "off": off,
+                "stored_forks": stored_forks}
+
+    @staticmethod
+    def _stored_forks(
+        kids: dict[tuple[str, str], list[str]], taken: dict[str, str],
+        by_entry: dict[str, dict[str, Any]],
+    ) -> tuple[dict[tuple[str, str], set[str]], list[dict[str, Any]]]:
+        """For each taken line with two taken successors (a fork the store holds):
+        the successors that have a stored episode at or below them, keyed by
+        ``(source, line)``, and the forks where two or more do, named for the report.
+        A line above an ack that ``team_chain`` lacks is not reached (the stated
+        limit of rows imported before the table)."""
+        forks = {k: v for k, v in kids.items() if len(v) > 1}
+        if not forks:
+            return {}, []
+        fork_kids = {h for v in forks.values() for h in v}
+        # Every taken line at or above a stored episode -> the nearest fork successor
+        # at or above it (None when there is none); its keys are the held lines.
+        nearest: dict[str, str | None] = {}
+        rows: dict[str, list[dict[str, str]]] = {}
+        for entry_id, row in sorted(by_entry.items()):
+            h = row["hash"]
+            path: list[str] = []
+            while isinstance(h, str) and h in taken and h not in nearest:
+                path.append(h)
+                h = taken[h]
+            kid = nearest.get(h) if isinstance(h, str) else None
+            for x in reversed(path):
+                kid = x if x in fork_kids else kid
+                nearest[x] = kid
+            kid = nearest.get(row["hash"]) if isinstance(row["hash"], str) else None
+            while kid is not None:  # every branch above it, a nested fork's included
+                rows.setdefault(kid, []).append({"id": entry_id, "episode": row["ep"]})
+                kid = nearest.get(taken[kid])
+        held = set(nearest)
+        held_kids = {k: {h for h in v if h in held} for k, v in forks.items()}
+        by_hash = {row["hash"]: entry_id for entry_id, row in by_entry.items()}
+        stored = [
+            {"source": source, "after": by_hash.get(prev, prev),
+             "branches": [rows.get(h, []) for h in sorted(v)]}
+            for (source, prev), v in sorted(held_kids.items()) if len(v) > 1]
+        return held_kids, stored
 
     @staticmethod
     def _team_held_fields(rec: dict[str, Any], ep_id: str) -> dict[str, Any]:
@@ -5812,7 +5888,9 @@ class Store:
           Default: the records alone, which must then be in chain order, and a fork
           off an entry that makes no record (an ack) is not seen: pass the chain. An
           id is in conflict when the chain carries it with a hash other than the
-          stored one, or with two hashes. A ``chain`` without a line for each record
+          stored one, or with two hashes. ``team-import`` gives, after the chain, the
+          lines its walk refused that carry an id the input holds twice, so that id
+          is in conflict here too. A ``chain`` without a line for each record
           (its id with its hash), or with a line before its predecessor, is refused
           with ``ValueError`` before anything is written.
         - An entry of another chain than the one this store took (a fork, or an entry
@@ -5820,9 +5898,13 @@ class Store:
           ``chain_refused`` as ``{id, reason}``. The lines taken are kept in
           ``team_chain``, which outlives the episodes. A row imported before that
           table existed brings only its own line, so a fork off an ack or a refused
-          entry above it is not seen until its ledger is imported again, and one taken
-          before then stays. A process running a version without the table checks no
-          fork, and the rows it writes count as taken: upgrade every process that
+          entry above it is not seen until its ledger is imported again. A fork the
+          store already holds (taken before then, or by a process running a version
+          without the table, which checks no fork) is returned in ``stored_forks`` as
+          ``{source, after, branches}`` on every call while two of its branches hold
+          a stored episode, and a line that continues a branch of it is refused while
+          another branch holds one; deleting one branch's episodes ends it. An
+          earlier version still takes a fork and grows it: upgrade every process that
           imports into the store together.
         - Links are made from the ledger's own ``supersedes`` ids, mapped to
           episode ids through the stored entry ids, and only between team
@@ -5997,7 +6079,8 @@ class Store:
                 "conflicts": conflicts, "links_made": made,
                 "links_pending": pending, "links_refused": refused,
                 "links_unauthorized": unauthorized, "already_removed": removed,
-                "links_to_removed": to_removed, "chain_refused": chain_refused}
+                "links_to_removed": to_removed, "chain_refused": chain_refused,
+                "stored_forks": judged["stored_forks"]}
 
     def supersession_problem(self, *, old_id: str, new_id: str) -> str | None:
         """Why a proposed link would be refused, or None if it would record.

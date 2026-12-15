@@ -16,7 +16,8 @@ What it guarantees:
   ``sha256(prev + canonical(entry))`` and its ``prev`` is the hash of the entry
   before it, back to the chain start (``prev == ""``). Entries after a break, a
   fork or a gap are refused and reported; the verified prefix imports. A fork is also
-  refused against the branch an earlier import took.
+  refused against the branch an earlier import took, and a fork the store already
+  holds is named on every import, neither branch growing, until one is deleted.
 - **Never re-attributed.** ``source`` is ``team:<author>`` from the entry's own
   ``author`` field, and a chain whose entries name different authors is cut at
   the first change. The chain shows a line edited, removed or reordered inside the
@@ -25,7 +26,8 @@ What it guarantees:
   is what guards both).
 - **Idempotent by ledger id.** Re-importing changes nothing; the same id with a
   different hash is reported as a conflict and never overwritten, the entries after it
-  are refused, and no link is made onto that id in that import. An entry the store
+  are refused, and no link is made onto that id in that import; a line refused as a
+  fork, a gap or in a refused file still claims its id. An entry the store
   held and then pruned (retention) or deleted stays removed: the store keeps its ledger
   id and hash (no content; both are in the shared ledger), and reports it in
   ``already_removed``.
@@ -662,9 +664,12 @@ def _line_entry(line: str, pos: str, report: TeamImportReport) -> dict | None:
 
 
 def _verified_chains(
-    lines: Iterable[str], report: TeamImportReport
+    lines: Iterable[str], report: TeamImportReport, offside: list[dict] | None = None,
 ) -> list[dict]:
-    """Entries that pass the chain walk, in stream order.
+    """Entries that pass the chain walk, in stream order. ``offside``, when given,
+    gets every hash-valid entry the walk refused (a fork, a gap, a second root, a
+    line of a refused file), in stream order: each still says what its author
+    wrote under its id.
 
     The input is ONE TRUST UNIT: a stream the caller vouches for (Levain's export on
     stdin). A chain is a contiguous run: it starts at a ``prev == ""`` root and each
@@ -702,6 +707,11 @@ def _verified_chains(
                     f"{label}: the file's lines come back after another file began; "
                     "the second run is not imported"
                 )
+        if frame_refused and offside is not None and line.strip():
+            # Read without a report: the file's refusal was said once above.
+            e = _line_entry(line, "", TeamImportReport())
+            if e is not None:
+                offside.append(e)
         if frame_refused or not line.strip():
             continue
         pos = f"line {n}" if label is None else f"{label}:{n}"
@@ -723,11 +733,15 @@ def _verified_chains(
                 report.chain_problems.append(
                     f"{who}: the file does not start at a root; the whole file is refused"
                 )
+                if offside is not None:
+                    offside.append(e)
                 continue
             if is_root and not first:
                 report.chain_problems.append(
                     f"{who}: a second root in one file, not imported"
                 )
+                if offside is not None:
+                    offside.append(e)
                 continue
         if e["hash"] in seen_hash:
             # The same line twice (a file given twice) is harmless. A repeat moves no
@@ -740,12 +754,16 @@ def _verified_chains(
                 f"{who}: does not continue the entry before it (a gap, a fork, or "
                 "another file's chain), not imported"
             )
+            if offside is not None:
+                offside.append(e)
             continue
         if not is_root and e.get("author") != run_author:
             report.chain_problems.append(
                 f"{who}: names author {e.get('author')!r} inside {run_author!r}'s "
                 "chain; the chain is cut here"
             )
+            if offside is not None:
+                offside.append(e)
             continue
         run_author = e.get("author")
         last_hash = e["hash"]
@@ -964,6 +982,20 @@ def _import_v3(store: Store, lines: Iterable[str], report: TeamImportReport,
     return report
 
 
+def _stored_fork_text(fork: dict[str, Any]) -> str:
+    """One stored fork (``Store.import_team_entries``'s ``stored_forks``) as a line."""
+    def branch(rows: list[dict[str, str]]) -> str:
+        named = ", ".join(f"{r['id']} (episode {r['episode']})" for r in rows[:10])
+        return f"[{named}{f', and {len(rows) - 10} more' if len(rows) > 10 else ''}]"
+    return (
+        f"{fork['source']}: this store holds two branches of one ledger chain after "
+        f"{fork['after']}, taken by an earlier version or before this one checked forks "
+        f"across imports: {' and '.join(branch(b) for b in fork['branches'])}. Neither "
+        "branch grows while another one holds entries here. Delete the episodes of the "
+        "branch the ledger does not carry, each with `anneal-memory --db <this store> "
+        "delete <episode id>`; the next import takes the growth of the branch left.")
+
+
 def import_ledger(
     store: Store,
     lines: Iterable[str],
@@ -1000,7 +1032,8 @@ def import_ledger(
                              "a v3 stream carries the exporter's verdict")
         return _import_v3(store, lines, report, dry_run)
     valid: list[dict] = []
-    verified = _verified_chains(lines, report)
+    offside: list[dict] = []
+    verified = _verified_chains(lines, report, offside)
     for e in verified:
         problem = _entry_problem(e)
         if problem:
@@ -1012,9 +1045,10 @@ def import_ledger(
             valid.append(e)
     # The same ledger id with two different hashes inside one batch (an ack, a retire
     # and an entry refused above included): import neither, so the outcome does not
-    # depend on line order.
+    # depend on line order. A line the walk refused (a fork, a gap, a refused file)
+    # is a claim on its id too: a link onto that id cannot tell which entry it means.
     by_id: dict[str, set[str]] = {}
-    for e in verified:
+    for e in (*verified, *offside):
         if _owns_id(e):
             by_id.setdefault(e["id"], set()).add(e["hash"])
     clash = {i for i, hs in by_id.items() if len(hs) > 1}
@@ -1043,12 +1077,31 @@ def import_ledger(
     # refused entry makes no episode, and is still evidence of which chain this is.
     chain = [{"id": e["id"] if _owns_id(e) else None, "hash": e["hash"],
               "prev": e["prev"], "source": _source(e)} for e in verified]
+    # The walk-refused lines of a clashing id go after it, so the store sees the id
+    # in conflict and refuses links onto it; it refuses such a line by its id, never
+    # takes it. Parents first: the store refuses a line given before its predecessor.
+    on_chain = {e["hash"] for e in verified}
+    extra = {e["hash"]: e for e in offside
+             if _owns_id(e) and e["id"] in clash and e["hash"] not in on_chain}
+    depth: dict[str, int] = {}
+    for h0 in extra:
+        path, h = [], h0
+        while h in extra and h not in depth:
+            path.append(h)
+            h = extra[h]["prev"]
+        d = depth.get(h, -1)
+        for h in reversed(path):
+            d += 1
+            depth[h] = d
+    chain += [{"id": e["id"], "hash": e["hash"], "prev": e["prev"], "source": _source(e)}
+              for e in sorted(extra.values(), key=lambda e: depth[e["hash"]])]
     result = store.import_team_entries(
         records, dry_run=dry_run, link_authority=tuple(link_authority),
         call_owners=tuple(call_owners), chain=chain,
     )
     report.chain_problems.extend(
         f"{r['id']}: {r['reason']}, not imported" for r in result["chain_refused"])
+    report.chain_problems.extend(_stored_fork_text(f) for f in result["stored_forks"])
     report.imported = result["imported"]
     report.already_present = result["already_present"]
     report.conflicts.extend(c for c in result["conflicts"] if c["id"] not in clash)

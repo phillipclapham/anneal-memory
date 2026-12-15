@@ -1549,3 +1549,62 @@ def test_the_store_method_takes_one_shot_iterators(store):
     assert len(out["imported"]) == 1
     [e] = (json.loads(x) for x in ledger("bob", [{**RULING, "id": "bob-20261004120000-00000001"}]))
     assert len(store.import_team_entries(iter(_records([json.dumps(e)])))["imported"]) == 1
+
+
+@pytest.mark.parametrize("framed", [False, True])
+def test_a_retire_does_not_land_through_files_that_carry_its_target_twice(store, framed):
+    # Review 1214, limit 1: the second A0 sat on a fork in another file, so the walk
+    # refused it, the id was never in conflict and bob's retire hid the stored ruling.
+    from anneal_memory.team import frame_stream
+    import_ledger(store, ledger("alice", [RULING]))
+    files = [("a.jsonl", ledger("alice", [RULING, {"type": "finding", "reason": "f"}])),
+             ("b.jsonl", ledger("alice", [RULING, {**RULING, "id": A0, "words": "rename it"}])),
+             ("c.jsonl", ledger("bob", [{"type": "retire", "supersedes": [A0], "reason": "x"}]))]
+    lines = frame_stream(files) if framed else [x for _, f in files for x in f]
+    rep = import_ledger(store, lines, link_authority=("bob",))
+    assert [c["id"] for c in rep.conflicts] == [A0]
+    assert rep.links_made == [] and [l["target"] for l in rep.links_refused] == [A0]
+    assert _ruling_shows(store)
+
+
+def _as_an_older_writer(store, monkeypatch, lines):
+    """Import ``lines`` as a version without team_chain does: no fork is checked and
+    no line is recorded."""
+    with monkeypatch.context() as m:
+        m.setattr(Store, "_judge_chain", lambda self, chain, by_entry, gone: {
+            "conflicts": [], "ids": set(), "off": {}, "stored_forks": []})
+        assert import_ledger(store, lines).imported
+
+
+def _grown(tag):
+    held = _branch(tag)
+    tip = json.loads(held[-1])
+    return [*held, json.dumps(seal({"v": 1, "id": _id(0xff), "ts": "2026-10-04T13:00:00Z",
+                                    "author": "alice", "type": "finding", "reason": f"grown {tag}",
+                                    "paths": [], "supersedes": []}, tip["hash"]))]
+
+
+def test_a_fork_stored_before_the_upgrade_is_named_until_one_branch_is_deleted(store, monkeypatch):
+    # Review 1214, limit 2: replaying the original ledger over a stored fork was clean.
+    _as_an_older_writer(store, monkeypatch, _branch("one"))
+    _as_an_older_writer(store, monkeypatch, _branch("two"))
+    rep = import_ledger(store, _branch("one"))
+    [problem] = rep.chain_problems
+    assert not rep.clean and "two branches" in problem and f"after {A0}" in problem
+    assert all(_id(n) in problem for n in (10, 11, 20, 21)) and "delete" in problem
+    for ep in store.recall(limit=20).episodes:
+        if "two" in ep.content:
+            store.delete(ep.id)
+    assert import_ledger(store, _branch("one")).clean
+    assert [i["id"] for i in import_ledger(store, _grown("one")).imported] == [_id(0xff)]
+
+
+def test_a_stored_fork_does_not_grow(store, monkeypatch):
+    # Review 1214, limit 3: an older version took branch two after this one took branch
+    # one, and the next import took two's growth.
+    import_ledger(store, _branch("one"))
+    _as_an_older_writer(store, monkeypatch, _branch("two"))
+    for tag in ("two", "one"):
+        rep = import_ledger(store, _grown(tag))
+        assert rep.imported == [] and any(_id(0xff) in p for p in rep.chain_problems)
+    assert not any("grown" in t for t in _texts(store))

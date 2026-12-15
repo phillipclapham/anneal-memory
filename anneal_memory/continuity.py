@@ -659,15 +659,16 @@ def format_wrap_package_text(result: PrepareWrapResult) -> str:
 
 def lease_refusal_text(
     exc: LeaseFencedError, *, saving: bool, wrap_token: str | None = None, mcp: bool = False,
-    store: Store | None = None, partial: bool = False,
+    store: Store | None = None, partial: bool = False, prepare_id: str | None = None,
 ) -> str:
     """One line for a transport that caught a :class:`LeaseFencedError` at a save or a
     cancel: what happened, that nothing was written, and the next step. Shared by the
     CLI and the MCP handlers so they say the same thing. Given ``store``, the CLI cancel
     names it (``--db``, absolute): a bare one acts on the default store. A refused cancel's
-    library call keeps the condition the cancel named (``partial``, or ``wrap_token``):
-    the lease holder may replace the wrap first, and the lease token alone ends any wrap
-    of that lease."""
+    library call keeps the condition the cancel named (``partial``, or ``wrap_token``
+    with its ``prepare_id``): the lease holder may replace the wrap first, and the lease
+    token alone ends any wrap of that lease. A refused save's cancel keeps the
+    ``prepare_id`` too."""
     if saving:
         if exc.reason == "version_moved":
             what = ("another identity version was written since this step was prepared "
@@ -680,13 +681,16 @@ def lease_refusal_text(
         tok = wrap_token or "<token>"
         db = f"--db {_db_arg(store)} " if store is not None else ""
         redo = (
-            f"call wrap_cancel with wrap_token {tok}, then prepare_wrap again" if mcp
-            else f"run `anneal-memory {db}wrap-cancel --wrap-token {tok}`, then prepare-wrap again"
+            f"call wrap_cancel with wrap_token {tok}"
+            f"{f' and prepare_id {prepare_id}' if prepare_id else ''}, then prepare_wrap again" if mcp
+            else f"run `anneal-memory {db}wrap-cancel --wrap-token {tok}"
+                 f"{f' --prepare-id {prepare_id}' if prepare_id else ''}`, then prepare-wrap again"
         )
         return (f"Error: this reply was not saved: {what}. Nothing was written. "
                 f"Cancel the step and prepare it again: {redo}.")
     named = "expect_partial=True, " if partial else (
-        f"expect_token={wrap_token!r}, " if wrap_token else "")
+        f"expect_token={wrap_token!r}, " if wrap_token else "") + (
+        f"prepare_id={prepare_id!r}, " if prepare_id else "")
     return (
         "Error: the wrap was not cancelled: a consolidation lease (a 3.x feature) holds it "
         f"and a cancel must present the lease token (reason={exc.reason}). Nothing was "

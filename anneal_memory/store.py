@@ -1084,9 +1084,10 @@ class WrapOwnershipError(AnnealMemoryError):
       after clearing it.
     * ``actual == expected`` with ``prepare_id`` set — the caller named the token
       and the prepare id (4.2.0), and the open wrap has that token but another
-      prepare id, or none (``actual_prepare_id``): the caller's wrap was ended and
-      another prepared under the same token (a process before 4.0.7 can do that).
-      Cancelling it destroys that wrap's compression. Back off.
+      prepare id, or none (``actual_prepare_id``). If the pair came from one
+      ``prepare_wrap``, the caller's wrap was ended and another prepared under the same
+      token (a process before 4.0.7 can do that): cancelling it destroys that wrap's
+      compression, so back off. Otherwise the id given is a wrong one.
     * ``expect_partial`` True — the caller asked for ``expect_partial=True`` and
       the store is no longer partial: ``actual`` is the healthy wrap now in
       progress, or ``None`` when idle. Test the attribute, never ``expected``:
@@ -1179,8 +1180,8 @@ class WrapOwnershipError(AnnealMemoryError):
                 f"expect_token can end a wrap opened since."
             )
         elif prepare_id is not None and actual == expected:
-            # The token matched; the prepare id did not. The wrap the caller prepared
-            # is gone, so its cancel is done; the open one is another caller's.
+            # The token matched; the prepare id did not: the wrap the caller prepared is
+            # gone and the open one is another caller's, or the id given is a wrong one.
             has = (f"prepare id {actual_prepare_id!r}" if actual_prepare_id else
                    "no prepare id")
             then = (
@@ -1190,10 +1191,12 @@ class WrapOwnershipError(AnnealMemoryError):
             )
             super().__init__(
                 f"wrap_cancelled: caller claims wrap {expected!r} with prepare id "
-                f"{prepare_id!r}, but the wrap open under that token has {has}: the wrap "
-                f"you prepared was ended and another was prepared under the same token. "
-                f"Nothing was changed. Treat your cancel as already done; cancelling the "
-                f"open wrap would destroy its compression.{then}"
+                f"{prepare_id!r}, but the wrap open under that token has {has}. Nothing was "
+                f"changed. If the token and the id came from one prepare_wrap, the wrap you "
+                f"prepared was ended and another was prepared under the same token: treat "
+                f"your cancel as already done, since cancelling the open wrap would destroy "
+                f"its compression. If not, cancel again with the id that prepare_wrap "
+                f"returned.{then}"
             )
         elif bound:
             # No recipe, as for a gated wrap: only the holder of the token, or the
@@ -8690,6 +8693,7 @@ class Store:
                     expect_partial=True,
                     actual=(cancelled_token or None) if complete else None,
                     partial_state=False,
+                    actual_prepare_id=cancelled_prepare_id,
                 )
             if expect_token is not None and cancelled_token != expect_token:
                 raise WrapOwnershipError(
@@ -8960,8 +8964,9 @@ class Store:
         (:meth:`wrap_gated_session`), ``bound_token`` (:meth:`wrap_bound_token`) and
         ``prepare_id``, the open wrap's prepare id (``None`` when idle or when the wrap
         has none: a process before 4.2.0 prepared it, or it was opened without
-        ``prepare_wrap``); a caller who lost the prepare reply can cancel or save the
-        wrap with it. Read in one transaction, so a wrap that completes and is replaced meanwhile
+        ``prepare_wrap``); a caller who lost the prepare reply can cancel the wrap with
+        it. It does not show which prompt a reply answers: save a reply with the id
+        that came with its prompt. Read in one transaction, so a wrap that completes and is replaced meanwhile
         cannot lend one wrap's fields to another's."""
         with self._db_boundary("wrap_status_snapshot"), self._read_snapshot():
             started_at = self.get_wrap_started_at()

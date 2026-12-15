@@ -1183,7 +1183,8 @@ class Server:
             return _tool_result(f"Error: {exc}", is_error=True)
         except LeaseFencedError as exc:
             return _tool_result(
-                lease_refusal_text(exc, saving=True, wrap_token=wrap_token, mcp=True),
+                lease_refusal_text(exc, saving=True, wrap_token=wrap_token, mcp=True,
+                                   prepare_id=prepare_id),
                 is_error=True)
         except StoreError as exc:
             if isinstance(exc, _NewerSidecarError):  # a refusal, not an I/O failure
@@ -1319,7 +1320,8 @@ class Server:
             )
         except LeaseFencedError as exc:
             return _tool_result(lease_refusal_text(
-                exc, saving=False, wrap_token=expect_token, partial=partial), is_error=True)
+                exc, saving=False, wrap_token=expect_token, partial=partial,
+                prepare_id=prepare_id), is_error=True)
         except WrapCancelBoundError:
             # No recipe, as for the gated refusal below.
             return _tool_result(
@@ -1400,7 +1402,7 @@ class Server:
             )
             if exc.prepare_id is not None and exc.actual == exc.expected:
                 # The token matched, the prepare id did not: the wrap this caller
-                # prepared is gone. No recipe for another session's gated wrap.
+                # prepared is gone, or the id is a wrong one. No recipe for another session's gated wrap.
                 has = (f"its prepare id is {exc.actual_prepare_id}" if exc.actual_prepare_id
                        else "it has no prepare id (a process before 4.2.0 prepared it, "
                             "or it was opened without prepare_wrap)")
@@ -1409,11 +1411,12 @@ class Server:
                     then = (" Call `status` to see when it started. If it really is "
                             "abandoned, " + inspect + never)
                 return _tool_result(
-                    "Refused: the wrap open under that token is not the one you "
-                    f"prepared: {has}, not the one given. Your wrap was ended and "
-                    "another was prepared under the same token. Nothing was changed; "
-                    "treat your cancel as already done. Cancelling the open wrap "
-                    "would destroy its compression." + then,
+                    "Refused: the prepare id given is not that of the wrap open under that "
+                    f"token: {has}. Nothing was changed. Check that the token and the id "
+                    "you gave came from one prepare reply. If they did, your wrap was ended "
+                    "and another was prepared under the same token: treat your cancel as "
+                    "already done, since cancelling the open wrap would destroy its "
+                    "compression. If not, cancel again with the id from that reply." + then,
                     is_error=True,
                 )
             if exc.bound:
@@ -1592,7 +1595,10 @@ class Server:
         else:
             lines.append("Last wrap: never")
 
-        if status.wrap_in_progress:
+        # Whether a wrap is open, its start time and its prepare id from one read, so a
+        # wrap ended since status() is not shown as one that has no id.
+        open_wrap = self._store.wrap_status_snapshot()
+        if open_wrap.started_at is not None:
             # The START TIME is what makes the wrap_cancel guidance actionable.
             # That tool's description tells the agent to check status first and
             # not to cancel a wrap that began moments ago (it is probably a live
@@ -1600,19 +1606,21 @@ class Server:
             # reported only a boolean, so the check it named could not be
             # performed. Advice pointing at a surface that cannot answer it is
             # the same defect this release exists to close (codex L3).
-            # Start time and prepare id from one read, so they name one wrap.
-            open_wrap = self._store.wrap_status_snapshot()
-            started_at = open_wrap.started_at
             lines.append(
                 "Wrap in progress (prepare_wrap called, save_continuity pending)"
-                + (f" — started {started_at}" if started_at else "")
+                + f" — started {open_wrap.started_at}"
                 + ". One started moments ago is probably a live peer's: finish your own, "
                 "and cancel only a wrap that is abandoned."
             )
-            if open_wrap.prepare_id is not None:
+            if open_wrap.partial_error is not None:
                 lines.append(
-                    f"Prepare id: {open_wrap.prepare_id} (save_continuity and wrap_cancel "
-                    "with it, beside the wrap's token, act only on this wrap)")
+                    "Its recorded state is damaged, so it cannot be saved: wrap_cancel with "
+                    "partial: true clears it")
+            elif open_wrap.prepare_id is not None:
+                lines.append(
+                    f"Prepare id: {open_wrap.prepare_id} (wrap_cancel with it, beside the "
+                    "wrap's token, ends only this wrap; save a reply with the id that came "
+                    "with its own prompt, not with this one because it is the open wrap's)")
             else:
                 lines.append(
                     "Prepare id: none (a process before 4.2.0 prepared this wrap, or it "

@@ -48,7 +48,7 @@ def test_library_a_stale_cancel_with_its_id_is_refused_and_nothing_changes(store
     assert err.prepare_id == prep["prepare_id"] and err.actual_prepare_id is None
     text = str(err)
     assert "has no prepare id" in text and "Nothing was changed" in text
-    assert "Treat your cancel as already done" in text
+    assert "treat your cancel as already done" in text
     assert f"wrap_cancelled(expect_token={TOKEN!r})" in text  # B has no id to name
     assert str(pickle.loads(pickle.dumps(err))) == text
     _assert_b_open(store)
@@ -99,7 +99,7 @@ def test_cli_a_stale_cancel_with_its_id_is_refused_and_nothing_changes(store):
     _older_writer_prepares_again(store.path, token)
     r = _cli(store.path, "wrap-cancel", "--wrap-token", token, "--prepare-id", pid)
     assert r.returncode == 1 and "Traceback" not in r.stderr
-    assert "is not the one you prepared: it has no prepare id" in r.stderr
+    assert "is not that of the wrap open under that token: it has no prepare id" in r.stderr
     assert "treat your cancel as already done" in r.stderr
     assert "--prepare-id <that prepare id>" in r.stderr
     _assert_b_open(store, token)
@@ -127,7 +127,7 @@ def test_mcp_a_stale_cancel_with_its_id_is_refused_and_nothing_changes(store):
     refused = cancel(wrap_token=token, prepare_id=pid)
     assert refused.get("isError")
     said = refused["content"][0]["text"]
-    assert "is not the one you prepared: it has no prepare id" in said
+    assert "is not that of the wrap open under that token: it has no prepare id" in said
     assert "treat your cancel as already done" in said
     _assert_b_open(store, token)
     bad = cancel(wrap_token=token, prepare_id=7)
@@ -237,3 +237,85 @@ def test_status_says_plainly_when_the_open_wrap_has_no_prepare_id(store):
     said = Server(store)._handle_tools_call(
         {"name": "status", "arguments": {}})["content"][0]["text"]
     assert "Prepare id: none (a process before 4.2.0 prepared this wrap" in said
+
+
+def test_a_wrong_id_on_the_callers_own_open_wrap_is_not_called_already_done_outright(store):
+    prep = prepare_wrap(store, tz="UTC")
+    token = prep["wrap_token"]
+    with pytest.raises(WrapOwnershipError) as exc:
+        store.wrap_cancelled(expect_token=token, prepare_id=token)  # the token, twice
+    r = _cli(store.path, "wrap-cancel", "--wrap-token", token, "--prepare-id", token)
+    said = Server(store)._handle_tools_call({"name": "wrap_cancel", "arguments": {
+        "wrap_token": token, "prepare_id": token}})["content"][0]["text"]
+    for text in (str(exc.value), r.stderr, said):
+        assert "came from one prepare" in text and "If not, cancel again with the id" in text
+    assert store._wrap_prepare_id() == prep["prepare_id"]
+
+
+def test_a_lease_refusal_keeps_the_prepare_id_in_the_retry_it_suggests(store, tmp_path):
+    prep = prepare_wrap(store, tz="UTC")
+    token, pid = prep["wrap_token"], prep["prepare_id"]
+    store.save_continuity("a hand edit while the step ran")  # the save is fenced: version_moved
+    reply = tmp_path / "reply.md"
+    reply.write_text("the reply", encoding="utf-8")
+    r = _cli(store.path, "save-continuity", str(reply), "--wrap-token", token, "--prepare-id", pid)
+    assert r.returncode == 1
+    assert f"wrap-cancel --wrap-token {token} --prepare-id {pid}`" in r.stderr, r.stderr
+    said = Server(store)._handle_tools_call({"name": "save_continuity", "arguments": {
+        "text": "the reply", "wrap_token": token, "prepare_id": pid}})["content"][0]["text"]
+    assert f"wrap_cancel with wrap_token {token} and prepare_id {pid}," in said
+    store.wrap_cancelled(expect_token=token, prepare_id=pid)
+
+    grant = store.lease_acquire("A", ttl_seconds=600)
+    prep = prepare_wrap(store, tz="UTC", lease_token=grant.token)
+    token, pid = prep["wrap_token"], prep["prepare_id"]
+    r = _cli(store.path, "wrap-cancel", "--wrap-token", token, "--prepare-id", pid)
+    said = Server(store)._handle_tools_call({"name": "wrap_cancel", "arguments": {
+        "wrap_token": token, "prepare_id": pid}})["content"][0]["text"]
+    for text in (r.stderr, said):
+        assert (f"wrap_cancelled(expect_token={token!r}, prepare_id={pid!r}, lease_token=...)"
+                in text), text
+    assert store._wrap_prepare_id() == pid
+
+
+def test_mcp_status_reads_the_wrap_once_and_names_a_damaged_one(store, monkeypatch):
+    server = Server(store)
+    prepare_wrap(store, tz="UTC")
+
+    def said():
+        return server._handle_tools_call(
+            {"name": "status", "arguments": {}})["content"][0]["text"]
+
+    real = store.status
+
+    def status_then_a_peer_cancels():
+        out = real()
+        store.wrap_cancelled()
+        return out
+
+    with monkeypatch.context() as m:
+        m.setattr(store, "status", status_then_a_peer_cancels)
+        text = said()
+    assert "Wrap in progress" not in text and "Prepare id" not in text
+    prepare_wrap(store, tz="UTC")
+    store._conn.execute("UPDATE metadata SET value = '' WHERE key = 'wrap_token'")
+    store._conn.commit()
+    text = said()
+    assert "Wrap in progress" in text and "partial: true clears it" in text
+    assert "Prepare id" not in text
+
+
+def test_wrap_status_prints_no_unprotected_command_for_an_id_the_cli_cannot_take(store):
+    pid = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+    ids = [ep.id for ep in store.episodes_since_wrap()]
+    store.wrap_started(token=TOKEN, episode_ids=ids, prepare_id=pid)
+    r = _cli(store.path, "wrap-status")
+    assert f"prepare id: {pid}" in r.stdout and "no command is printed" in r.stdout
+    assert "--wrap-token" not in r.stdout
+
+
+def test_a_refused_partial_cancel_carries_the_open_wraps_prepare_id(store):
+    prep = prepare_wrap(store, tz="UTC")
+    with pytest.raises(WrapOwnershipError) as exc:
+        store.wrap_cancelled(expect_partial=True)
+    assert exc.value.actual_prepare_id == prep["prepare_id"]

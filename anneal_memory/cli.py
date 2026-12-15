@@ -1372,7 +1372,8 @@ def cmd_save_continuity(args: argparse.Namespace) -> None:
             print(f"Error: {exc}", file=sys.stderr)
             sys.exit(1)
         except LeaseFencedError as exc:
-            print(lease_refusal_text(exc, saving=True, wrap_token=_wrap_token_arg, store=store),
+            print(lease_refusal_text(exc, saving=True, wrap_token=_wrap_token_arg, store=store,
+                                     prepare_id=_prepare_id_arg),
                   file=sys.stderr)
             sys.exit(1)
         except StoreError as exc:
@@ -1518,15 +1519,21 @@ def cmd_wrap_status(args: argparse.Namespace) -> None:
         # The printed commands name this store and this wrap's token, so a copy-paste
         # can act only on the wrap described here: without --db it would hit the
         # default store, and a bare wrap-cancel run later ends whatever is current.
-        # A library-minted token the CLI cannot accept gets no command at all.
+        # A library-minted token or prepare id the CLI cannot accept gets no command
+        # at all: without the id the command would be the unprotected one.
         token = snapshot["token"]
-        if _WRAP_TOKEN_RE.fullmatch(token):
+        if pid is not None and not _WRAP_TOKEN_RE.fullmatch(pid):
+            print("  no command is printed: the command line takes only a 32-hex prepare id,")
+            print("  so save or cancel this wrap through the library")
+        elif _WRAP_TOKEN_RE.fullmatch(token):
             db_arg = shlex.quote(str(_db_path(args.db).resolve()))
-            # With the prepare id when the wrap has one (always 32 hex), so the
-            # command refuses a wrap prepared again under the same token.
-            by_id = f" --prepare-id {pid}" if pid is not None and _WRAP_TOKEN_RE.fullmatch(pid) else ""
+            # With the prepare id when the wrap has one, so the command refuses a wrap
+            # prepared again under the same token.
+            by_id = f" --prepare-id {pid}" if pid is not None else ""
             print(f"  complete: anneal-memory --db {db_arg} save-continuity "
                   f"--wrap-token {token}{by_id} <file>")
+            if pid is not None:
+                print("            (only for a reply whose own prompt came with this prepare id)")
             if gated_by is None and not bound:
                 print(f"  abandon:  anneal-memory --db {db_arg} wrap-cancel --wrap-token {token}{by_id}")
 
@@ -1612,7 +1619,8 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
             )
         except LeaseFencedError as exc:
             print(lease_refusal_text(
-                exc, saving=False, wrap_token=expect_token, partial=partial), file=sys.stderr)
+                exc, saving=False, wrap_token=expect_token, partial=partial,
+                prepare_id=prepare_id), file=sys.stderr)
             sys.exit(1)
         except WrapCancelBoundError:
             # No recipe, as for the gated refusal below.
@@ -1670,7 +1678,7 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                 )
             elif exc.prepare_id is not None and exc.actual == exc.expected:
                 # The token matched, the prepare id did not: the wrap this caller
-                # prepared is gone. No recipe for another session's gated wrap.
+                # prepared is gone, or the id is a wrong one. No recipe for another session's gated wrap.
                 has = (f"its prepare id is {exc.actual_prepare_id}" if exc.actual_prepare_id
                        else "it has no prepare id (a process before 4.2.0 prepared it, "
                             "or it was opened without prepare-wrap)")
@@ -1679,11 +1687,12 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                     then = (" If it really is abandoned, "
                             + _inspected_cancel_text(_db_arg(store)) + ".")
                 print(
-                    "Refused: the wrap open under that token is not the one you "
-                    f"prepared: {has}, not the one given. Your wrap was ended and "
-                    "another was prepared under the same token. Nothing was changed; "
-                    "treat your cancel as already done. Cancelling the open wrap "
-                    "would destroy its compression." + then,
+                    "Refused: the prepare id given is not that of the wrap open under that "
+                    f"token: {has}. Nothing was changed. Check that the token and the id "
+                    "you gave came from one prepare reply. If they did, your wrap was ended "
+                    "and another was prepared under the same token: treat your cancel as "
+                    "already done, since cancelling the open wrap would destroy its "
+                    "compression. If not, cancel again with the id from that reply." + then,
                     file=sys.stderr,
                 )
             elif exc.bound:

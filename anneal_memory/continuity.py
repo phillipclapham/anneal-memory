@@ -38,6 +38,7 @@ from .store import (
     _IdempotentReplay,
     _idempotency_request_hash,
     _validate_idempotency_key,
+    _WRAP_TOKEN_RE,
     SaveAuthorityError,
     StoreDatabaseError,
     StoreError,
@@ -946,6 +947,10 @@ def validated_save_continuity(
         # a wrap prepared again on a later identity version differs here.
         prepared_on = store._get_metadata("wrap_lease")
         open_prepare_id = store._wrap_prepare_id()
+        # A wrap prepared under the gate names the session that prepared it. Read with
+        # the prepare id, so a refusal below names one wrap's session and id, not the
+        # id of the wrap read here and the session of one that replaced it since.
+        gated_by = store.wrap_gated_session()
     if snapshot is None:
         raise ValueError(
             "No wrap in progress, nothing to save. If you already saved this step, you are "
@@ -960,10 +965,9 @@ def validated_save_continuity(
     # An early pass, so a refused save fails before any work. It is repeated
     # authoritatively inside the batch, after wrap_completed.
     _check_save_authority(store, session_id, wrap_token, allow_sole_live)
-    # A wrap prepared under the gate names the session that prepared it, and only that
-    # session may commit it. A save that omits session_id would skip every baton check (a
-    # token identifies the wrap, not the actor).
-    gated_by = store.wrap_gated_session()
+    # Only the session that prepared a gated wrap may commit it. A save that omits
+    # session_id would skip every baton check (a token identifies the wrap, not the
+    # actor).
     if gated_by is not None and wrap_token is None:
         raise SaveAuthorityError(
             f"This wrap was prepared under the consolidate gate by session {gated_by!r}, so "
@@ -972,9 +976,16 @@ def validated_save_continuity(
         )
     if gated_by is not None and session_id != gated_by:
         # The cancel names this wrap's prepare id (read with the snapshot), so it refuses
-        # a wrap that has replaced the one described here.
+        # a wrap that has replaced the one described here. The command line and MCP take
+        # only a 32-hex prepare id (cli.py's wrap-status makes the same check), so one
+        # minted through the library gets the library's cancel, never a command without it.
         db = _db_arg(store)
         cancel = (
+            f"the library's `store.wrap_cancelled(expect_token=<this wrap's token>, "
+            f"prepare_id={open_prepare_id!r})` (the command line and MCP take only a 32-hex "
+            f"prepare id; the token is the one session {gated_by!r}'s prepare_wrap returned),"
+            if open_prepare_id is not None and not _WRAP_TOKEN_RE.fullmatch(open_prepare_id)
+            else
             f"`anneal-memory --db {db} wrap-cancel --wrap-token <this wrap's token> "
             f"--prepare-id {open_prepare_id}` (MCP: wrap_cancel with that wrap_token and "
             f"prepare_id {open_prepare_id}; the token is the one session {gated_by!r}'s "
@@ -1114,6 +1125,21 @@ def validated_save_continuity(
             # nothing about the rows: one erased or pruned after prepare may still sit in
             # the reply, so every frozen row must still exist.
             if store._count_existing_episodes(frozen_ids) != len(set(frozen_ids)):
+                if not _WRAP_TOKEN_RE.fullmatch(wrap_token) or (
+                        open_prepare_id is not None
+                        and not _WRAP_TOKEN_RE.fullmatch(open_prepare_id)):
+                    # Ids the command line and MCP refuse (cli.py's wrap-status check).
+                    raise ValueError(
+                        "validated_save_continuity: an episode frozen into this wrap was "
+                        "deleted or pruned after prepare_wrap, and the reply may carry its "
+                        "content. Nothing was saved. Cancel the wrap through the library "
+                        f"(`store.wrap_cancelled(expect_token={wrap_token!r}"
+                        + (f", prepare_id={open_prepare_id!r}" if open_prepare_id is not None
+                           else "")
+                        + (f", session_id={gated_by!r}" if gated_by is not None else "")
+                        + ")`; the command line and MCP take only 32-hex ids) and "
+                        "prepare_wrap again."
+                    )
                 raise ValueError(
                     "validated_save_continuity: an episode frozen into this wrap was deleted "
                     "or pruned after prepare_wrap, and the reply may carry its content. "

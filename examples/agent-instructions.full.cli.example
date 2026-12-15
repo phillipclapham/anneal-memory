@@ -110,11 +110,15 @@ the room: it can be stale or wrong, and the episodes behind it are there to
 check against.
 
 **When things go wrong.**
-- `prepare-wrap` refuses because a wrap is already in progress: if it will
-  not be finished, `anneal-memory wrap-status` shows it and
-  `anneal-memory wrap-cancel` clears it (add `--wrap-token TOKEN` and
-  `--prepare-id ID` from your own prepare to cancel only your own wrap). Episodes are not deleted. A wrap that began moments
-  ago is probably a live session; check `wrap-status` first.
+- `prepare-wrap` refuses because a wrap is already in progress: if it is
+  your own and will not be finished, cancel it with the token and prepare id
+  your prepare returned: `anneal-memory wrap-cancel --wrap-token TOKEN
+  --prepare-id ID`, which refuses any wrap that has replaced it. Without that
+  pair, do not cancel: ask your operator to inspect the open wrap
+  (`anneal-memory wrap-status`; one that began moments ago is probably a live
+  session) and decide whether to abandon it. Only a wrap that status shows
+  with no prepare id is cancelled by its token alone. Episodes are not
+  deleted.
 - `save-continuity` refused the reply: nothing was written. Empty or over the
   limit: run the step again only if its token still names the open wrap
   (`anneal-memory wrap-status` prints it). Anything else (a wrong token

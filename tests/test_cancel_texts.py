@@ -1,11 +1,13 @@
 """anneal-memory#52: a refusal that tells the caller to cancel names the wrap's prepare
 id, so the cancel it prints refuses a wrap that has replaced the one it describes.
 Each test runs the printed command as printed (placeholders filled from what
-the text says to take them from) and sees it end the wrap the refusal named."""
+the text says to take them from) and sees it end the wrap the refusal named, or,
+when the wrap was replaced before it ran, sees it refused and the replacement kept."""
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -13,7 +15,8 @@ import sys
 
 import pytest
 
-from anneal_memory import Store, prepare_wrap, sessions, validated_save_continuity
+from anneal_memory import Store, continuity, prepare_wrap, sessions, validated_save_continuity
+from anneal_memory.continuity import _shell_arg
 from anneal_memory.store import (
     IdempotencyConflictError,
     SaveAuthorityError,
@@ -21,8 +24,17 @@ from anneal_memory.store import (
 )
 
 
+def _split(cmd: str, nt: bool = os.name == "nt") -> list[str]:
+    # As the printing platform's shell splits it: _shell_arg prints a Windows path with
+    # list2cmdline (bare backslashes), which a POSIX split eats; a non-POSIX split keeps
+    # the quotes of a quoted path (as tests/test_wrap_cancel_gated.py does).
+    if nt:
+        return [a.strip('"') for a in shlex.split(cmd, posix=False)]
+    return shlex.split(cmd)
+
+
 def _run(cmd: str) -> subprocess.CompletedProcess:
-    argv = shlex.split(cmd)
+    argv = _split(cmd)
     assert argv[0] == "anneal-memory"
     return subprocess.run([sys.executable, "-m", "anneal_memory", *argv[1:]],
                           capture_output=True, text=True, timeout=60)
@@ -33,7 +45,7 @@ def _commands(text: str, sub: str) -> list[str]:
 
 
 def _status(db) -> dict:
-    r = _run(f"anneal-memory --db {shlex.quote(str(db))} wrap-status --json")
+    r = _run(f"anneal-memory --db {_shell_arg(str(db))} wrap-status --json")
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
 
@@ -46,9 +58,19 @@ def _ends(store: Store, cmd: str, token: str, prepare_id: str) -> None:
     assert store.load_wrap_snapshot() is None
 
 
-@pytest.fixture
-def store(tmp_path):
-    s = Store(tmp_path / "m.db", project_name="T")
+def _refused(store: Store, cmd: str, survivor: str) -> None:
+    # The printed cancel run after its wrap was replaced: refused, the replacement kept.
+    r = _run(cmd)
+    assert r.returncode != 0, r.stdout
+    assert store._wrap_prepare_id() == survivor
+    assert store.load_wrap_snapshot() is not None
+
+
+@pytest.fixture(params=["", "a b"], ids=["plain", "spaced"])
+def store(tmp_path, request):
+    folder = tmp_path / request.param if request.param else tmp_path
+    folder.mkdir(exist_ok=True)
+    s = Store(folder / "m.db", project_name="T")
     s.record("a note", "observation", timestamp="2026-03-01T12:00:00.000000Z")
     yield s
     s.close()
@@ -61,7 +83,7 @@ def test_the_open_wrap_refusal_prints_a_cancel_that_ends_that_wrap(store):
     [cmd] = _commands(str(err.value), "wrap-cancel")
     assert "Python: `store.wrap_cancelled(expect_token=<that token>, prepare_id=<that " \
            "prepare id>)`" in str(err.value).replace("\n", "")
-    cmd = (cmd.replace("<this store>", shlex.quote(str(store.path)))
+    cmd = (cmd.replace("<this store>", _shell_arg(str(store.path)))
               .replace("<that token>", first["wrap_token"])
               .replace("<that prepare id>", first["prepare_id"]))
     _ends(store, cmd, first["wrap_token"], first["prepare_id"])
@@ -110,6 +132,63 @@ def test_the_save_gate_refusal_of_a_wrap_with_no_prepare_id_says_token_alone(sto
     text = str(err.value)
     assert "has no prepare id, so it is cancelled by its token alone" in text
     assert "--prepare-id" not in text
+    [cmd] = _commands(text, "wrap-cancel")
+    r = _run(cmd.replace("<this wrap's token>", _status(store.path)["wrap_token"]))
+    assert r.returncode == 0, r.stderr + r.stdout
+    assert "a" * 32 in r.stdout  # the receipt names the wrap it ended
+    assert store.load_wrap_snapshot() is None
+
+
+def test_the_save_gate_refusals_cancel_refuses_a_wrap_prepared_again_under_its_token(store):
+    token, pid = "a" * 32, "0123456789abcdef" * 2
+    e = store.record("x" * 90, "observation")
+    store.wrap_started(token=token, episode_ids=[e.id], gated_session_id="holder",
+                       prepare_id=pid)
+    with pytest.raises(SaveAuthorityError) as err:
+        validated_save_continuity(store, "a reply", wrap_token=token)
+    [cmd] = _commands(str(err.value), "wrap-cancel")
+    cmd = cmd.replace("<this wrap's token>", token)
+    # Before the printed cancel runs, the wrap is cancelled and prepared again under the
+    # same token and session (as a process before 4.0.7 can: it records no token it
+    # used, emulated by deleting that record): only the prepare id tells the two apart.
+    store.wrap_cancelled(expect_token=token, prepare_id=pid)
+    store._conn.execute("DELETE FROM metadata WHERE key LIKE 'wrap_token_used:%'")
+    store._conn.commit()
+    store.wrap_started(token=token, episode_ids=[e.id], gated_session_id="holder",
+                       prepare_id="f" * 32)
+    _refused(store, cmd, "f" * 32)
+
+
+@pytest.mark.parametrize("first_id", ["0123456789abcdef" * 2, None])
+def test_the_save_gate_refusal_describes_one_wrap_when_it_is_replaced_mid_save(
+        store, monkeypatch, first_id):
+    # codex a20928d MED 1: the gated session was read after the snapshot, so a wrap
+    # replaced between them lent the refusal its session (and, with no first id, its
+    # lack of one): the caller was told to use bob's token with holder's wrap.
+    e = store.record("x" * 90, "observation")
+    store.wrap_started(token="a" * 32, episode_ids=[e.id], gated_session_id="holder",
+                       prepare_id=first_id)
+    real = continuity._check_save_authority
+
+    def peer_first(*args, **kwargs):  # runs after the save's snapshot
+        store.wrap_cancelled(expect_token="a" * 32, prepare_id=first_id)
+        store.wrap_started(token="b" * 32, episode_ids=[e.id], gated_session_id="bob",
+                           prepare_id="f" * 32)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(continuity, "_check_save_authority", peer_first)
+    with pytest.raises(SaveAuthorityError) as err:
+        validated_save_continuity(store, "a reply", wrap_token="a" * 32)
+    text = str(err.value)
+    assert "'holder'" in text and "'bob'" not in text, text
+    assert "f" * 32 not in text, text
+    if first_id is None:
+        assert "has no prepare id, so it is cancelled by its token alone" in text
+    else:
+        assert f"--prepare-id {first_id}" in text
+    # Its cancel, filled with the token of the wrap it describes, leaves bob's wrap.
+    [cmd] = _commands(text, "wrap-cancel")
+    _refused(store, cmd.replace("<this wrap's token>", "a" * 32), "f" * 32)
 
 
 def test_the_frozen_episode_refusal_prints_a_cancel_of_this_wrap(store):
@@ -124,3 +203,48 @@ def test_the_frozen_episode_refusal_prints_a_cancel_of_this_wrap(store):
     assert f"MCP: wrap_cancel with that wrap_token and prepare_id {prep['prepare_id']}" in text
     [cmd] = _commands(text, "wrap-cancel")
     _ends(store, cmd, prep["wrap_token"], prep["prepare_id"])
+
+
+def test_a_printed_windows_command_splits_to_its_path(monkeypatch):
+    # codex a20928d MED 2: a POSIX split of a Windows command ate the backslashes of an
+    # unquoted path. Shown here by printing as on Windows and splitting as on Windows.
+    from types import SimpleNamespace
+    monkeypatch.setattr(continuity, "os", SimpleNamespace(name="nt"))
+    for path in (r"C:\Users\runneradmin\AppData\Local\Temp\pytest-0\m.db",
+                 r"C:\Users\Jo Smith\memory.db"):
+        cmd = f"anneal-memory --db {_shell_arg(path)} wrap-cancel --wrap-token {'a' * 32}"
+        assert _split(cmd, nt=True) == ["anneal-memory", "--db", path, "wrap-cancel",
+                                        "--wrap-token", "a" * 32]
+
+
+_UUID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"  # a prepare id the library accepts
+
+
+def _library_cancel(store: Store, text: str, token: str) -> None:
+    # codex a20928d LOW 4: the command line and MCP take only a 32-hex prepare id, so a
+    # refusal printing theirs for this one gave a cancel both refuse (cli.py's
+    # wrap-status makes the same check). The library call is printed; run it.
+    assert "--prepare-id" not in text and "prepare_id " + _UUID not in text, text
+    [call] = _commands(text, "store.wrap_cancelled(")
+    assert f"prepare_id={_UUID!r}" in call, call
+    receipt = eval(call.replace("<this wrap's token>", repr(token)), {"store": store})
+    assert receipt.token == token
+    assert store.load_wrap_snapshot() is None
+
+
+def test_the_save_gate_refusal_of_a_library_prepare_id_prints_the_library_cancel(store):
+    e = store.record("x" * 90, "observation")
+    store.wrap_started(token="a" * 32, episode_ids=[e.id], gated_session_id="holder",
+                       prepare_id=_UUID)
+    with pytest.raises(SaveAuthorityError) as err:
+        validated_save_continuity(store, "a reply", wrap_token="a" * 32)
+    _library_cancel(store, str(err.value), "a" * 32)
+
+
+def test_the_frozen_episode_refusal_of_a_library_prepare_id_prints_the_library_cancel(store):
+    e = store.record("x" * 90, "observation")
+    store.wrap_started(token="a" * 32, episode_ids=[e.id], prepare_id=_UUID)
+    assert store.delete(e.id) is True
+    with pytest.raises(ValueError, match="deleted or pruned") as err:
+        validated_save_continuity(store, "a reply", wrap_token="a" * 32, prepare_id=_UUID)
+    _library_cancel(store, str(err.value), "a" * 32)

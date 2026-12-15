@@ -195,7 +195,12 @@ def test_migrate_refuses_a_missing_or_unreadable_file(tmp_path):
         SporeStore(bad).migrate_to_v2()
 
 
-@pytest.mark.parametrize("body", ['{"spores": [' + "9" * 5000 + "]}",
+_LIMIT = getattr(sys, "get_int_max_str_digits", lambda: 0)()
+_needs_limit = pytest.mark.skipif(_LIMIT == 0, reason="no int digit limit on this Python")
+
+
+@pytest.mark.parametrize("body", [pytest.param('{"spores": [' + "9" * (_LIMIT + 1) + "]}",
+                                               marks=_needs_limit),
                                   '{"spores": ' + "[" * 100000 + "]" * 100000 + "}"],
                          ids=["over-long-integer", "deep-nesting"])
 def test_migrate_refuses_json_the_parser_cannot_hold_as_load_does(tmp_path, body):

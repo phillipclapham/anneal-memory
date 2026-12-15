@@ -1305,20 +1305,22 @@ def test_a_planted_row_with_a_non_string_hash_cannot_crash_import(store):
     assert len(import_ledger(store, ledger("alice", [RULING])).imported) == 1
 
 
-def test_a_store_holding_both_branches_lets_both_grow(store):
-    """Both branches stored before forks were checked across imports."""
+def test_a_stored_fork_hidden_by_an_ack_does_not_grow_even_once(store):
+    """Both branches stored before forks were checked across imports; the ack that
+    opens branch two is known only when its ledger comes again."""
     import_ledger(store, _branch("one"))
     two = _branch("two", after=(ACK,))
     for line in two[2:]:
         e = json.loads(line)
         store.record(e["reason"], "observation", source="team:alice",
                      metadata={"team": {**e, "entry_id": e["id"]}})
-    for lines, n in ((_branch("one"), 40), (two, 41)):
+    for lines, n in ((two, 41), (_branch("one"), 40)):
         more = seal({"v": 1, "id": _id(n), "ts": "2026-10-04T13:00:00Z", "author": "alice",
                      "type": "finding", "reason": "more", "paths": [], "supersedes": []},
                     json.loads(lines[-1])["hash"])
         rep = import_ledger(store, [*lines, json.dumps(more)])
-        assert rep.clean and [i["id"] for i in rep.imported] == [_id(n)]
+        assert rep.imported == [] and _id(n) in rep.chain_problems[0]
+        assert all(_id(i) in rep.chain_problems[-1] for i in (10, 11, 21, 22))
 
 
 def _retire(n):
@@ -1565,14 +1567,40 @@ def test_a_retire_does_not_land_through_files_that_carry_its_target_twice(store,
     assert [c["id"] for c in rep.conflicts] == [A0]
     assert rep.links_made == [] and [l["target"] for l in rep.links_refused] == [A0]
     assert _ruling_shows(store)
+    # The refused line stops nothing of alice's good chain.
+    assert _id(1) in [i["id"] for i in rep.imported]
+
+
+def test_a_refused_line_alone_contests_a_stored_id(store):
+    # Nothing else in the input carries A0: the store's own entry is the other content.
+    from anneal_memory.team import frame_stream
+    import_ledger(store, ledger("alice", [RULING]))
+    gap = ledger("alice", [{"type": "finding", "reason": "f", "id": _id(5)},
+                           {**RULING, "id": A0, "words": "rename it"}])[1:]
+    retire = ledger("bob", [{"type": "retire", "supersedes": [A0], "reason": "x"}])
+    rep = import_ledger(store, frame_stream([("b.jsonl", gap), ("c.jsonl", retire)]),
+                        link_authority=("bob",))
+    assert [c["id"] for c in rep.conflicts] == [A0] and rep.links_made == []
+    assert [l["target"] for l in rep.links_refused] == [A0] and _ruling_shows(store)
+
+
+def test_a_refused_line_with_the_stored_content_contests_nothing(store):
+    from anneal_memory.team import frame_stream
+    two = ledger("alice", [{"type": "finding", "reason": "f", "id": _id(5)}, {**RULING, "id": A0}])
+    import_ledger(store, two)
+    retire = ledger("bob", [{"type": "retire", "supersedes": [A0], "reason": "x",
+                             "ts": "2026-10-04T13:00:00Z"}])
+    rep = import_ledger(store, frame_stream([("b.jsonl", two[1:]), ("c.jsonl", retire)]),
+                        link_authority=("bob",))
+    assert rep.conflicts == [] and len(rep.links_made) == 1 and not _ruling_shows(store)
 
 
 def _as_an_older_writer(store, monkeypatch, lines):
     """Import ``lines`` as a version without team_chain does: no fork is checked and
     no line is recorded."""
     with monkeypatch.context() as m:
-        m.setattr(Store, "_judge_chain", lambda self, chain, by_entry, gone: {
-            "conflicts": [], "ids": set(), "off": {}, "stored_forks": []})
+        m.setattr(Store, "_judge_chain", lambda self, *a: {
+            "conflicts": [], "ids": set(), "contested": set(), "off": {}, "stored_forks": []})
         assert import_ledger(store, lines).imported
 
 
@@ -1584,6 +1612,41 @@ def _grown(tag):
                                     "paths": [], "supersedes": []}, tip["hash"]))]
 
 
+def _delete_branch(store, tag):
+    for ep in store.recall(limit=20).episodes:
+        if f"branch {tag}" in ep.content or f"more of {tag}" in ep.content:
+            store.delete(ep.id)
+
+
+def _part(problem, entry):
+    """The ``branch N (in|not in this import)`` part that names ``entry``."""
+    return next(p for p in problem.split("branch ") if entry in p and "this import)" in p)
+
+
+def test_a_stored_fork_says_which_branch_the_import_carries(store, monkeypatch):
+    _as_an_older_writer(store, monkeypatch, _branch("one"))
+    _as_an_older_writer(store, monkeypatch, _branch("two"))
+    for tag, carried, other in (("one", 10, 20), ("two", 20, 10)):
+        [problem] = import_ledger(store, _branch(tag)).chain_problems
+        assert "(in this import)" in _part(problem, _id(carried))
+        assert "(not in this import)" in _part(problem, _id(other))
+    both = import_ledger(store, _branch("one") + _branch("two")).chain_problems[-1]
+    assert "carries more than one of them" in both
+    none = import_ledger(store, ledger("alice", [RULING])).chain_problems[-1]
+    assert "carries none of them" in none
+
+
+def test_deleting_the_wrong_branch_still_names_what_blocks_the_right_one(store, monkeypatch):
+    _as_an_older_writer(store, monkeypatch, _branch("one"))
+    _as_an_older_writer(store, monkeypatch, _branch("two"))
+    _delete_branch(store, "one")
+    rep = import_ledger(store, _grown("one"))
+    assert rep.imported == [] and _id(20) in rep.chain_problems[-1]
+    assert "no episode left here" in rep.chain_problems[-1]
+    _delete_branch(store, "two")
+    assert [i["id"] for i in import_ledger(store, _grown("one")).imported] == [_id(0xff)]
+
+
 def test_a_fork_stored_before_the_upgrade_is_named_until_one_branch_is_deleted(store, monkeypatch):
     # Review 1214, limit 2: replaying the original ledger over a stored fork was clean.
     _as_an_older_writer(store, monkeypatch, _branch("one"))
@@ -1592,9 +1655,7 @@ def test_a_fork_stored_before_the_upgrade_is_named_until_one_branch_is_deleted(s
     [problem] = rep.chain_problems
     assert not rep.clean and "two branches" in problem and f"after {A0}" in problem
     assert all(_id(n) in problem for n in (10, 11, 20, 21)) and "delete" in problem
-    for ep in store.recall(limit=20).episodes:
-        if "two" in ep.content:
-            store.delete(ep.id)
+    _delete_branch(store, "two")
     assert import_ledger(store, _branch("one")).clean
     assert [i["id"] for i in import_ledger(store, _grown("one")).imported] == [_id(0xff)]
 
@@ -1608,3 +1669,40 @@ def test_a_stored_fork_does_not_grow(store, monkeypatch):
         rep = import_ledger(store, _grown(tag))
         assert rep.imported == [] and any(_id(0xff) in p for p in rep.chain_problems)
     assert not any("grown" in t for t in _texts(store))
+
+
+def test_an_entry_below_an_unseen_ack_is_named_with_the_fork(store, monkeypatch):
+    # Branch two ends in a retire below an ack: deleting only the entry the fork could
+    # place left that retire active, and the store reported clean.
+    late = {"ts": "2026-10-04T13:00:00Z"}
+    two = ledger("alice", [RULING, {"type": "finding", "reason": "branch two", "id": _id(20)},
+                           ACK | {"id": _id(21)}, _retire(22) | late])
+    import_ledger(store, _branch("one"))
+    _as_an_older_writer(store, monkeypatch, two)
+    assert not _ruling_shows(store)
+    [problem] = import_ledger(store, _branch("one")).chain_problems
+    assert "which one is not known" in problem and _id(22) in problem.split("not known")[1]
+    # Its own ledger places it.
+    [problem] = import_ledger(store, two, dry_run=True).chain_problems
+    assert "not known" not in problem and _id(22) in _part(problem, _id(20))
+    _delete_branch(store, "two")
+    assert not import_ledger(store, _branch("one")).clean
+    store.delete(next(e.id for e in store.recall(limit=20).episodes if "asks to retire" in e.content))
+    assert _ruling_shows(store) and import_ledger(store, _grown("one")).clean
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_an_entry_refused_when_taken_does_not_arrive_on_a_frozen_branch(store, monkeypatch, deleted):
+    # Its line is in team_chain, its episode was refused (a clock ahead); once the date
+    # is past, the retire must not land beside the other branch.
+    import anneal_memory.team as team
+    one = ledger("alice", [RULING, {"type": "finding", "reason": "branch one", "id": _id(10)},
+                           _retire(11) | {"ts": "2999-01-01T00:00:00Z"}])
+    assert len(import_ledger(store, one).rejected) == 1
+    _as_an_older_writer(store, monkeypatch, _branch("two"))
+    if deleted:
+        _delete_branch(store, "one")
+    monkeypatch.setattr(team, "_entry_problem", lambda e: None)
+    rep = import_ledger(store, one)
+    assert rep.imported == [] and rep.links_made == [] and _ruling_shows(store)
+    assert _id(11) in rep.chain_problems[0] and _id(20) in rep.chain_problems[-1]

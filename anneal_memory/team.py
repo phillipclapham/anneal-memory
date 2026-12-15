@@ -26,8 +26,9 @@ What it guarantees:
   is what guards both).
 - **Idempotent by ledger id.** Re-importing changes nothing; the same id with a
   different hash is reported as a conflict and never overwritten, the entries after it
-  are refused, and no link is made onto that id in that import; a line refused as a
-  fork, a gap or in a refused file still claims its id. An entry the store
+  are refused, and no link is made onto that id in that import. A line refused as a
+  fork, a gap or in a refused file stops no entry of a good chain, but no link is made
+  onto an id it carries with other content. An entry the store
   held and then pruned (retention) or deleted stays removed: the store keeps its ledger
   id and hash (no content; both are in the shared ledger), and reports it in
   ``already_removed``.
@@ -984,16 +985,35 @@ def _import_v3(store: Store, lines: Iterable[str], report: TeamImportReport,
 
 def _stored_fork_text(fork: dict[str, Any]) -> str:
     """One stored fork (``Store.import_team_entries``'s ``stored_forks``) as a line."""
-    def branch(rows: list[dict[str, str]]) -> str:
+    branches = fork["branches"]
+
+    def names(rows: list[dict[str, str]]) -> str:
         named = ", ".join(f"{r['id']} (episode {r['episode']})" for r in rows[:10])
-        return f"[{named}{f', and {len(rows) - 10} more' if len(rows) > 10 else ''}]"
+        more = f", and {len(rows) - 10} more" if len(rows) > 10 else ""
+        return f"[{named or 'no episode left here'}{more}]"
+
+    def branch(n: int, b: dict[str, Any]) -> str:
+        return (f"branch {n} ({'in' if b['offered'] else 'not in'} this import): "
+                f"{names(b['entries'])}")
+
+    unplaced = (f"; on one of them, which one is not known until a ledger that has it is "
+                f"imported: {names(fork['unplaced'])}" if fork["unplaced"] else "")
+
+    offered = [n for n, b in enumerate(branches, 1) if b["offered"]]
+    if len(offered) == 1:
+        which = (f"This import carries branch {offered[0]} only: if it is the author's "
+                 "current ledger, that is the one to keep")
+    else:
+        which = (f"This import carries {'more than one' if offered else 'none'} of them, "
+                 "so ask the author which one to keep")
     return (
-        f"{fork['source']}: this store holds two branches of one ledger chain after "
-        f"{fork['after']}, taken by an earlier version or before this one checked forks "
-        f"across imports: {' and '.join(branch(b) for b in fork['branches'])}. Neither "
-        "branch grows while another one holds entries here. Delete the episodes of the "
-        "branch the ledger does not carry, each with `anneal-memory --db <this store> "
-        "delete <episode id>`; the next import takes the growth of the branch left.")
+        f"{fork['source']}: this store took two branches of one ledger chain after "
+        f"{fork['after']} (an earlier version checks no fork across imports): "
+        f"{'; '.join(branch(n, b) for n, b in enumerate(branches, 1))}{unplaced}. No branch grows "
+        f"while another one holds episodes here. {which}. Delete every episode of the "
+        "others, each with `anneal-memory --db <this store> delete <episode id>`; the next "
+        "import then takes the growth of the one left. Check first: this import never "
+        "brings a deleted entry back")
 
 
 def import_ledger(
@@ -1045,10 +1065,9 @@ def import_ledger(
             valid.append(e)
     # The same ledger id with two different hashes inside one batch (an ack, a retire
     # and an entry refused above included): import neither, so the outcome does not
-    # depend on line order. A line the walk refused (a fork, a gap, a refused file)
-    # is a claim on its id too: a link onto that id cannot tell which entry it means.
+    # depend on line order.
     by_id: dict[str, set[str]] = {}
-    for e in (*verified, *offside):
+    for e in verified:
         if _owns_id(e):
             by_id.setdefault(e["id"], set()).add(e["hash"])
     clash = {i for i, hs in by_id.items() if len(hs) > 1}
@@ -1077,27 +1096,12 @@ def import_ledger(
     # refused entry makes no episode, and is still evidence of which chain this is.
     chain = [{"id": e["id"] if _owns_id(e) else None, "hash": e["hash"],
               "prev": e["prev"], "source": _source(e)} for e in verified]
-    # The walk-refused lines of a clashing id go after it, so the store sees the id
-    # in conflict and refuses links onto it; it refuses such a line by its id, never
-    # takes it. Parents first: the store refuses a line given before its predecessor.
-    on_chain = {e["hash"] for e in verified}
-    extra = {e["hash"]: e for e in offside
-             if _owns_id(e) and e["id"] in clash and e["hash"] not in on_chain}
-    depth: dict[str, int] = {}
-    for h0 in extra:
-        path, h = [], h0
-        while h in extra and h not in depth:
-            path.append(h)
-            h = extra[h]["prev"]
-        d = depth.get(h, -1)
-        for h in reversed(path):
-            d += 1
-            depth[h] = d
-    chain += [{"id": e["id"], "hash": e["hash"], "prev": e["prev"], "source": _source(e)}
-              for e in sorted(extra.values(), key=lambda e: depth[e["hash"]])]
+    # A line the walk refused still says what its author wrote under its id, so a link
+    # onto that id could mean either entry.
+    claims = [{"id": e["id"] if _owns_id(e) else None, "hash": e["hash"]} for e in offside]
     result = store.import_team_entries(
         records, dry_run=dry_run, link_authority=tuple(link_authority),
-        call_owners=tuple(call_owners), chain=chain,
+        call_owners=tuple(call_owners), chain=chain, claims=claims,
     )
     report.chain_problems.extend(
         f"{r['id']}: {r['reason']}, not imported" for r in result["chain_refused"])

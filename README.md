@@ -56,7 +56,8 @@ while True:
         break
     step = wrap["step"]                # step["system"], step["user"], step["prompt"]
     reply = run_model(step["system"], step["user"])   # your model call, fresh context
-    saved = validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"])
+    saved = validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"],
+                                      prepare_id=wrap["prepare_id"])  # prepare_id: 4.2 or later
     if saved["pending_count"] == 0:
         break
 
@@ -80,10 +81,11 @@ anneal-memory search "database"
 anneal-memory baton claim me
 
 anneal-memory prepare-wrap --session-id me
-# Prints "Wrap token: <hex>" and the prompt. Keep that token with the prompt, run
-# the prompt in a fresh context, write the model's whole reply to memory.md, then:
+# Prints "Wrap token: <hex>", "Prepare id: <hex>" (4.2 or later) and the prompt. Keep
+# both with the prompt, run it in a fresh context, write the model's whole reply to memory.md, then:
 WRAP_TOKEN=paste-the-token-here
-anneal-memory save-continuity memory.md --session-id me --wrap-token "$WRAP_TOKEN"
+PREPARE_ID=paste-the-prepare-id-here
+anneal-memory save-continuity memory.md --session-id me --wrap-token "$WRAP_TOKEN" --prepare-id "$PREPARE_ID"
 
 anneal-memory continuity        # print the current memory file
 anneal-memory stale             # its lines past their date and still looking forward (--today YYYY-MM-DD reads it as of another day)
@@ -91,7 +93,7 @@ anneal-memory history           # the wraps so far
 anneal-memory diff              # how recent wraps changed the file
 ```
 
-`prepare-wrap --json` returns the same thing as an object (`step.system`, `step.user`, `wrap_token`), which is easier to script. `prepare-wrap` exits 3 when the wrap was downgraded to capture-only; see below. `history` lists each wrap with its episode count and the size of the file it saved. `diff` shows the last few wraps (`--wraps N`) with the change in size and lines, and the text diff of the newest one against the file before it. `stats` adds counts by episode type, age and source.
+`prepare-wrap --json` returns the same thing as an object (`step.system`, `step.user`, `wrap_token`, `prepare_id`), which is easier to script. `prepare-wrap` exits 3 when the wrap was downgraded to capture-only; see below. `history` lists each wrap with its episode count and the size of the file it saved. `diff` shows the last few wraps (`--wraps N`) with the change in size and lines, and the text diff of the newest one against the file before it. `stats` adds counts by episode type, age and source.
 
 Other commands: `status`, `episodes`, `get`, `supersede`, `unsupersede`, `state`, `trust`, `delete`, `prune`, `verify`, `audit-repair`, `wrap-status`, `wrap-cancel`, `revert-wrap`, `wrap-token-current`, `baton`, `audit`, `stats`, `export`, `import`, `team-import`, `team-status`, `team-forget-key`, `migrate`, and the `spore` and `intention` groups. `anneal-memory --help` is the list for your installed version. Every command takes `--json`.
 
@@ -179,7 +181,7 @@ The CLI and the MCP server are thin adapters over the library. All three call th
 | **Read the memory file** | `store.load_continuity()` | `continuity` | `read_continuity` |
 | **Lines past their date** | `find_stale(text, today)` | `stale` | `stale` |
 | **Open a step** | `prepare_wrap(store)` | `prepare-wrap` | `prepare_wrap` |
-| **Keep the reply** | `validated_save_continuity(store, text, wrap_token=...)` | `save-continuity FILE` | `save_continuity` |
+| **Keep the reply** | `validated_save_continuity(store, text, wrap_token=..., prepare_id=...)` | `save-continuity FILE` | `save_continuity` |
 | **Best for** | Frameworks, custom agents | Agents with a shell, operators | MCP-enabled editors |
 
 A recall reads one committed state, as of its start. An episode deleted before the recall begins is never returned; a delete that commits while a recall runs may or may not show, as with any database read.
@@ -287,7 +289,7 @@ Reading needs nothing special. To put a fact back, record it again as a new epis
 | `read_continuity` | At session start: returns the current memory file, or a note that there is none yet |
 | `stale` | Between wraps, to check the memory file: lists the lines past their date that still look forward. Optional `today` |
 | `prepare_wrap` | At a session boundary: opens one step, returns the token and the prompt to run in a fresh context. Optional `max_chars`, `tz` |
-| `save_continuity` | With the model's whole reply as `text` and the token as `wrap_token` (both required). The limit is the step's, so leave `max_chars` out |
+| `save_continuity` | With the model's whole reply as `text` and the token as `wrap_token` (both required), and the prepare id as `prepare_id`. The limit is the step's, so leave `max_chars` out |
 | `wrap_cancel` | Abandon an open wrap that will not be finished. Optional `wrap_token`, `session_id`, `partial`, `force` |
 | `delete_episode` | Remove content that should not exist (PII, secrets). The text is overwritten in the database file (`secure_delete`) and the WAL is emptied afterwards; the tombstone and audit events keep a hash keyed by a per-store salt. Backups, the migration's `.bak` copy and text already carried into the memory file are not reached; the CHANGELOG says exactly what is and is not erased. In Claude Code (2.1.199 or later) this tool is marked to ask the person on every call, even in bypass-permissions mode, and a plain unattended `claude -p` run is refused; an Agent SDK app can still approve the call, other clients are untested, and the CLI `anneal-memory delete <id> --force` and direct writes to the database file are not prompted by this mark |
 | `status` | Memory health: episode counts, wraps, file size, whether a wrap is open, audit health |

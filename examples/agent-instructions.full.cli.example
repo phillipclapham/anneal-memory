@@ -60,14 +60,15 @@ change, and use what comes back. If nothing returns, go ahead and say so.
 equivalent.**
 1. `anneal-memory prepare-wrap` opens one step, the oldest calendar day of
    episodes not yet wrapped. It prints the step's facts, a "Wrap token:
-   <hex>" line, and a prompt: the current memory file and that day's log,
-   with instructions to rewrite the file. (`--json` gives the same as
-   fields: `step.system`, `step.user`, `wrap_token`.)
+   <hex>" line, a "Prepare id: <hex>" line (4.2 or later), and a prompt:
+   the current memory file and that day's log, with instructions to
+   rewrite the file. (`--json` gives the same as fields: `step.system`,
+   `step.user`, `wrap_token`, `prepare_id`.)
 2. Run that prompt in a FRESH context with nothing else: a subagent given
    only the prompt text, or a new session or plain model call. Not in this
    conversation. Write the model's whole reply, the complete new memory
    file, to a file such as `memory.md`.
-3. `anneal-memory save-continuity memory.md --wrap-token TOKEN`
+3. `anneal-memory save-continuity memory.md --wrap-token TOKEN --prepare-id ID`
 4. If the result says episodes are still waiting (`pending_count` above
    zero), the next day's step is owed: prepare again and repeat. A catch-up
    over several days is several steps in order.

@@ -28,9 +28,10 @@ from anneal_memory.store import IdempotencyConflictError
 
 TOKEN = "ab" * 16
 
-# An older writer (before 4.0.7, so before 4.1.1 too) in its own process: it cancels the
-# wrap, a second episode arrives, and it prepares again under the same token. A store such
-# a process last wrote holds no used-token rows, and it never touches wrap_prepare_id.
+# An older writer (before 4.0.7, so before 4.2.0 too) in its own process: it cancels the
+# wrap, a second episode arrives, and it prepares again under the same token. Such a process
+# neither reads nor writes the used-token rows or wrap_prepare_id: this code refuses a used
+# token, so the rows are set aside for the prepare and put back.
 _OLDER_WRITER = r"""
 import sys
 from anneal_memory import Store
@@ -39,12 +40,15 @@ s = Store(db, project_name="T")
 left = s._get_metadata("wrap_prepare_id") or ""
 s.wrap_cancelled(expect_token=token)
 s.record("a second note", "observation", timestamp="2026-03-01T13:00:00.000000Z")
+used = [tuple(r) for r in s._conn.execute(
+    "SELECT key, value FROM metadata WHERE key LIKE 'wrap_token_used:%'")]
 s._conn.execute("DELETE FROM metadata WHERE key LIKE 'wrap_token_used:%'")
 s._conn.commit()
 ids = [e.id for e in s.episodes_since_wrap()]
 s.wrap_started(token=token, episode_ids=ids, token_bound=True)
 s._conn.execute(
     "INSERT OR REPLACE INTO metadata (key, value) VALUES ('wrap_prepare_id', ?)", (left,))
+s._conn.executemany("INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)", used)
 s._conn.commit()
 s.close()
 print(len(ids))
@@ -196,6 +200,31 @@ def test_two_processes_a_cancel_and_prepare_again_during_the_save_is_refused(
             store, "a reply to wrap A", wrap_token=TOKEN, prepare_id=prep["prepare_id"])
     assert state["raced"]
     _assert_b_open_and_nothing_written(store)
+
+
+def test_a_wrap_prepared_again_in_the_same_clock_tick_during_the_save_is_refused(
+    store, monkeypatch,
+):
+    """Token, episodes, limit and start time all equal: only the prepare id tells the wrap
+    opened during the save from the one it checked, and it is compared under the lock."""
+    monkeypatch.setattr("anneal_memory.store._now_utc", lambda: "2026-03-02T00:00:00.000000Z")
+    prep = prepare_wrap(store, tz="UTC", wrap_token=TOKEN)
+    before = store.load_wrap_snapshot()
+    real = rolling.check_reply
+
+    def race_after_the_check(text, limit):
+        with Store(store.path, project_name="T") as peer:
+            peer.wrap_cancelled(expect_token=TOKEN)
+            peer._conn.execute("DELETE FROM metadata WHERE key LIKE 'wrap_token_used:%'")
+            peer._conn.commit()
+            assert prepare_wrap(peer, tz="UTC", wrap_token=TOKEN)["status"] == "ready"
+        return real(text, limit)
+
+    monkeypatch.setattr(rolling, "check_reply", race_after_the_check)
+    with pytest.raises(ValueError, match="now names a different wrap"):
+        validated_save_continuity(
+            store, "a reply to wrap A", wrap_token=TOKEN, prepare_id=prep["prepare_id"])
+    assert store.load_wrap_snapshot() == before and store.last_wrap_id() == 0
 
 
 def test_a_keyed_retry_returns_the_same_id_and_refuses_a_wrap_prepared_again(store):

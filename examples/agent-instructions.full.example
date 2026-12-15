@@ -54,14 +54,16 @@ A store that is only written to is dead.
 equivalent.** Do the work; don't just acknowledge the request.
 1. Call `prepare_wrap`. It opens one step, the oldest calendar day of
    episodes not yet wrapped, and returns the facts of the step, a wrap token
-   ("Wrap token: <hex>") and a prompt: the current memory file and that
-   day's log, with instructions to rewrite the file.
+   ("Wrap token: <hex>"), a prepare id ("Prepare id: <hex>", 4.2 or later)
+   and a prompt: the current memory file and that day's log, with
+   instructions to rewrite the file.
 2. Run that prompt in a FRESH context with nothing else: in Claude Code, a
    subagent given only the prompt text; elsewhere a new session or a plain
    model call. Do not run it in this conversation, and do not add anything
    to it.
 3. Call `save_continuity` with the model's whole reply as `text` (the
-   complete new memory file, not a diff) and the token as `wrap_token`.
+   complete new memory file, not a diff), the token as `wrap_token` and
+   the prepare id as `prepare_id`.
 4. If the result says episodes are still waiting (`pending_count` above
    zero), the next day's step is owed: call `prepare_wrap` again and repeat.
    A catch-up over several days is several steps in order.

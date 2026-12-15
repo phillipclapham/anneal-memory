@@ -265,7 +265,7 @@ def _replay_prepare(
     ``reason="wrap_closed"``."""
     stored = json.loads(result_json or "{}")
     wrap_token = stored.get("wrap_token") if isinstance(stored, dict) else None
-    # The key's prepare id too, when its row holds one (since 4.1.1): a wrap prepared
+    # The key's prepare id too, when its row holds one (since 4.2.0): a wrap prepared
     # again under the same token by an older process is not the one this key opened. A
     # row from before keeps the refusals below, and its replay carries no prepare id.
     prepare_id = stored.get("prepare_id") if isinstance(stored, dict) else None
@@ -293,7 +293,7 @@ def _replay_prepare(
             f"Check it with `anneal-memory --db {_db_arg(store)} wrap-status`, cancel "
             f"it by the token that prints (`anneal-memory --db {_db_arg(store)} "
             "wrap-cancel --wrap-token <that token>`; MCP: wrap_cancel with that "
-            "wrap_token), which refuses if another wrap has replaced it, and prepare "
+            "wrap_token), which refuses if a wrap with another token has replaced it, and prepare "
             "again with a new key.",
             operation="wrap_started", path=str(store.path), reason="sources_moved")
     frozen = set(snapshot["episode_ids"])
@@ -636,9 +636,9 @@ def format_wrap_package_text(result: PrepareWrapResult) -> str:
         save_with = (
             "the token and the prepare id above (MCP: save_continuity with wrap_token and "
             "prepare_id; CLI: save-continuity --wrap-token <token> --prepare-id <id>). The "
-            "prepare id names this wrap alone, so the save refuses this reply for any other "
-            "wrap, one prepared again under the same token included")
-    else:  # a keyed retry of a wrap opened before 4.1.1, which recorded none
+            "prepare id names this wrap alone, so a save by this version or later refuses this "
+            "reply for any other wrap, one prepared again under the same token included")
+    else:  # a keyed retry of a wrap opened before 4.2.0, which recorded none
         save_with = "the token above (MCP: save_continuity; CLI: save-continuity)"
     lines += [
         f"Step: {step['day']} ({step['episodes']} episode(s)); "
@@ -748,8 +748,8 @@ def _open_wrap_advice(store: Store) -> str:
         f"`anneal-memory --db {db} wrap-status` (a wrap that began moments ago is probably "
         "a live session), and cancel it only by naming the store and that wrap's token "
         f"(`anneal-memory --db {db} wrap-cancel --wrap-token <that wrap's token>`; MCP: "
-        "wrap_cancel with that wrap_token), which refuses if another wrap has replaced "
-        "it. A wrap-cancel without a token can end another wrap than the one checked."
+        "wrap_cancel with that wrap_token), which refuses if a wrap with another token has "
+        "replaced it. A wrap-cancel without a token can end another wrap than the one checked."
     )
 
 
@@ -886,12 +886,12 @@ def validated_save_continuity(
         unattended, model: Recorded on the wraps row: a wrap no operator watched, and the
             model that wrote the file.
         prepare_id: The ``prepare_id`` the same ``prepare_wrap`` returned (new for every
-            wrap, since 4.1.1). Given, the save refuses with nothing written unless it is
+            wrap, since 4.2.0). Given, the save refuses with nothing written unless it is
             the open wrap's, checked again under the write lock: a reply written for a wrap
             that was cancelled and prepared again under the same token (a process before
             4.0.7, which records no token, can do that) is refused. Omitted, the save
-            checks the token alone, as before 4.1.1, and cannot tell those two wraps apart.
-            A wrap opened before 4.1.1, or by a process before it, has no prepare id: a
+            checks the token alone, as before 4.2.0, and cannot tell those two wraps apart.
+            A wrap opened before 4.2.0, or by a process before it, has no prepare id: a
             save that names one is refused for it.
 
     Raises:
@@ -919,7 +919,7 @@ def validated_save_continuity(
             "text": text, "wrap_token": wrap_token, "max_chars": explicit_limit,
             "session_id": session_id, "allow_sole_live": allow_sole_live,
             "unattended": unattended, "model": model, "lease_token": lease_token,
-            # Only when given, so a key written before 4.1.1 hashes as it did.
+            # Only when given, so a key written before 4.2.0 hashes as it did.
             **({"prepare_id": prepare_id} if prepare_id is not None else {}),
         })
         replayed, stored = store._idempotency_replay(idempotency_key, idem_hash, "save_continuity")
@@ -1069,10 +1069,11 @@ def validated_save_continuity(
             # froze and the memory file it was prepared on. A process older than 4.0.7
             # can prepare again under a token already used (4.0.7 refuses that), so the
             # token alone does not say this is the wrap the reply was checked against.
-            # The prepare id needs no compare here: it is written only with a new
-            # wrap_started_at, which is compared.
+            # The prepare id is compared here too: two wraps prepared within one tick of
+            # a coarse clock share a start time.
             if (
                 store.get_wrap_started_at() != started_at
+                or store._wrap_prepare_id() != open_prepare_id
                 or store.load_wrap_snapshot() != snapshot
                 or (store.wrap_max_chars() or rolling.DEFAULT_MAX_CHARS) != step_limit
                 or store.wrap_gated_session() != gated_by

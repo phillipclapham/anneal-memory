@@ -82,20 +82,21 @@ while True:
     print(f"wrapping {step['day']}: {step['episodes']} episodes, "
           f"{step['steps_remaining']} more step(s) after this one")
     reply = run_model(step["system"], step["user"])
-    result = validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"])
+    result = validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"],
+                                       prepare_id=wrap["prepare_id"])
     if result["pending_count"] == 0:
         break
 
 store.close()
 ```
 
-Any client works in place of `anthropic`; `run_model` only has to return the model's reply text.
+Any client works in place of `anthropic`; `run_model` only has to return the model's reply text. `prepare_id` needs anneal-memory 4.2 or later; on an earlier version leave it out.
 
 ### What `prepare_wrap` returns
 
-A dict with `status`, `message`, `episode_count` (episodes in this step), `pending_count` (all episodes waiting), `wrap_token` and `step`.
+A dict with `status`, `message`, `episode_count` (episodes in this step), `pending_count` (all episodes waiting), `wrap_token`, `prepare_id` and `step`.
 
-- `status == "ready"`: a step is open. `wrap_token` and `step` are set.
+- `status == "ready"`: a step is open. `wrap_token`, `prepare_id` and `step` are set.
 - `status == "empty"`: no episodes since the last wrap. Nothing was opened; skip the save.
 - `status == "downgraded"`: the consolidate baton gate declined the call, so it is capture-only. `message` says why and the store is untouched. See "The baton" below.
 
@@ -105,7 +106,7 @@ Pass `tz="America/New_York"` (or any IANA name or `tzinfo`) to cut days in a zon
 
 ### What the save checks
 
-`validated_save_continuity(store, text, *, wrap_token=None, max_chars=None, ...)` checks that a wrap is open and is the one `wrap_token` names (the token is required; `None` is the signature's default only so the call can be refused with a clear message), that the caller may commit it, and that `text` is a non-empty string of at most the step's `max_chars` characters (the cap `prepare_wrap` was given). That is all. The file is not parsed and needs no particular layout. A refused save writes nothing: follow what the refusal says. To abandon the step, do it inside the `ready` branch: `store.wrap_cancelled(expect_token=wrap["wrap_token"])` ends it only if it is still yours. Outside that branch `wrap_token` is `None` (`empty` and `downgraded` open nothing), and `wrap_cancelled(expect_token=None)` is a plain cancel: it can end another session's ungated wrap. (A wrap opened with a caller-supplied `wrap_token` refuses it with `WrapCancelBoundError` and stays open.)
+`validated_save_continuity(store, text, *, wrap_token=None, prepare_id=None, max_chars=None, ...)` checks that a wrap is open and is the one `wrap_token` names (the token is required; `None` is the signature's default only so the call can be refused with a clear message) and, when you pass it, the one `prepare_id` names (it is new for every wrap, so a reply to a wrap that was cancelled and prepared again under the same token is refused), that the caller may commit it, and that `text` is a non-empty string of at most the step's `max_chars` characters (the cap `prepare_wrap` was given). That is all. The file is not parsed and needs no particular layout. A refused save writes nothing: follow what the refusal says. To abandon the step, do it inside the `ready` branch: `store.wrap_cancelled(expect_token=wrap["wrap_token"])` ends it only if it is still yours. Outside that branch `wrap_token` is `None` (`empty` and `downgraded` open nothing), and `wrap_cancelled(expect_token=None)` is a plain cancel: it can end another session's ungated wrap. (A wrap opened with a caller-supplied `wrap_token` refuses it with `WrapCancelBoundError` and stays open.)
 
 The result has `path`, `chars`, `episodes_compressed`, `pending_count`, `content_hash` and `wrap_result`. If `pending_count` is not zero, the next day's step is owed: prepare again.
 
@@ -113,12 +114,13 @@ A multi-day catch-up is several steps in order. Each step starts from the file t
 
 ### The baton
 
-A store created by `anneal-memory init` requires the consolidate baton: a wrap runs only under a session id the operator has claimed (`anneal-memory baton claim NAME`). On such a store pass `session_id="NAME"` to both calls, and keep the token:
+A store created by `anneal-memory init` requires the consolidate baton: a wrap runs only under a session id the operator has claimed (`anneal-memory baton claim NAME`). On such a store pass `session_id="NAME"` to both calls, and keep the token and the prepare id:
 
 ```python
 wrap = prepare_wrap(store, session_id="NAME")
 ...
-validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"], session_id="NAME")
+validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"],
+                          prepare_id=wrap["prepare_id"], session_id="NAME")
 ```
 
 A store you create with `Store(path)` has no such requirement, and there you leave `session_id` out. The CLI and the MCP server drop the id on such a store, but the library does not: a library call that passes `session_id=` is checked against the baton and downgrades unless that session holds it. `store.status()` and the downgrade message say how many episodes are waiting.
@@ -206,7 +208,8 @@ try:
     wrap = prepare_wrap(store)
     if wrap["status"] == "ready":
         reply = run_model(wrap["step"]["system"], wrap["step"]["user"])
-        result = validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"])
+        result = validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"],
+                                           prepare_id=wrap["prepare_id"])
 except AnnealMemoryError as err:
     logger.error(
         "anneal-memory failed (op=%s path=%s): %s",
@@ -266,7 +269,7 @@ def is_retryable(err: StoreDatabaseError) -> bool:
 from anneal_memory import StoreError, validated_save_continuity
 
 try:
-    result = validated_save_continuity(store, reply, wrap_token=token)
+    result = validated_save_continuity(store, reply, wrap_token=token, prepare_id=prepare_id)
 except StoreDatabaseError as err:
     if is_retryable(err):
         retry_backoff()

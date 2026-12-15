@@ -34,11 +34,12 @@ is never read before deciding is dead.
 
 **Wrap (at "wrap up" / "save memory" / "we're done"):**
 1. `anneal-memory prepare-wrap` opens one step (the oldest unwrapped day).
-   It prints a "Wrap token:" line and a prompt.
+   It prints a "Wrap token:" line, a "Prepare id:" line (4.2 or later) and a
+   prompt.
 2. Run that prompt in a FRESH context with nothing else (a subagent given
    only the prompt text, or a new session). Not in this conversation. Write
    the model's whole reply to a file.
-3. `anneal-memory save-continuity memory.md --wrap-token TOKEN`
+3. `anneal-memory save-continuity memory.md --wrap-token TOKEN --prepare-id ID`
 If episodes from later days are still waiting, prepare again and repeat.
 A refused save writes nothing; follow what it says. Wrap with `--session-id`
 if your operator gave you one. If the wrap downgrades to capture-only

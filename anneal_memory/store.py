@@ -2675,7 +2675,7 @@ _DEFAULT_METADATA = {
     # Bound to the wrap's token, so a value left by an earlier wrap never fences a later one.
     # Additive lifecycle key, cleared on every terminal path.
     "wrap_lease": "",
-    # The prepare id (4.1.1): JSON {"id", "token", "started_at"} when prepare_wrap
+    # The prepare id (4.2.0): JSON {"id", "token", "started_at"} when prepare_wrap
     # opened the wrap, else empty. A new id for every wrap, whatever its token; the
     # save refuses a reply that names another. It is the open wrap's only while its
     # token and started_at equal the open wrap's: a binary that predates the key
@@ -8908,7 +8908,7 @@ class Store:
     def _wrap_prepare_id(self) -> str | None:
         """The prepare id of the wrap in progress (``prepare_wrap`` returns it), or
         ``None``: idle, a wrap opened without one (a direct :meth:`wrap_started`, or a
-        binary before 4.1.1), or a recorded id whose token or start time is not the open
+        binary before 4.2.0), or a recorded id whose token or start time is not the open
         wrap's. A binary that predates the key cancels, saves and prepares again without
         touching it, but every one of those rewrites ``wrap_started_at``, so the id it
         leaves behind names no wrap. An unreadable value names none either. One SELECT,

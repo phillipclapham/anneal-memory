@@ -3091,16 +3091,23 @@ def _content_hash(content: str, salt: bytes) -> str:
         salt, content.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-class WrapStatusSnapshot(NamedTuple):
-    """What :meth:`Store.wrap_status_snapshot` read, in one transaction."""
+class _WrapStatusFields(NamedTuple):
 
     started_at: str | None
     snapshot: Any
     partial_error: "StoreError | None"
     gated_session: str | None
     bound_token: str | None
-    # The open wrap's prepare id (4.2.0), or None: idle, or a wrap with none (a
-    # process before 4.2.0 prepared it, or it was opened without prepare_wrap).
+
+
+class WrapStatusSnapshot(_WrapStatusFields):
+    """What :meth:`Store.wrap_status_snapshot` read, in one transaction.
+
+    ``prepare_id`` (4.2.0) is an attribute and not a sixth tuple field, so code that
+    unpacks the five still works."""
+
+    # The open wrap's prepare id, or None: idle, or a wrap with none (a process
+    # before 4.2.0 prepared it, or it was opened without prepare_wrap).
     prepare_id: str | None = None
 
 
@@ -8968,7 +8975,9 @@ class Store:
             gated = self.wrap_gated_session()
             bound = self.wrap_bound_token()
             prepare_id = self._wrap_prepare_id()
-        return WrapStatusSnapshot(started_at, snapshot, partial_error, gated, bound, prepare_id)
+        status = WrapStatusSnapshot(started_at, snapshot, partial_error, gated, bound)
+        status.prepare_id = prepare_id
+        return status
 
     def _open_wrap_state(
         self, operation: StoreOperation = "get_wrap_started_at",

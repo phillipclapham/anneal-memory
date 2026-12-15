@@ -51,7 +51,7 @@ The step is meant to run with the prompt and nothing else in the model's context
 
 - **Claude Code and similar harnesses:** start a subagent and give it only the prompt text, then take its whole reply.
 - **A new session or a plain model call:** send the `system` and `user` messages as they are. For a client with one text slot, `step.prompt` is both as one block.
-- **From a script:** `prepare-wrap --json` gives `step.system`, `step.user` and `wrap_token`.
+- **From a script:** `prepare-wrap --json` gives `step.system`, `step.user`, `wrap_token` and, from 4.2, `prepare_id`.
 
 ```python
 import json, os, subprocess, sys, tempfile
@@ -119,7 +119,8 @@ prepare_wrap(store, *, max_chars=None, tz=None, session_id=None, allow_sole_live
 
 validated_save_continuity(store, text, *, wrap_token=None, max_chars=None, session_id=None,
                           allow_sole_live=False, idempotency_key=None, lease_token=None,
-                          unattended=False, model=None)
+                          unattended=False, model=None,
+                          prepare_id=None)           # prepare_id: 4.2 or later
 ```
 
 - `max_chars` defaults to 26,000. Set it on `prepare_wrap`; the save uses the step's cap, so leave it out of the save (the same value is accepted, any other is refused).
@@ -184,7 +185,7 @@ anneal-memory save-continuity out.md --session-id me --wrap-token "$WRAP_TOKEN" 
 ```
 
 - `prepare-wrap` takes `--max-chars`, `--tz` and `--session-id`. `--json` gives `step.system`, `step.user` and `wrap_token` as fields. It still exits 3 when the wrap is downgraded.
-- `save-continuity` takes `--wrap-token` (required), `--max-chars` (leave it out: the step keeps the cap `prepare-wrap` was given and the save uses it; a different value is refused), `--model`, `--unattended` and `--session-id`. `--allow-shrink`, `--allow-unlinked`, `--crystal`, `--require-rederive`, `--affect-tag` and `--affect-intensity` are gone, and `prepare-wrap` lost `--staleness-days` and `--crystal`.
+- `save-continuity` takes `--wrap-token` (required), `--prepare-id` (4.2 or later), `--max-chars` (leave it out: the step keeps the cap `prepare-wrap` was given and the save uses it; a different value is refused), `--model`, `--unattended` and `--session-id`. `--allow-shrink`, `--allow-unlinked`, `--crystal`, `--require-rederive`, `--affect-tag` and `--affect-intensity` are gone, and `prepare-wrap` lost `--staleness-days` and `--crystal`.
 - Removed commands: `crystal` (all of its subcommands), `associations`, `pattern-associations`, `graph`, `outcome`, `worth`, `probe` (with `add`, `list`, `retire` and `status`), `derive` (with `allow`, `revoke` and `status`), `set-schema`. Removed options: `init --schema`, `continuity --rederive` and `continuity --ref`.
 - `--json` keys that went with them: `status` lost `association_stats`; `stats` lost `associations` and the graduation, demotion and association totals; `history` lost the graduation, pattern, citation and association counts per wrap; `diff` lost the same, and now gives `lines_added`, `lines_removed`, `delta` and, for the newest wrap, `text_diff`.
 - Re-based: `history`, `diff` and `stats` now report what each wrap changed in the file (size, lines, a text diff), never graduation or association numbers. They read the same rows 3.x wrote.

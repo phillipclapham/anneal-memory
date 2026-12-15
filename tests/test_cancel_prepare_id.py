@@ -10,6 +10,7 @@ cancelling "its" wrap by token, ended B. The older writer is the real second pro
 
 from __future__ import annotations
 
+import copy
 import json
 import pickle
 import shlex
@@ -201,7 +202,11 @@ def test_a_wrap_prepared_again_in_the_same_clock_tick_during_the_cancel_is_refus
 def test_status_shows_the_open_wraps_prepare_id(store, tmp_path):
     prep = prepare_wrap(store, tz="UTC")  # a minted token, so wrap-status prints abandon:
     pid, token = prep["prepare_id"], prep["wrap_token"]
-    assert store.wrap_status_snapshot().prepare_id == pid
+    status = store.wrap_status_snapshot()
+    assert status.prepare_id == pid
+    started_at, snapshot, partial_error, gated, bound = status  # 4.1 code unpacks five
+    assert snapshot["token"] == token and started_at == status.started_at
+    assert copy.copy(status).prepare_id == pid
     r = _cli(store.path, "wrap-status", "--json")
     assert json.loads(r.stdout)["wrap_prepare_id"] == pid
     r = _cli(store.path, "wrap-status")

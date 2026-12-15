@@ -245,7 +245,7 @@ Wrap at the end of a session, or when episodes have piled up, and check that the
 - **Wrap once per prepare.** A second `save_continuity` with no new `prepare_wrap` is refused by design.
 - **Several days waiting means several steps.** Keep preparing until `pending_count` is 0.
 - **`prepare_wrap` says "empty"** when nothing is waiting. Skip the save.
-- **A stuck wrap.** If `prepare_wrap` refuses because a wrap is already open and that wrap will not be finished, clear it with `wrap_cancel` (MCP) or `anneal-memory wrap-cancel`. Episodes are not deleted. Check `status` first: a wrap that began moments ago may be a live session still working. Pass `--wrap-token` to cancel only your own wrap.
+- **A stuck wrap.** If `prepare_wrap` refuses because a wrap is already open and that wrap will not be finished, clear it with `wrap_cancel` (MCP) or `anneal-memory wrap-cancel`. Episodes are not deleted. Check `status` first: a wrap that began moments ago may be a live session still working. Pass `--wrap-token` and `--prepare-id` (4.2 or later) from your own prepare to cancel only your own wrap.
 - **A wrap you want back.** `anneal-memory revert-wrap WRAP_ID --reason "..."` undoes the newest completed wrap: the file goes back to what it was before (saved as a new version, so the history stays whole) and the wrap's episodes are offered again. `WRAP_ID` must be the newest wrap's id, the number `history` shows.
 - **A wrap left open by 3.x.** A wrap that was open when you upgraded blocks `prepare_wrap` until it is cancelled with `anneal-memory wrap-cancel`. Its episodes are released, not deleted.
 - **Short sessions are fine.** A few episodes still make a useful step.

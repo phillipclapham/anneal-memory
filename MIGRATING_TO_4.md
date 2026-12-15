@@ -75,11 +75,12 @@ while True:
     try:
         subprocess.run(["anneal-memory", "save-continuity", f.name, "--session-id", SESSION,
                         "--wrap-token", wrap["wrap_token"],
-                        "--prepare-id", wrap["prepare_id"]], check=True)  # --prepare-id: 4.2 or later
+                        "--prepare-id", wrap["prepare_id"]], check=True)  # 4.2 or later: before it, leave --prepare-id out
     finally:
         os.unlink(f.name)                             # an over-limit reply fails the save and leaves the wrap as it was:
-                                                      # if `wrap-status` still prints this wrap's token, save a shorter reply
-                                                      # with the same --wrap-token, or cancel it with `wrap-cancel --wrap-token`
+                                                      # if `wrap-status` still prints this wrap's token and prepare id, save a
+                                                      # shorter reply with both, or cancel it with `wrap-cancel` and both. If
+                                                      # either differs, this wrap is gone: discard the reply
 ```
 
 `save-continuity --json` prints `{saved, path, chars, episodes_compressed, pending_count, wrap_id, content_hash}`. The library call returns the wrap id inside `wrap_result`.
@@ -106,7 +107,7 @@ while True:
     step = wrap["step"]
     reply = run_model(step["system"], step["user"])    # a fresh context, this prompt only
     result = validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"],
-                                       prepare_id=wrap["prepare_id"])  # prepare_id: 4.2 or later
+                                       prepare_id=wrap["prepare_id"])  # 4.2 or later: before it, leave prepare_id out
     if result["pending_count"] == 0:
         break
 ```
@@ -131,7 +132,7 @@ validated_save_continuity(store, text, *, wrap_token=None, max_chars=None, sessi
 
 ### Result shapes
 
-`prepare_wrap` returns `{status, message, episode_count, pending_count, wrap_token, step}`.
+`prepare_wrap` returns `{status, message, episode_count, pending_count, wrap_token, step}` and, from 4.2, `prepare_id` (an id new for every wrap; `None` unless the status is `"ready"`, and on a keyed retry of a wrap an earlier version opened).
 
 - `status` is `"ready"`, `"empty"` or `"downgraded"` (the baton gate declined, so the call is capture-only).
 - `step` is `None` unless the status is `"ready"`. Then it holds `day`, `chunk`, `chunks`, `episodes`, `steps_remaining`, `max_chars`, `memory_chars`, `system`, `user` and `prompt` (`system` and `user` as one text).
@@ -181,10 +182,12 @@ anneal-memory save-continuity out.md --session-id me --wrap-token "$WRAP_TOKEN" 
 ```bash
 anneal-memory prepare-wrap --session-id me        # prints "Wrap token: <hex>", "Prepare id: <hex>" (4.2 or later) and the prompt
 # run the prompt in a fresh context; write the model's whole reply to out.md
-anneal-memory save-continuity out.md --session-id me --wrap-token "$WRAP_TOKEN" --prepare-id "$PREPARE_ID"   # --prepare-id: 4.2 or later
+WRAP_TOKEN=paste-the-token-here
+PREPARE_ID=paste-the-prepare-id-here              # 4.2 or later: before it, leave --prepare-id out
+anneal-memory save-continuity out.md --session-id me --wrap-token "$WRAP_TOKEN" --prepare-id "$PREPARE_ID"
 ```
 
-- `prepare-wrap` takes `--max-chars`, `--tz` and `--session-id`. `--json` gives `step.system`, `step.user` and `wrap_token` as fields. It still exits 3 when the wrap is downgraded.
+- `prepare-wrap` takes `--max-chars`, `--tz` and `--session-id`. `--json` gives `step.system`, `step.user`, `wrap_token` and, from 4.2, `prepare_id` as fields. It still exits 3 when the wrap is downgraded.
 - `save-continuity` takes `--wrap-token` (required), `--prepare-id` (4.2 or later), `--max-chars` (leave it out: the step keeps the cap `prepare-wrap` was given and the save uses it; a different value is refused), `--model`, `--unattended` and `--session-id`. `--allow-shrink`, `--allow-unlinked`, `--crystal`, `--require-rederive`, `--affect-tag` and `--affect-intensity` are gone, and `prepare-wrap` lost `--staleness-days` and `--crystal`.
 - Removed commands: `crystal` (all of its subcommands), `associations`, `pattern-associations`, `graph`, `outcome`, `worth`, `probe` (with `add`, `list`, `retire` and `status`), `derive` (with `allow`, `revoke` and `status`), `set-schema`. Removed options: `init --schema`, `continuity --rederive` and `continuity --ref`.
 - `--json` keys that went with them: `status` lost `association_stats`; `stats` lost `associations` and the graduation, demotion and association totals; `history` lost the graduation, pattern, citation and association counts per wrap; `diff` lost the same, and now gives `lines_added`, `lines_removed`, `delta` and, for the newest wrap, `text_diff`.

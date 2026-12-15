@@ -5764,9 +5764,10 @@ class Store:
         for (source, prev), on in sorted(held_kids.items(), key=lambda kv: kv[0]):
             if len(on) < 2 and (source, prev) not in blocking:
                 continue
+            shown = [h for h in sorted(kids[source, prev]) if h in on or h in offered]
             branches = [{"offered": h in offered, "entries": fork_rows.get(h, [])}
-                        for h in sorted(kids[source, prev]) if h in on or h in offered]
-            named = {r["id"] for b in branches for r in b["entries"]}
+                        for h in shown]
+            named = {r["id"] for h in shown for r in fork_rows.get(h, [])}
             stored_forks.append({
                 "source": source, "after": by_hash.get(prev, prev), "branches": branches,
                 "unplaced": [r for r in unplaced.get(source, []) if r["id"] not in named]})

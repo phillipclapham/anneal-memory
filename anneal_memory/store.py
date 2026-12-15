@@ -879,9 +879,9 @@ class WrapInProgressError(AnnealMemoryError):
     def _build_message(started_at: str | None, held: str | None = None) -> str:
         when = f" (started {started_at})" if started_at else ""
         if held == "partial":
-            # Never the healthy wrap's recipe: a save of this wrap is refused, and a
-            # cancel by token meets the partial refusal. wrap-status diagnoses it and
-            # prints the partial-only recovery, which this names too.
+            # Never the healthy wrap's recipe: a save of this wrap is refused, and its
+            # token may be gone. wrap-status diagnoses it and prints the partial-only
+            # recovery, which this names too.
             return (
                 f"a wrap is already in progress{when}, but its state is PARTIAL — a "
                 "crash or a hand edit left it half-written, and it cannot be saved. "
@@ -7968,13 +7968,15 @@ class Store:
         # answer, and here the safe answer is REFUSE.
         with self._db_boundary("wrap_started"):
             # A committed key is final outside a transaction (its row is never
-            # rewritten), so a keyed retry is answered before the refusal below.
+            # rewritten), so a keyed retry is answered before the refusal below. The key
+            # is read after the wrap: a first call that commits between the two reads
+            # is then a replay, where the other order refused it for its own wrap.
+            existing_started, held = (
+                (None, None) if allow_restart else self._open_wrap_state("wrap_started"))
             if idempotency is not None:
                 self._wrap_started_idempotency(idempotency)
-            if not allow_restart:
-                existing_started, held = self._open_wrap_state("wrap_started")
-                if existing_started:
-                    raise WrapInProgressError(started_at=existing_started, held=held)
+            if existing_started:
+                raise WrapInProgressError(started_at=existing_started, held=held)
 
             # AM-PREPARE-GUARD (0.4.2): single-writer refusal at the true
             # write-point. BEGIN IMMEDIATE takes the write lock BEFORE the
@@ -8895,7 +8897,9 @@ class Store:
 
         try:
             episode_ids = json.loads(ids_raw)
-        except json.JSONDecodeError as exc:
+        except (ValueError, TypeError, RecursionError) as exc:
+            # What wrap_cancelled classifies as partial: undecodable bytes and an
+            # over-long integer raise here too, not as JSONDecodeError.
             raise StoreError(
                 f"wrap_episode_ids metadata is not valid JSON: {exc}. "
                 f"Either {_WRAP_PARTIAL_CANCEL_PATHS} "

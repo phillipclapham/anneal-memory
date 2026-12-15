@@ -637,12 +637,15 @@ def format_wrap_package_text(result: PrepareWrapResult) -> str:
 
 def lease_refusal_text(
     exc: LeaseFencedError, *, saving: bool, wrap_token: str | None = None, mcp: bool = False,
-    store: Store | None = None,
+    store: Store | None = None, partial: bool = False,
 ) -> str:
     """One line for a transport that caught a :class:`LeaseFencedError` at a save or a
     cancel: what happened, that nothing was written, and the next step. Shared by the
     CLI and the MCP handlers so they say the same thing. Given ``store``, the CLI cancel
-    names it (``--db``, absolute): a bare one acts on the default store."""
+    names it (``--db``, absolute): a bare one acts on the default store. A refused cancel's
+    library call keeps the condition the cancel named (``partial``, or ``wrap_token``):
+    the lease holder may replace the wrap first, and the lease token alone ends any wrap
+    of that lease."""
     if saving:
         if exc.reason == "version_moved":
             what = ("another identity version was written since this step was prepared "
@@ -660,10 +663,12 @@ def lease_refusal_text(
         )
         return (f"Error: this reply was not saved: {what}. Nothing was written. "
                 f"Cancel the step and prepare it again: {redo}.")
+    named = "expect_partial=True, " if partial else (
+        f"expect_token={wrap_token!r}, " if wrap_token else "")
     return (
         "Error: the wrap was not cancelled: a consolidation lease (a 3.x feature) holds it "
         f"and a cancel must present the lease token (reason={exc.reason}). Nothing was "
-        "changed. Present it with the library call Store.wrap_cancelled(lease_token=...), "
+        f"changed. Present it with the library call Store.wrap_cancelled({named}lease_token=...), "
         "or wait for the lease to expire and cancel again."
     )
 

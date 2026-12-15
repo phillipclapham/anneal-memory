@@ -109,6 +109,38 @@ def test_t4_an_idempotency_key_reused_for_another_request_is_refused(tmp_path):
     s.close()
 
 
+def test_a_keyed_retry_whose_first_call_commits_inside_wrap_started_is_a_replay(tmp_path):
+    """wrap_started's unlocked guard read the key, then the open wrap: a first call that
+    committed between the two was refused to its own retry as a wrap in progress."""
+    path = str(tmp_path / "idem.db")
+    with Store(path, project_name="T") as peer, Store(path, project_name="T") as s:
+        s.record("idem one", EpisodeType.OBSERVATION)
+        real_key, seen, first = s._wrap_started_idempotency, [], []
+        real_state = s._open_wrap_state
+
+        def commit_first():
+            if not first:
+                first.append(prepare_wrap(peer, idempotency_key="prep-1"))
+
+        def state(*args):  # the second read is wrap_started's unlocked guard
+            got = real_state(*args)
+            seen.append(args)
+            if len(seen) == 2:
+                commit_first()
+            return got
+
+        def key(idempotency):  # under the old order this read came first
+            try:
+                return real_key(idempotency)
+            finally:
+                commit_first()
+
+        with mock.patch.object(s, "_open_wrap_state", state), \
+                mock.patch.object(s, "_wrap_started_idempotency", key):
+            again = prepare_wrap(s, idempotency_key="prep-1")
+        assert again["wrap_token"] == first[0]["wrap_token"]
+
+
 def test_t5_a_save_prepared_under_an_expired_lease_is_fenced(tmp_path):
     path = str(tmp_path / "lease.db")
     a = Store(path, project_name="T")

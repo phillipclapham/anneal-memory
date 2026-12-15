@@ -10,7 +10,7 @@ import pickle
 
 import pytest
 
-from anneal_memory import Store, WrapCancelGatedError
+from anneal_memory import Store, WrapCancelGatedError, WrapOwnershipError
 from anneal_memory.continuity import _shell_arg
 from anneal_memory.server import Server
 
@@ -91,7 +91,7 @@ def test_a_mismatch_refusal_never_offers_an_override_the_gate_refuses(tmp_path):
     import subprocess
     import sys
 
-    from anneal_memory import WrapInProgressError, WrapOwnershipError
+    from anneal_memory import WrapInProgressError
 
     db = tmp_path / "m.db"
     store = Store(db)
@@ -171,7 +171,6 @@ def test_partial_state_recovery_is_the_partial_only_clear(tmp_path):
     from pathlib import Path
 
     import anneal_memory
-    from anneal_memory import WrapOwnershipError
 
     def make_partial(st: Store, token: str) -> None:
         e = st.record("x" * 90 + token, "observation")
@@ -250,7 +249,6 @@ def test_force_with_a_stale_token_says_force_was_ignored(tmp_path):
     operator act, and the refusal said only "the operator's decision"."""
     import copy
 
-    from anneal_memory import WrapOwnershipError
 
     store = Store(tmp_path / "m.db")
     _gated(store, "a" * 32)
@@ -402,7 +400,7 @@ def test_a_mistyped_token_on_a_held_wrap_is_told_it_does_not_match(
     mistyped = "a" * 31 + "b"
     said = Server(store)._tool_wrap_cancel(
         {"wrap_token": mistyped, "session_id": session, "force": force})["content"][0]["text"]
-    lib = pytest.raises(Exception, store.wrap_cancelled, expect_token=mistyped,
+    lib = pytest.raises(WrapOwnershipError, store.wrap_cancelled, expect_token=mistyped,
                         session_id=session, force=force)
     store.close()
     with pytest.raises(SystemExit):
@@ -413,7 +411,8 @@ def test_a_mistyped_token_on_a_held_wrap_is_told_it_does_not_match(
                                "progress, " + which), text
         assert "NOT the one you named" not in text and "wrap-token <" not in text, text
     assert "different wrap" not in str(lib.value)
-    assert Store(db).load_wrap_snapshot()["token"] == "a" * 32  # nothing changed
+    with Store(db) as after:
+        assert after.load_wrap_snapshot()["token"] == "a" * 32  # nothing changed
 
 
 @pytest.mark.parametrize("opts", [{}, {"gated_session_id": "holder"}, {"token_bound": True},
@@ -443,6 +442,29 @@ def test_a_partial_wrap_in_progress_is_refused_as_partial_not_as_held(tmp_path, 
         assert "--wrap-token" not in text and "expect_token" not in text, text
         assert "preparer's to finish" not in text, text
     store.close()
+
+
+@pytest.mark.parametrize("ids", [b"\xff\xfe not utf8", b"1" * 5000, b"[" * 200_000])
+def test_unreadable_episode_ids_are_partial_at_every_guard(tmp_path, ids):
+    """json.loads raises UnicodeDecodeError, ValueError or RecursionError on these, not
+    JSONDecodeError: wrap_status_snapshot, prepare_wrap and wrap_started each raised it
+    raw, while wrap_cancelled(expect_partial=True) already called the state partial."""
+    from anneal_memory import WrapInProgressError, prepare_wrap
+
+    with Store(tmp_path / "m.db") as store:
+        e = store.record("first " + "x" * 90, "observation")
+        store.wrap_started(token="a" * 32, episode_ids=[e.id])
+        store._conn.execute("UPDATE metadata SET value=? WHERE key='wrap_episode_ids'", (ids,))
+        store._conn.commit()
+        store.record("second " + "x" * 90, "observation")
+        assert store.wrap_status_snapshot().partial_error is not None
+        with pytest.raises(WrapInProgressError) as lib:
+            prepare_wrap(store)
+        with pytest.raises(WrapInProgressError) as low:
+            store.wrap_started(token="1" * 32, episode_ids=[])
+        assert lib.value.held == low.value.held == "partial"
+        assert store.wrap_cancelled(expect_partial=True).partial_state
+        assert prepare_wrap(store)["status"] == "ready"
 
 
 @pytest.mark.parametrize("raiser", ["prepare_wrap", "wrap_started"])

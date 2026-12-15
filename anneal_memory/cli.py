@@ -1557,7 +1557,8 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                 **(cast(dict[str, Any], {"expect_partial": True}) if partial else {}),
             )
         except LeaseFencedError as exc:
-            print(lease_refusal_text(exc, saving=False), file=sys.stderr)
+            print(lease_refusal_text(
+                exc, saving=False, wrap_token=expect_token, partial=partial), file=sys.stderr)
             sys.exit(1)
         except WrapCancelBoundError:
             # No recipe, as for the gated refusal below.

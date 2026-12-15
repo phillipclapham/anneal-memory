@@ -1291,7 +1291,8 @@ class Server:
                 **(cast(dict[str, Any], {"expect_partial": True}) if partial else {}),
             )
         except LeaseFencedError as exc:
-            return _tool_result(lease_refusal_text(exc, saving=False), is_error=True)
+            return _tool_result(lease_refusal_text(
+                exc, saving=False, wrap_token=expect_token, partial=partial), is_error=True)
         except WrapCancelBoundError:
             # No recipe, as for the gated refusal below.
             return _tool_result(

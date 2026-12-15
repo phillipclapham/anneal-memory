@@ -360,7 +360,22 @@ def test_a_cancel_under_a_live_lease_is_a_clean_refusal_not_a_traceback(store):
     assert "lease" in r.stderr and "Nothing was changed" in r.stderr
     mcp = Server(store)._tool_wrap_cancel({})
     assert mcp.get("isError") and "lease" in mcp["content"][0]["text"]
-    store.wrap_cancelled(lease_token=grant.token)  # the library path with the token works
+    assert "wrap_cancelled(lease_token=...)" in r.stderr
+    # A cancel that named its wrap, or partial state only, keeps that condition in the
+    # library call: the lease token alone ends any wrap of the lease, a replacement too.
+    token = store.load_wrap_snapshot()["token"]
+    for flags, args, named in (
+        (["--wrap-token", token], {"wrap_token": token}, f"expect_token='{token}', "),
+        (["--partial"], {"partial": True}, "expect_partial=True, "),
+    ):
+        if "partial" in args:
+            store._conn.execute("UPDATE metadata SET value='' WHERE key='wrap_episode_ids'")
+            store._conn.commit()
+        for said in (_cli(store.path, "wrap-cancel", *flags).stderr,
+                     Server(store)._tool_wrap_cancel(args)["content"][0]["text"]):
+            assert f"Store.wrap_cancelled({named}lease_token=...)" in said, said
+    # the library path with the token works
+    assert store.wrap_cancelled(expect_partial=True, lease_token=grant.token).partial_state
 
 
 def test_the_declared_result_keys_exist_in_a_real_result(store):

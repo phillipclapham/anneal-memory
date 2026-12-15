@@ -195,6 +195,17 @@ def test_migrate_refuses_a_missing_or_unreadable_file(tmp_path):
         SporeStore(bad).migrate_to_v2()
 
 
+@pytest.mark.parametrize("body", ['{"spores": [' + "9" * 5000 + "]}",
+                                  '{"spores": ' + "[" * 100000 + "]" * 100000 + "}"],
+                         ids=["over-long-integer", "deep-nesting"])
+def test_migrate_refuses_json_the_parser_cannot_hold_as_load_does(tmp_path, body):
+    bad = tmp_path / "bad.json"
+    bad.write_text(body)
+    with pytest.raises(SporeError, match="not readable JSON"):
+        SporeStore(bad).migrate_to_v2()
+    assert bad.read_text() == body
+
+
 def test_migrate_holds_the_store_lock_through_the_rewrite(v1_store, monkeypatch):
     fcntl = pytest.importorskip("fcntl")             # POSIX only; Windows runs unlocked
     import os

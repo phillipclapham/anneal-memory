@@ -1018,7 +1018,9 @@ class SporeStore:
                 raise SporeError(f"{self.path} cannot be read ({e}); nothing was changed.") from e
             try:
                 data = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as e:
+            # UnicodeDecodeError and JSONDecodeError are ValueErrors; an over-long
+            # integer raises a plain ValueError, deep nesting RecursionError (as _load).
+            except (ValueError, RecursionError) as e:
                 raise SporeError(
                     f"{self.path} is not readable JSON ({e}); refusing to migrate it "
                     f"— inspect it by hand."

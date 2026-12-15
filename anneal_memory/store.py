@@ -5970,9 +5970,13 @@ class Store:
           same id with a different hash is a CONFLICT, never overwritten. No link
           is made onto an id in conflict in this call: it is returned in
           ``links_refused``.
-        - ``chain`` is every hash-verified entry of the input in chain order, the
-          ones left out of ``records`` (acks, refused entries) included, as ``{id,
-          hash, prev, source}``; ``id`` is None where the entry may not claim it.
+        - ``chain`` is every line of the input that the caller's chain check accepted,
+          in chain order, as ``{id, hash, prev, source}``: the ones left out of
+          ``records`` included (acks, entries refused for their content or dropped for
+          an id clash), and none of the lines that check refused (a fork, a gap, a
+          refused file), which go in ``claims`` alone. Every line of ``chain`` is judged
+          as its author's chain, and one that fits is kept in ``team_chain`` as the
+          chain this store took. ``id`` is None where the entry may not claim it.
           Default: the records alone, which must then be in chain order, and a fork
           off an entry that makes no record (an ack) is not seen: pass the chain. An
           id is in conflict when the chain carries it with a hash other than the

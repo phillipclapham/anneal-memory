@@ -4,6 +4,9 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+- The `Store.import_team_entries` docstring said `chain=` takes every hash-verified line of the input. It takes the lines the caller's chain check accepted (acks and entries refused for their content included) and none it refused (a fork, a gap, a refused file): those go in `claims` alone. The code was right; the text now matches it (anneal-memory#48).
+
 ## [4.1.0] - 2026-12-15
 
 Minor release: team import judges a whole ledger chain across imports, and wrap refusals name the right store and the right wrap. It is a minor and not a patch because `Store.import_team_entries` gains two optional arguments and two report keys, and `WrapInProgressError` gains `held`. Nothing public is removed. Calls that pass neither new argument are judged more strictly too: `Store.import_team_entries` raises `ValueError` for a record given before the predecessor it names, when that predecessor is in the same call, and it imports one branch, not both, of a fork inside one call. A retire entry's episode has new text. All are under Fixed.

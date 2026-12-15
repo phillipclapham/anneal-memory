@@ -258,6 +258,16 @@ TOOLS: list[dict[str, Any]] = [
                     "maxLength": 32,
                     "description": "Required: the token from the prepare_wrap reply.",
                 },
+                "prepare_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$",
+                    "minLength": 32,
+                    "maxLength": 32,
+                    "description": (
+                        "The prepare id from the same prepare_wrap reply. Pass it: "
+                        "the save is then refused for any other wrap."
+                    ),
+                },
                 "max_chars": {
                     "type": "integer",
                     "description": "Leave it out.",

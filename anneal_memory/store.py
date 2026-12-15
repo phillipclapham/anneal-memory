@@ -2675,6 +2675,14 @@ _DEFAULT_METADATA = {
     # Bound to the wrap's token, so a value left by an earlier wrap never fences a later one.
     # Additive lifecycle key, cleared on every terminal path.
     "wrap_lease": "",
+    # The prepare id (4.1.1): JSON {"id", "token", "started_at"} when prepare_wrap
+    # opened the wrap, else empty. A new id for every wrap, whatever its token; the
+    # save refuses a reply that names another. It is the open wrap's only while its
+    # token and started_at equal the open wrap's: a binary that predates the key
+    # leaves it behind when it cancels, saves or prepares again (each rewrites
+    # wrap_started_at), and the stale value then names no wrap. Additive lifecycle
+    # key, cleared on every terminal path of a binary that knows it.
+    "wrap_prepare_id": "",
 }
 
 
@@ -7936,6 +7944,7 @@ class Store:
         expect_continuity_sha256: str | None = None,
         lease_token: str | None = None,
         idempotency: tuple[str, str, str] | None = None,
+        prepare_id: str | None = None,
     ) -> None:
         """Mark that a wrap has been initiated (prepare_wrap called).
 
@@ -8027,6 +8036,13 @@ class Store:
                 :class:`WrapInProgressError`: a key already committed for the same
                 request raises ``_IdempotentReplay`` (its stored result, the wrap
                 token); for another request, :class:`IdempotencyConflictError`.
+            prepare_id: An id new for this wrap (``prepare_wrap`` mints one per
+                wrap and returns it), recorded with the token and the start time
+                written here. The save given it refuses unless it is the open
+                wrap's (see ``validated_save_continuity(prepare_id=...)``), so a
+                reply written for a wrap that was cancelled and prepared again
+                under the same token cannot be saved against the new one. ``None``
+                records none. Must be a non-empty str.
 
         Raises:
             ValueError: If ``token`` is empty. The canonical pipeline
@@ -8111,6 +8127,10 @@ class Store:
             raise ValueError(
                 "wrap_started: gated_session_id must be None or a non-empty str, "
                 f"got {gated_session_id!r}."
+            )
+        if prepare_id is not None and (not isinstance(prepare_id, str) or not prepare_id):
+            raise ValueError(
+                f"wrap_started: prepare_id must be None or a non-empty str, got {prepare_id!r}."
             )
         ids_list = list(episode_ids)
         ids_json = json.dumps(ids_list)
@@ -8231,11 +8251,19 @@ class Store:
                 self._lease_gate("prepare_wrap", None, None)
                 lease_json = json.dumps({
                     "token": token, "identity_version": self._latest_identity_version()})
+            started_now = _now_utc()
             self._conn.execute(
-                "INSERT INTO metadata (key, value) VALUES (?, ?)", (used_key, _now_utc()))
+                "INSERT INTO metadata (key, value) VALUES (?, ?)", (used_key, started_now))
             self._conn.execute(
                 "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
-                ("wrap_started_at", _now_utc()),
+                ("wrap_started_at", started_now),
+            )
+            # Bound to this wrap's token and start time (see _wrap_prepare_id).
+            self._conn.execute(
+                "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
+                ("wrap_prepare_id", json.dumps({
+                    "id": prepare_id, "token": token, "started_at": started_now,
+                }) if prepare_id is not None else ""),
             )
             self._conn.execute(
                 "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
@@ -8659,6 +8687,10 @@ class Store:
                 "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
                 ("wrap_lease", ""),
             )
+            self._conn.execute(
+                "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
+                ("wrap_prepare_id", ""),
+            )
             # Clear the 3.x frozen schema key alongside the rest of the
             # wrap-in-progress state (a wrap opened on 3.x may still be open).
             self._conn.execute(
@@ -8872,6 +8904,34 @@ class Store:
             if self.wrap_bound_token():
                 return started, "bound"
             return started, None
+
+    def _wrap_prepare_id(self) -> str | None:
+        """The prepare id of the wrap in progress (``prepare_wrap`` returns it), or
+        ``None``: idle, a wrap opened without one (a direct :meth:`wrap_started`, or a
+        binary before 4.1.1), or a recorded id whose token or start time is not the open
+        wrap's. A binary that predates the key cancels, saves and prepares again without
+        touching it, but every one of those rewrites ``wrap_started_at``, so the id it
+        leaves behind names no wrap. An unreadable value names none either. One SELECT,
+        so the three keys come from one committed state; inside a caller's transaction
+        it reads that."""
+        with self._db_boundary("load_wrap_snapshot"):
+            rows = self._conn.execute(
+                "SELECT key, value FROM metadata WHERE key IN (?, ?, ?)",
+                ("wrap_started_at", "wrap_token", "wrap_prepare_id"),
+            ).fetchall()
+        meta = {row["key"]: row["value"] for row in rows}
+        try:
+            record = json.loads(meta.get("wrap_prepare_id") or "null")
+        except (ValueError, TypeError, RecursionError):
+            return None
+        if not isinstance(record, dict):
+            return None
+        pid = record.get("id")
+        if (isinstance(pid, str) and pid and meta.get("wrap_started_at")
+                and record.get("started_at") == meta.get("wrap_started_at")
+                and record.get("token") == meta.get("wrap_token")):
+            return pid
+        return None
 
     def wrap_bound_token(self) -> str | None:
         """The token of the wrap in progress when it was opened with a
@@ -9432,6 +9492,10 @@ class Store:
             self._conn.execute(
                 "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
                 ("wrap_lease", ""),
+            )
+            self._conn.execute(
+                "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
+                ("wrap_prepare_id", ""),
             )
             # Clear the 3.x frozen wrap schema key in the same transaction as
             # the other wrap-in-progress clears.

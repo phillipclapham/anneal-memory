@@ -89,6 +89,7 @@ def _no_step(status: str, message: str, pending: int) -> PrepareWrapResult:
         pending_count=pending,
         wrap_token=None,
         step=None,
+        prepare_id=None,
     )
 
 
@@ -218,6 +219,7 @@ def _ready(
     wrap_token: str,
     *,
     prunes: bool = False,
+    prepare_id: str | None = None,
 ) -> PrepareWrapResult:
     system, user = rolling.build_prompt(memory, step, max_chars=max_chars)
     if prunes:
@@ -247,6 +249,7 @@ def _ready(
         pending_count=pending,
         wrap_token=wrap_token,
         step=view,
+        prepare_id=prepare_id,
     )
 
 
@@ -262,8 +265,15 @@ def _replay_prepare(
     ``reason="wrap_closed"``."""
     stored = json.loads(result_json or "{}")
     wrap_token = stored.get("wrap_token") if isinstance(stored, dict) else None
-    snapshot = store.load_wrap_snapshot()
-    if snapshot is None or wrap_token is None or snapshot["token"] != wrap_token:
+    # The key's prepare id too, when its row holds one (since 4.1.1): a wrap prepared
+    # again under the same token by an older process is not the one this key opened. A
+    # row from before keeps the refusals below, and its replay carries no prepare id.
+    prepare_id = stored.get("prepare_id") if isinstance(stored, dict) else None
+    with store._db_boundary("load_wrap_snapshot"), store._read_snapshot():
+        snapshot = store.load_wrap_snapshot()
+        open_prepare_id = store._wrap_prepare_id()
+    if (snapshot is None or wrap_token is None or snapshot["token"] != wrap_token
+            or (prepare_id is not None and open_prepare_id != prepare_id)):
         raise IdempotencyConflictError(
             f"prepare_wrap: this idempotency key opened wrap {wrap_token!r}, which "
             "is no longer open (saved or cancelled), so there is no prompt to "
@@ -329,7 +339,7 @@ def _replay_prepare(
                 operation="wrap_started", path=str(store.path), reason="malformed_row")
         step = replace(step, chunk=chunk, chunks=chunks)
     return _ready(step, len(rest), len(window), memory, max_chars, wrap_token,
-                    prunes=prunes)
+                    prunes=prunes, prepare_id=prepare_id)
 
 
 def prepare_wrap(
@@ -543,10 +553,13 @@ def prepare_wrap(
     token_bound = wrap_token is not None
     if wrap_token is None:
         wrap_token = uuid.uuid4().hex
+    # New for every wrap, whatever the token: the save given it refuses a reply to any
+    # other wrap, one prepared again under this same token included.
+    prepare_id = uuid.uuid4().hex
     prunes = store._prunes_episodes()
     result = _ready(step, len(steps) - 1, len(episodes), memory, limit, wrap_token,
-                    prunes=prunes)
-    extras: dict[str, Any] = {}
+                    prunes=prunes, prepare_id=prepare_id)
+    extras: dict[str, Any] = {"prepare_id": prepare_id}
     if token_bound:
         extras["token_bound"] = True
     if lease_token is not None:
@@ -555,6 +568,7 @@ def prepare_wrap(
         extras["idempotency"] = (
             idempotency_key, idem_hash, json.dumps({
                 "wrap_token": wrap_token,
+                "prepare_id": prepare_id,
                 "fingerprint": _FINGERPRINT_VERSION,
                 "package_sha256": _fingerprint(step, memory, limit, prunes),
                 "chunk": step.chunk, "chunks": step.chunks}))
@@ -615,9 +629,18 @@ def format_wrap_package_text(result: PrepareWrapResult) -> str:
     step = result["step"]
     if result["status"] != "ready" or step is None:
         return result["message"]
-    lines = [
-        result["message"],
-        f"Wrap token: {result['wrap_token']}",
+    prepare_id = result.get("prepare_id")
+    lines = [result["message"], f"Wrap token: {result['wrap_token']}"]
+    if prepare_id:
+        lines.append(f"Prepare id: {prepare_id}")
+        save_with = (
+            "the token and the prepare id above (MCP: save_continuity with wrap_token and "
+            "prepare_id; CLI: save-continuity --wrap-token <token> --prepare-id <id>). The "
+            "prepare id names this wrap alone, so the save refuses this reply for any other "
+            "wrap, one prepared again under the same token included")
+    else:  # a keyed retry of a wrap opened before 4.1.1, which recorded none
+        save_with = "the token above (MCP: save_continuity; CLI: save-continuity)"
+    lines += [
         f"Step: {step['day']} ({step['episodes']} episode(s)); "
         f"{step['steps_remaining']} more step(s) after this one.",
         f"Memory limit: {step['max_chars']:,} characters.",
@@ -625,8 +648,7 @@ def format_wrap_package_text(result: PrepareWrapResult) -> str:
         "The prompt is everything from the SYSTEM banner below to the end: run only that, "
         "in a FRESH context (a subagent, a new session, or a model call you make), with "
         "nothing else, then save the model's whole reply (the complete memory file) with "
-        "the token above (MCP: save_continuity; CLI: save-continuity). A refused save "
-        "writes nothing: follow what the refusal says. Every "
+        f"{save_with}. A refused save writes nothing: follow what the refusal says. Every "
         "earlier version of the file is kept. When steps remain, prepare the next one "
         "after each save (prepare_wrap / prepare-wrap).",
         "",
@@ -830,11 +852,13 @@ def validated_save_continuity(
     lease_token: str | None = None,
     unattended: bool = False,
     model: str | None = None,
+    prepare_id: str | None = None,
 ) -> SaveContinuityResult | SaveContinuityReplayResult:
     """Keep the model's reply to the step :func:`prepare_wrap` opened.
 
     ``text`` is the model's whole memory file. The checks are these and no others: a wrap
-    is open and is the one ``wrap_token`` names, the caller may commit it, and the text is
+    is open and is the one ``wrap_token`` (and ``prepare_id``, when given) names, the
+    caller may commit it, and the text is
     a string, not empty once surrounding whitespace is gone, and at most the step's
     ``max_chars`` characters. The file is stored exactly as checked (surrounding
     whitespace trimmed, nothing added). A refused save writes nothing: follow what the refusal says. An empty or
@@ -861,11 +885,20 @@ def validated_save_continuity(
             under one.
         unattended, model: Recorded on the wraps row: a wrap no operator watched, and the
             model that wrote the file.
+        prepare_id: The ``prepare_id`` the same ``prepare_wrap`` returned (new for every
+            wrap, since 4.1.1). Given, the save refuses with nothing written unless it is
+            the open wrap's, checked again under the write lock: a reply written for a wrap
+            that was cancelled and prepared again under the same token (a process before
+            4.0.7, which records no token, can do that) is refused. Omitted, the save
+            checks the token alone, as before 4.1.1, and cannot tell those two wraps apart.
+            A wrap opened before 4.1.1, or by a process before it, has no prepare id: a
+            save that names one is refused for it.
 
     Raises:
         ValueError: The wrap changed since the save read it, or a frozen episode was
             deleted or pruned after prepare_wrap (nothing is written either way); no wrap
-            open, no token or one that is not the open wrap's, a ``max_chars`` that is not
+            open, no token or one that is not the open wrap's, a ``prepare_id`` that is not
+            the open wrap's, a ``max_chars`` that is not
             the step's, or a text that is empty or over the limit.
         SaveAuthorityError: The caller may not commit this wrap.
         LeaseFencedError: The lease fence refused the save; ``reason="version_moved"``
@@ -876,6 +909,8 @@ def validated_save_continuity(
     """
     if lease_token is not None and (not isinstance(lease_token, str) or not lease_token):
         raise ValueError("validated_save_continuity: lease_token must be a non-empty str")
+    if prepare_id is not None and (not isinstance(prepare_id, str) or not prepare_id):
+        raise ValueError("validated_save_continuity: prepare_id must be a non-empty str")
     explicit_limit = None if max_chars is None else rolling.validate_max_chars(max_chars)
     idem_hash = ""
     if idempotency_key is not None:
@@ -884,6 +919,8 @@ def validated_save_continuity(
             "text": text, "wrap_token": wrap_token, "max_chars": explicit_limit,
             "session_id": session_id, "allow_sole_live": allow_sole_live,
             "unattended": unattended, "model": model, "lease_token": lease_token,
+            # Only when given, so a key written before 4.1.1 hashes as it did.
+            **({"prepare_id": prepare_id} if prepare_id is not None else {}),
         })
         replayed, stored = store._idempotency_replay(idempotency_key, idem_hash, "save_continuity")
         if replayed:
@@ -904,6 +941,7 @@ def validated_save_continuity(
         # The record of what the wrap was prepared on (its token and identity version):
         # a wrap prepared again on a later identity version differs here.
         prepared_on = store._get_metadata("wrap_lease")
+        open_prepare_id = store._wrap_prepare_id()
     if snapshot is None:
         raise ValueError(
             "No wrap in progress, nothing to save. If you already saved this step, you are "
@@ -961,6 +999,20 @@ def validated_save_continuity(
             f"token packaged with that prompt (its 'Wrap token:' line); otherwise discard "
             f"it, since it answers a step that is not the open one. " + _open_wrap_advice(store)
         )
+    if prepare_id is not None and prepare_id != open_prepare_id:
+        # The token matched, so this is the stale reply the token cannot catch: its wrap
+        # was cancelled and another prepared under the same token (a process before 4.0.7
+        # records no token it used), or the id is not this wrap's.
+        raise ValueError(
+            f"validated_save_continuity: prepare_id '{prepare_id[:8]}…' is not the open "
+            f"wrap's, though wrap_token '{wrap_token[:8]}…' is: the wrap this reply was "
+            f"written for was cancelled or saved, and the open one was prepared again under "
+            f"the same token, or the id is not the one packaged with this reply's prompt. "
+            f"Nothing was saved. If this reply answers the open wrap's prompt, save it "
+            f"again with the prepare id packaged with that prompt (its 'Prepare id:' line); "
+            f"otherwise discard it, since it answers a step that is not the open one. "
+            + _open_wrap_advice(store)
+        )
     # The limit is the step's: the one its prompt stated, kept with the wrap.
     step_limit = store.wrap_max_chars() or rolling.DEFAULT_MAX_CHARS
     if explicit_limit is not None and explicit_limit != step_limit:
@@ -1017,6 +1069,8 @@ def validated_save_continuity(
             # froze and the memory file it was prepared on. A process older than 4.0.7
             # can prepare again under a token already used (4.0.7 refuses that), so the
             # token alone does not say this is the wrap the reply was checked against.
+            # The prepare id needs no compare here: it is written only with a new
+            # wrap_started_at, which is compared.
             if (
                 store.get_wrap_started_at() != started_at
                 or store.load_wrap_snapshot() != snapshot

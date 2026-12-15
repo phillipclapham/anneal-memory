@@ -2310,6 +2310,20 @@
       "choices": null,
       "const": null,
       "default": null,
+      "dest": "prepare_id",
+      "flags": [
+       "--prepare-id"
+      ],
+      "metavar": null,
+      "nargs": null,
+      "required": false,
+      "type": null
+     },
+     {
+      "action": "_StoreAction",
+      "choices": null,
+      "const": null,
+      "default": null,
       "dest": "session_id",
       "flags": [
        "--session-id"
@@ -4587,6 +4601,7 @@
      "episode_count": "ForwardRef('int', module='anneal_memory.types')",
      "message": "ForwardRef('str', module='anneal_memory.types')",
      "pending_count": "ForwardRef('int', module='anneal_memory.types')",
+     "prepare_id": "ForwardRef('str | None', module='anneal_memory.types')",
      "status": "ForwardRef(\"Literal['empty', 'ready', 'downgraded']\", module='anneal_memory.types')",
      "step": "ForwardRef('WrapStepDict | None', module='anneal_memory.types')",
      "wrap_token": "ForwardRef('str | None', module='anneal_memory.types')"
@@ -4596,6 +4611,7 @@
      "episode_count",
      "message",
      "pending_count",
+     "prepare_id",
      "status",
      "step",
      "wrap_token"
@@ -5217,7 +5233,7 @@
     },
     "wrap_started": {
      "kind": "method",
-     "signature": "(self, *, token: 'str', episode_ids: 'list[str]', allow_restart: 'bool' = False, gated_session_id: 'str | None' = None, expect_last_wrap_id: 'int | None' = None, token_bound: 'bool' = False, today: 'str | None' = None, max_chars: 'int | None' = None, expect_continuity_sha256: 'str | None' = None, lease_token: 'str | None' = None, idempotency: 'tuple[str, str, str] | None' = None) -> 'None'"
+     "signature": "(self, *, token: 'str', episode_ids: 'list[str]', allow_restart: 'bool' = False, gated_session_id: 'str | None' = None, expect_last_wrap_id: 'int | None' = None, token_bound: 'bool' = False, today: 'str | None' = None, max_chars: 'int | None' = None, expect_continuity_sha256: 'str | None' = None, lease_token: 'str | None' = None, idempotency: 'tuple[str, str, str] | None' = None, prepare_id: 'str | None' = None) -> 'None'"
     },
     "wrap_status_snapshot": {
      "kind": "method",
@@ -5485,6 +5501,13 @@
        "max_chars": {
         "description": "Leave it out.",
         "type": "integer"
+       },
+       "prepare_id": {
+        "description": "The prepare id from the same prepare_wrap reply. Pass it: the save is then refused for any other wrap.",
+        "maxLength": 32,
+        "minLength": 32,
+        "pattern": "^[0-9a-f]{32}$",
+        "type": "string"
        },
        "text": {
         "description": "The complete new memory file.",
@@ -6447,7 +6470,7 @@
   "validated_save_continuity": {
    "kind": "function",
    "module": "anneal_memory.continuity",
-   "signature": "(store: 'Store', text: 'str', *, wrap_token: 'str | None' = None, max_chars: 'int | None' = None, session_id: 'str | None' = None, allow_sole_live: 'bool' = False, idempotency_key: 'str | None' = None, lease_token: 'str | None' = None, unattended: 'bool' = False, model: 'str | None' = None) -> 'SaveContinuityResult | SaveContinuityReplayResult'"
+   "signature": "(store: 'Store', text: 'str', *, wrap_token: 'str | None' = None, max_chars: 'int | None' = None, session_id: 'str | None' = None, allow_sole_live: 'bool' = False, idempotency_key: 'str | None' = None, lease_token: 'str | None' = None, unattended: 'bool' = False, model: 'str | None' = None, prepare_id: 'str | None' = None) -> 'SaveContinuityResult | SaveContinuityReplayResult'"
   },
   "verify_integrity": {
    "kind": "function",
@@ -6806,6 +6829,13 @@
     "max_chars": {
      "description": "Leave it out.",
      "type": "integer"
+    },
+    "prepare_id": {
+     "description": "The prepare id from the same prepare_wrap reply. Pass it: the save is then refused for any other wrap.",
+     "maxLength": 32,
+     "minLength": 32,
+     "pattern": "^[0-9a-f]{32}$",
+     "type": "string"
     },
     "text": {
      "description": "The complete new memory file.",

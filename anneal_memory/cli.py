@@ -1257,7 +1257,7 @@ def cmd_prepare_wrap(args: argparse.Namespace) -> None:
     Thin CLI adapter over the library ``prepare_wrap``. The output is the measured
     updater prompt filled with the current memory file and one day's episodes, plus the
     wrap token. Run the prompt in a FRESH context with nothing else, then pass the
-    model's whole reply to ``save-continuity`` with ``--wrap-token``. anneal calls no
+    model's whole reply to ``save-continuity`` with ``--wrap-token`` and ``--prepare-id``. anneal calls no
     model itself.
 
     Exits 3 when the wrap was DOWNGRADED, for any reason the library gives (the store
@@ -1334,6 +1334,14 @@ def cmd_save_continuity(args: argparse.Namespace) -> None:
             file=sys.stderr,
         )
         sys.exit(1)
+    _prepare_id_arg = getattr(args, "prepare_id", None)
+    if _prepare_id_arg is not None and not _WRAP_TOKEN_RE.fullmatch(_prepare_id_arg):
+        print(
+            "Error: --prepare-id must be 32 lowercase hex characters (the 'Prepare id:' "
+            "line of the prepare-wrap whose prompt this reply answers)",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     if args.file == "-":
         text = sys.stdin.read()
@@ -1354,6 +1362,7 @@ def cmd_save_continuity(args: argparse.Namespace) -> None:
                 store,
                 text,
                 wrap_token=_wrap_token_arg,
+                prepare_id=_prepare_id_arg,
                 max_chars=getattr(args, "max_chars", None),
                 session_id=_wrap_session(store, args, saving=True),
                 model=getattr(args, "model", None),
@@ -3976,6 +3985,14 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Required. The token from prepare-wrap (the 'Wrap token: <hex>' line): it says "
             "which step the file answers, and a mismatch with the open wrap is refused."
+        ),
+    )
+    sub.add_argument(
+        "--prepare-id",
+        help=(
+            "The id from the same prepare-wrap (the 'Prepare id: <hex>' line). Given, the "
+            "save is refused unless it names the open wrap, also when that wrap was "
+            "prepared again under the same token. Without it only the token is checked."
         ),
     )
     sub.add_argument("--max-chars", type=int, default=None,

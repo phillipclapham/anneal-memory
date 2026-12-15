@@ -1156,6 +1156,16 @@ class Server:
                     f"(got {len(wrap_token)} chars)",
                     is_error=True,
                 )
+        # The prepare id from the same reply: optional, so a caller on the 4.x call keeps
+        # working; given, the library refuses a reply to any other wrap.
+        prepare_id = args.get("prepare_id")
+        if prepare_id is not None:
+            if not isinstance(prepare_id, str) or not _WRAP_TOKEN_RE.fullmatch(prepare_id):
+                return _tool_result(
+                    "Error: prepare_id must be the 32-char hex string on the prepare_wrap "
+                    "reply's 'Prepare id:' line",
+                    is_error=True,
+                )
         max_chars = args.get("max_chars")
         if max_chars is not None and (isinstance(max_chars, bool) or not isinstance(max_chars, int)):
             return _tool_result("Error: max_chars must be an integer", is_error=True)
@@ -1165,6 +1175,7 @@ class Server:
                 self._store,
                 text,
                 wrap_token=wrap_token,
+                prepare_id=prepare_id,
                 max_chars=max_chars,
                 session_id=self._wrap_session(saving=True),
             )

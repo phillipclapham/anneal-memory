@@ -412,7 +412,7 @@ class WrapStepDict(TypedDict):
 class PrepareWrapResult(TypedDict):
     """Return shape of ``prepare_wrap``.
 
-    ``status`` is ``"ready"`` (a step is open, ``step`` and ``wrap_token`` are set),
+    ``status`` is ``"ready"`` (a step is open; ``step``, ``wrap_token`` and ``prepare_id`` are set),
     ``"empty"`` (no episodes since the last wrap; nothing opened) or ``"downgraded"`` (the
     consolidate baton gate declined this call, or a race made it back off, so it is capture
     only; ``message`` says why and the store is left untouched). ``episode_count`` is the
@@ -425,6 +425,10 @@ class PrepareWrapResult(TypedDict):
     pending_count: int
     wrap_token: str | None  # None unless status == "ready"
     step: WrapStepDict | None  # None unless status == "ready"
+    # New for every wrap, whatever its token (4.1.1); None unless status == "ready",
+    # and None on a keyed retry of a wrap opened before 4.1.1. Pass it to the save
+    # (prepare_id=), which then refuses a reply to any other wrap.
+    prepare_id: str | None
 
 
 class SaveContinuityReplayResult(TypedDict):

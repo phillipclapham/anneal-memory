@@ -108,8 +108,8 @@ the episodes behind it are there to check against.
 **When things go wrong.**
 - `prepare_wrap` refuses because a wrap is already in progress: if it is
   not going to be finished, call `wrap_cancel`. Call `status` first; a wrap
-  that began moments ago is probably a live session. Pass `wrap_token` to
-  cancel only your own wrap. Episodes are not deleted.
+  that began moments ago is probably a live session. Pass `wrap_token` and
+  `prepare_id` from your own prepare to cancel only your own wrap. Episodes are not deleted.
 - `save_continuity` refused the reply: nothing was written. Empty or over the
   limit: run the step again only if its token still names the open wrap
   (the operator's `anneal-memory --db <the server's database> wrap-status`

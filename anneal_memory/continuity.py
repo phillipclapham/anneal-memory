@@ -290,11 +290,7 @@ def _replay_prepare(
             "can prepare again under the same one, and a reply to the first prompt "
             "saved against that wrap would mark episodes it never saw as handled. Do "
             "not save from the first prompt. Nothing was written; the wrap stays open. "
-            f"Check it with `anneal-memory --db {_db_arg(store)} wrap-status`, cancel "
-            f"it by the token that prints (`anneal-memory --db {_db_arg(store)} "
-            "wrap-cancel --wrap-token <that token>`; MCP: wrap_cancel with that "
-            "wrap_token), which refuses if a wrap with another token has replaced it, and prepare "
-            "again with a new key.",
+            "Once it has ended, prepare again with a new key. " + _open_wrap_advice(store),
             operation="wrap_started", path=str(store.path), reason="sources_moved")
     frozen = set(snapshot["episode_ids"])
     window = store.episodes_since_wrap()
@@ -975,22 +971,34 @@ def validated_save_continuity(
             f"Nothing was written."
         )
     if gated_by is not None and session_id != gated_by:
+        # The cancel names this wrap's prepare id (read with the snapshot), so it refuses
+        # a wrap that has replaced the one described here.
+        db = _db_arg(store)
+        cancel = (
+            f"`anneal-memory --db {db} wrap-cancel --wrap-token <this wrap's token> "
+            f"--prepare-id {open_prepare_id}` (MCP: wrap_cancel with that wrap_token and "
+            f"prepare_id {open_prepare_id}; the token is the one session {gated_by!r}'s "
+            "prepare_wrap returned, and the prepare id is this wrap's),"
+            if open_prepare_id is not None else
+            f"`anneal-memory --db {db} wrap-cancel --wrap-token <this wrap's token>` (MCP: "
+            f"wrap_cancel with that wrap_token; the token is the one session {gated_by!r}'s "
+            "prepare_wrap returned; this wrap was prepared by a version before 4.2 and has "
+            "no prepare id, so it is cancelled by its token alone),"
+        )
         if session_id is None:
             raise SaveAuthorityError(
                 f"This wrap was prepared under the consolidate gate by session {gated_by!r}, "
                 f"so the save must come from that session, naming its session_id: without one the "
                 f"baton is never re-checked. Finish it under that session id (CLI: "
                 f"save-continuity --session-id; MCP: the server started with that --session-id; "
-                f"library: session_id=), or abandon it with wrap-cancel --wrap-token <this "
-                f"wrap's token> (MCP: wrap_cancel with wrap_token), which discards the "
+                f"library: session_id=), or abandon it with {cancel} which discards the "
                 f"compression. Nothing was written."
             )
         raise SaveAuthorityError(
             f"This wrap was prepared by session {gated_by!r}, and only that session may "
             f"commit it; {session_id!r} cannot, even as the current baton holder. Abandon it "
-            f"(wrap-cancel --wrap-token <this wrap's token>, or MCP wrap_cancel with wrap_token, "
-            f"which discards the compression) and prepare_wrap again from {session_id!r}. "
-            f"Nothing was written."
+            f"with {cancel} which discards the compression, and prepare_wrap again from "
+            f"{session_id!r}. Nothing was written."
         )
     if wrap_token is None:
         raise ValueError(
@@ -1109,9 +1117,15 @@ def validated_save_continuity(
                 raise ValueError(
                     "validated_save_continuity: an episode frozen into this wrap was deleted "
                     "or pruned after prepare_wrap, and the reply may carry its content. "
-                    "Nothing was saved. Cancel the wrap (wrap-cancel --wrap-token <this "
-                    "wrap's token>" + (
+                    "Nothing was saved. Cancel the wrap (`anneal-memory --db "
+                    f"{_db_arg(store)} wrap-cancel --wrap-token {_shell_arg(wrap_token)}" + (
+                        f" --prepare-id {open_prepare_id}" if open_prepare_id is not None else ""
+                    ) + (
                         f" --session-id {shlex.quote(gated_by)}" if gated_by is not None else ""
+                    ) + "`; MCP: wrap_cancel with that wrap_token" + (
+                        f" and prepare_id {open_prepare_id}" if open_prepare_id is not None
+                        else "; this wrap was prepared by a version before 4.2 and has no "
+                        "prepare id, so it is cancelled by its token alone"
                     ) + ") and prepare_wrap again."
                 )
             lease_prepared = store._wrap_lease_prepared()

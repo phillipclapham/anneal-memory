@@ -710,12 +710,16 @@ _WRAP_FINISH_PATHS = (
     "finish it (MCP: the `save_continuity` tool · CLI: "
     "`anneal-memory save-continuity` · Python: `validated_save_continuity()`)"
 )
-# The cancel names the wrap by its token: a tokenless one ends whatever wrap is open
-# when it runs, and a token looked up later may be that of the wrap that replaced it.
+# The cancel names the wrap by its token and prepare id: a tokenless one ends whatever
+# wrap is open when it runs, a token looked up later may be that of the wrap that
+# replaced it, and the prepare id refuses a wrap prepared again under the same token.
 _WRAP_CANCEL_PATHS = (
-    "cancel it with the token its prepare returned (MCP: the `wrap_cancel` tool "
-    "with wrap_token · CLI: `anneal-memory --db <this store> wrap-cancel --wrap-token "
-    "<that token>` · Python: `store.wrap_cancelled(expect_token=<that token>)`)"
+    "cancel it with the token and prepare id its prepare returned (MCP: the "
+    "`wrap_cancel` tool with wrap_token and prepare_id · CLI: `anneal-memory --db "
+    "<this store> wrap-cancel --wrap-token <that token> --prepare-id <that prepare id>` "
+    "· Python: `store.wrap_cancelled(expect_token=<that token>, prepare_id=<that "
+    "prepare id>)`; a wrap prepared by a version before 4.2 has no prepare id and is "
+    "cancelled by its token alone)"
 )
 # Partial (corrupt) state is cleared by the partial-only compare-and-swap, never a
 # plain cancel: a peer may clear it and start a healthy wrap before the retry, and
@@ -907,7 +911,7 @@ class WrapInProgressError(AnnealMemoryError):
             f"{_WRAP_FINISH_PATHS}, or {_WRAP_CANCEL_PATHS}, "
             "before starting a new wrap. Without that token, "
             "`anneal-memory --db <this store> wrap-status` shows the wrap open when it "
-            "runs and its token; another may have replaced this one, so check its start "
+            "runs, its token and its prepare id; another may have replaced this one, so check its start "
             "time before you cancel it. If it was prepared under the consolidate "
             "gate, or opened with a token its preparer holds, it is the preparer's "
             "or the operator's to end, and a plain cancel of it is refused."

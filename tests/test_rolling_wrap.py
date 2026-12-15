@@ -639,7 +639,8 @@ def test_a_legacy_key_refusal_does_not_send_the_caller_to_save_from_its_first_pr
     assert "Do not save from the first prompt" in text
     db = _shell_arg(str(store.path.resolve()))
     assert f"anneal-memory --db {db} wrap-status" in text
-    assert f"anneal-memory --db {db} wrap-cancel --wrap-token <that token>" in text
+    assert (f"anneal-memory --db {db} wrap-cancel --wrap-token <that wrap's token> "
+            "--prepare-id <its prepare id>") in text
 
 
 def test_a_keyed_retry_replays_only_the_day_and_text_it_first_returned(tmp_path, monkeypatch):

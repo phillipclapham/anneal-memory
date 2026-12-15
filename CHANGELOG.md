@@ -4,6 +4,9 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+- The refusals that tell a caller to cancel a wrap name its prepare id, so the cancel they print refuses a wrap that has replaced the one described (anneal-memory#52): `WrapInProgressError` from `prepare_wrap` (the CLI, MCP and library cancels with the token and prepare id the prepare returned), the save refused for an episode deleted or pruned after prepare (the full command, with this wrap's token and prepare id), the save refused by the consolidate gate (this wrap's prepare id, and whose token it needs), and the keyed `prepare_wrap` retry of a key written before 4.0.7 (check the wrap with `wrap-status`, cancel it by the token and prepare id that prints). A wrap prepared by a version before 4.2 has no prepare id, and each says it is cancelled by its token alone. The README's cancel of a gated step and the two full `examples/` instruction files name the prepare id too. Texts only: nothing refused or accepted changes.
+
 ## [4.2.0] - 2026-12-15
 
 Minor release: every wrap `prepare_wrap` opens has its own id. `prepare_wrap` returns it, and a save or a cancel that passes it back acts on that wrap or on none (one exception, with an older version in the mix, is the last of the Known limits), so a late reply cannot overwrite the memory file, and a late cancel cannot end someone else's wrap, when another wrap was opened under the same token. It is a minor and not a patch because it adds an optional argument (`prepare_id`) to the save and the cancel in the library, the command line and the MCP server, and new fields to what `prepare_wrap` and wrap-status return. Nothing public is removed, and a call without the id works as it did in 4.1.

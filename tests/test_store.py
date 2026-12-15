@@ -1195,8 +1195,10 @@ class TestWrapInProgressError:
         msg = str(WrapInProgressError(started_at="2026-08-04T10:00:00Z"))
         # Cancel path, all three transports.
         assert "MCP: the `wrap_cancel` tool" in msg    # MCP tool
-        assert "`anneal-memory --db <this store> wrap-cancel --wrap-token <that token>`" in msg  # CLI
-        assert "`store.wrap_cancelled(expect_token=<that token>)`" in msg  # Python
+        assert ("`anneal-memory --db <this store> wrap-cancel --wrap-token <that token> "
+                "--prepare-id <that prepare id>`") in msg  # CLI
+        assert ("`store.wrap_cancelled(expect_token=<that token>, prepare_id=<that "
+                "prepare id>)`") in msg  # Python
         # A tokenless cancel ends whatever wrap is open when it runs (codex 1213).
         assert "wrap_cancelled()" not in msg and "wrap-cancel`" not in msg
         # Finish path had the identical defect and is fixed with it.

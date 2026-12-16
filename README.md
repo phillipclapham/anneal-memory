@@ -48,7 +48,7 @@ store.record("Chose PostgreSQL because ACID outweighs speed", EpisodeType.DECISI
 
 result = store.recall(episode_type=EpisodeType.DECISION, keyword="PostgreSQL")
 for ep in result.episodes:
-    print(f"[{ep.type}] {ep.content}")
+    print(f"[{ep.type.value}] {ep.content}")
 
 while True:
     wrap = prepare_wrap(store)

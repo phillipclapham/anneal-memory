@@ -26,7 +26,7 @@ store.record("Production DB at 80% capacity, growing 5%/week", EpisodeType.CONTE
 
 result = store.recall(keyword="PostgreSQL", limit=10)
 for ep in result.episodes:
-    print(f"[{ep.type}] {ep.content}")
+    print(f"[{ep.type.value}] {ep.content}")
 
 decisions = store.recall(episode_type=EpisodeType.DECISION)
 recent = store.recall(since="2026-04-01T00:00:00Z")

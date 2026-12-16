@@ -857,6 +857,29 @@ class TestSubprocess:
         assert run.stderr.startswith("Error: SQLite record failed on "), run.stderr
         assert "disk I/O error" in run.stderr
 
+    @pytest.mark.parametrize("command", [["status"], ["episodes", "--limit", "500"]])
+    def test_reader_gone_is_quiet(self, tmp_path, command):
+        """`anneal-memory continuity | head`: head exits, the pipe closes. Output
+        that fits one buffer used to fail at exit ("Exception ignored on flushing
+        sys.stdout: BrokenPipeError", exit 120); output larger than a buffer fails
+        mid-print. Both now end quietly, exit 1."""
+        db = str(tmp_path / "t.db")
+        with Store(db) as store:
+            for i in range(400):
+                store.record(f"episode number {i} with some words in it", "observation")
+        rd, wr = os.pipe()
+        os.close(rd)  # the reader is already gone
+        try:
+            run = subprocess.run(
+                [sys.executable, "-m", "anneal_memory.cli", "--db", db, *command],
+                stdout=wr, stderr=subprocess.PIPE, text=True, timeout=60,
+                stdin=subprocess.DEVNULL, cwd=Path(__file__).resolve().parent.parent,
+            )
+        finally:
+            os.close(wr)
+        assert run.stderr == ""
+        assert run.returncode == 1
+
     def test_cli_record_and_search(self, tmp_path):
         """Test record + search round-trip as real subprocess calls."""
         db_path = str(tmp_path / "test.db")

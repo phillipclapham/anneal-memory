@@ -4398,6 +4398,16 @@ def main() -> None:
     # written. One boundary, all subcommands.
     try:
         args.func(args)
+        # A reader that went away early (`continuity | head`) shows up at this flush,
+        # inside the handler below, not as "Exception ignored" at interpreter exit.
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # Point stdout at devnull so the exit-time flush of what is left cannot fail
+        # again (it would exit 120 with a second message).
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)
+        sys.exit(1)
     except StorePathError as exc:
         # Any subcommand that reaches Store/sqlite_path with a URI-shaped path
         # (init, serve build a Store directly): one clean refusal

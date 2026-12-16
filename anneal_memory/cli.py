@@ -90,6 +90,7 @@ from .continuity import (
     prepare_wrap as _lib_prepare_wrap,
     validated_save_continuity as _lib_validated_save_continuity,
 )
+from .retrieval import EpisodeMatch, extract_keywords, search_episodes_counted
 from .migration import (
     _ack_key,
     _version_tuple,
@@ -879,8 +880,36 @@ def cmd_trust(args: argparse.Namespace) -> None:
             print(f"{args.episode_id}: {old} -> {args.level}")
 
 
+def _search_by_words(
+    store: Store, args: argparse.Namespace, since: str | None,
+) -> tuple[list[EpisodeMatch], bool]:
+    """Word-by-word matches for a query of two or more words, in the order asked for,
+    and whether the read was cut short. Empty when the query has no distinctive word."""
+    if len(args.query.split()) < 2:
+        return [], False
+    matches, truncated = search_episodes_counted(
+        store, args.query, episode_type=args.type or None, source=args.source,
+        since=since, limit=sys.maxsize,
+        include_superseded=getattr(args, "include_superseded", False),
+    )
+    if getattr(args, "order", "relevance") == "newest":
+        matches.sort(key=lambda m: (m.episode.timestamp, m.episode.id), reverse=True)
+    return matches, truncated
+
+
+def _print_search_row(ep: Any, superseded_by: str | None, matched: str = "") -> None:
+    """One episode of ``search``'s text output."""
+    replaced = f"  (superseded by {superseded_by})" if superseded_by else ""
+    kind = getattr(ep.type, "value", ep.type)  # a word match carries the plain string
+    print(f"  [{ep.id}] {kind:<12} {_format_timestamp(ep.timestamp)}{replaced}{matched}")
+    print(f"           {_truncate(ep.content.replace(chr(10), ' '), 100)}")
+    print()
+
+
 def cmd_search(args: argparse.Namespace) -> None:
-    """Search episodes by keyword."""
+    """Search episodes by keyword: the exact phrase, and in the text output, when no
+    episode holds a phrase of two or more words, its single words (said in the output).
+    ``--json`` reports the exact phrase only: its ``total_matching`` counts that."""
     with _open_store(args, read_only=True) as store:
         since = _duration_or_exit(args.since) if args.since else None
         ep_type = args.type if args.type else None
@@ -903,7 +932,26 @@ def cmd_search(args: argparse.Namespace) -> None:
             return
 
         if not result.episodes:
-            print(f"No episodes matching '{args.query}'.")
+            # A --limit of 0 shows nothing of matches that exist: not a miss.
+            matches, truncated = (
+                _search_by_words(store, args, since)
+                if result.total_matching == 0 and args.limit > 0 else ([], False))
+            if not matches:
+                print(f"No episodes matching '{args.query}'.")
+                return
+            words = extract_keywords(args.query, mode="query")
+            shown = matches[:args.limit]
+            order = ("newest first" if getattr(args, "order", "relevance") == "newest"
+                     else "best match first")
+            print(f"No episode contains the exact phrase '{args.query}'. Matched by single "
+                  f"words ({', '.join(words)}) instead:")
+            print(f"Found {'at least ' if truncated else ''}{len(matches)} episodes with any "
+                  f"of them (showing {len(shown)}, {order}):")
+            print()
+            for m in shown:
+                _print_search_row(
+                    m.episode, m.superseded_by,
+                    f"  (matched {len(m.matched)}/{len(words)}: {', '.join(m.matched)})")
             return
 
         first = ("most relevant" if result.query_params.get("order") == "relevance"
@@ -912,12 +960,7 @@ def cmd_search(args: argparse.Namespace) -> None:
               f" (showing {len(result.episodes)}, {first} first):")
         print()
         for ep in result.episodes:
-            age = _format_timestamp(ep.timestamp)
-            content = _truncate(ep.content.replace("\n", " "), 100)
-            replaced = f"  (superseded by {ep.superseded_by})" if ep.superseded_by else ""
-            print(f"  [{ep.id}] {ep.type.value:<12} {age}{replaced}")
-            print(f"           {content}")
-            print()
+            _print_search_row(ep, ep.superseded_by)
 
 
 def _operator_ok(question: str) -> str | None:
@@ -3975,7 +4018,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Search/recall episodes by keyword (alias: recall)",
         parents=[json_parent],
     )
-    sub.add_argument("query", help="Search keyword")
+    sub.add_argument("query", help="A word or an exact phrase. When no episode holds a phrase "
+                                   "of two or more words, the text output lists episodes that "
+                                   "hold its single words, and says so; --json reports the "
+                                   "exact phrase only")
     sub.add_argument("--since", help="Filter results to after duration (e.g. 3d)")
     sub.add_argument("--type", choices=[t.value for t in EpisodeType], help="Filter by episode type")
     sub.add_argument("--source", help="Filter by source")

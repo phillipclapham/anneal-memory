@@ -33,6 +33,7 @@ RetrievalMode = Literal["prompt", "query"]
 # original recall-hook prototype so its measured keyword baseline carries over) ---
 MAX_KEYWORDS = 14         # cap query breadth
 MIN_KEYWORD_LEN = 4       # shorter tokens are rarely distinctive
+SHORT_KEYWORD_LEN = 3     # query mode, a query left with fewer than two keywords
 SCORE_THRESHOLD = 2.5     # weighted-overlap floor to surface at all (precision bias)
 MIN_HITS = 2              # require ≥ this many DISTINCT keyword hits, always
 MIN_EPISODE_LEN = 80      # skip trivially short episodes (prompt mode)
@@ -73,7 +74,7 @@ get got getting go going gone goes make makes made making want wants wanted need
 think thinks thought know knows knew let lets let's really maybe kinda sorta gonna wanna
 one two three first next last new old good bad big small lot lots bit
 like likes liked use uses used using see sees saw look looks looking
-me dude ok okay yeah yep nope hey hi
+me dude ok okay yeah yep nope hey hi don isn
 """.split())
 
 # Tokens kept whole even though they contain punctuation (domain terms).
@@ -91,30 +92,39 @@ def extract_keywords(query: str, *, mode: RetrievalMode = "prompt") -> list[str]
     ``mode="query"`` additionally keeps a token shorter than :data:`MIN_KEYWORD_LEN`
     when it is written ALL-CAPS in the query or contains a digit, ``_`` or ``-`` (``SQL``,
     ``API``, ``S3``, ``k8s``, ``v2``): an explicit question names its short technical
-    terms on purpose. A plain lowercase short word, and any stopword however it is
-    cased, stays out. ``mode="prompt"`` (the default) is unchanged."""
+    terms on purpose. A plain lowercase short word stays out of a query that has two
+    or more other keywords; a query left with fewer takes back its words of
+    :data:`SHORT_KEYWORD_LEN` characters or more, so ``dog Archie`` looks for both words.
+    Any stopword stays out, however it is cased. ``mode="prompt"`` (the default) is
+    unchanged."""
     _check_mode(mode)
     seen: set[str] = set()
     out: list[str] = []
     if mode == "query":
-        for raw in _QUERY_TOKEN_RE.findall(query):
-            tok = raw.lower()
-            if tok in _STOPWORDS or tok in seen:
-                continue
-            if len(tok) < MIN_KEYWORD_LEN and not (
-                (raw.isalpha() and raw.isupper())
-                or any(c.isdigit() or c in "_-" for c in raw)
-            ):
-                continue
-            seen.add(tok)
-            out.append(tok)
-            if len(out) >= MAX_KEYWORDS:
-                break
-        return out
+        out = _query_keywords(query, short_words=False)
+        return out if len(out) >= 2 else _query_keywords(query, short_words=True)
     for tok in _TOKEN_RE.findall(query.lower()):
         if len(tok) < MIN_KEYWORD_LEN or tok in _STOPWORDS or tok in seen:
             continue
         seen.add(tok)
+        out.append(tok)
+        if len(out) >= MAX_KEYWORDS:
+            break
+    return out
+
+
+def _query_keywords(query: str, *, short_words: bool) -> list[str]:
+    """Query mode's keywords, with or without its plain lowercase short words."""
+    out: list[str] = []
+    for raw in _QUERY_TOKEN_RE.findall(query):
+        tok = raw.lower()
+        if tok in _STOPWORDS or tok in out:
+            continue
+        if len(tok) < (SHORT_KEYWORD_LEN if short_words else MIN_KEYWORD_LEN) and not (
+            (raw.isalpha() and raw.isupper())
+            or any(c.isdigit() or c in "_-" for c in raw)
+        ):
+            continue
         out.append(tok)
         if len(out) >= MAX_KEYWORDS:
             break

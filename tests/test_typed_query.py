@@ -8,6 +8,8 @@ found nothing, and the store did hold single-word hits (fmt_row52, cutover, nigh
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from anneal_memory import (
@@ -16,7 +18,7 @@ from anneal_memory import (
     search_episodes,
 )
 from anneal_memory import retrieval as _retrieval
-from anneal_memory import extract_keywords
+from anneal_memory import cli, extract_keywords
 from anneal_memory.integrity import TOOLS
 from anneal_memory.server import Server
 from anneal_memory.types import EpisodeType
@@ -350,7 +352,7 @@ class TestQueryModeShortTokens:
         q = "SQL API s3 k8s v2 my-db plain lowercase cli"
         assert extract_keywords(q, mode="query") == [
             "sql", "api", "s3", "k8s", "v2", "my-db", "plain", "lowercase"]
-        assert extract_keywords("CLI sql Api", mode="query") == ["cli"]
+        assert extract_keywords("CLI sql nightly", mode="query") == ["cli", "nightly"]
 
     def test_stopwords_stay_out_however_cased(self):
         assert extract_keywords("IT THE Do", mode="query") == []
@@ -359,6 +361,14 @@ class TestQueryModeShortTokens:
         q = "SQL API s3 k8s v2 my-db plain lowercase cli"
         assert extract_keywords(q) == ["my-db", "plain", "lowercase"]
         assert extract_keywords(q, mode="prompt") == ["my-db", "plain", "lowercase"]
+
+    def test_a_query_left_with_under_two_words_takes_its_short_ones_back(self):
+        # The stranger test of 4.2.1: "dog Archie" looked for "archie" alone, and "dog cat"
+        # for nothing.
+        assert extract_keywords("dog Archie", mode="query") == ["dog", "archie"]
+        assert extract_keywords("the dog and a cat", mode="query") == ["dog", "cat"]
+        assert extract_keywords("don't panic at 5 pm", mode="query") == ["panic"]
+        assert extract_keywords("dog Archie barked", mode="query") == ["archie", "barked"]
 
     def test_bad_mode_raises(self):
         with pytest.raises(ValueError, match="mode must be one of"):
@@ -370,6 +380,51 @@ class TestQueryModeShortTokens:
         store.record("Moved the report queries from the old views into the warehouse.",
                      EpisodeType.DECISION)
         assert [m.episode.id for m in search_episodes(store, "SQL")] == [hit.id]
+
+
+class TestCliSearchFallback:
+    """``anneal-memory search "dog Archie"`` printed "No episodes matching" on a store that
+    MCP ``recall`` answered word by word."""
+
+    @pytest.fixture
+    def search(self, store, capsys):
+        def run(*argv):
+            args = cli.build_parser().parse_args(["--db", str(store.path), "search", *argv])
+            capsys.readouterr()
+            cli.cmd_search(args)
+            return capsys.readouterr().out
+        return run
+
+    def test_a_phrase_miss_lists_word_matches_and_says_so(self, store, search):
+        both = store.record("Archie is the neighbour's dog.", EpisodeType.OBSERVATION)
+        one = store.record("Took the dog to the vet.", EpisodeType.DECISION)
+        store.record("Paid the rent.", EpisodeType.OBSERVATION)
+        out = search("dog Archie")
+        assert out.startswith("No episode contains the exact phrase 'dog Archie'. "
+                              "Matched by single words (dog, archie) instead:")
+        assert out.index(both.id) < out.index(one.id) and "rent" not in out
+        assert "(matched 2/2: dog, archie)" in out and "(matched 1/2: dog)" in out
+        newest = search("dog Archie", "--order", "newest")
+        assert newest.index(one.id) < newest.index(both.id) and "newest first" in newest
+        assert "Found 2 episodes with any of them (showing 1," in search(
+            "dog Archie", "--limit", "1")
+        assert both.id not in search("dog Archie", "--type", "decision")
+
+    def test_an_exact_hit_wins(self, store, search):
+        hit = store.record("My dog Archie barks.", EpisodeType.OBSERVATION)
+        store.record("Archie is the neighbour's dog.", EpisodeType.OBSERVATION)
+        out = search("dog Archie")
+        assert "Found 1 episodes matching 'dog Archie'" in out and hit.id in out
+        assert "single words" not in out
+
+    def test_misses_that_stay_misses(self, store, search):
+        store.record("Archie is the neighbour's dog.", EpisodeType.OBSERVATION)
+        for argv in (["zebra"], ["zebra quagga"], ["the and"], ["dog Archie", "--limit", "0"]):
+            assert search(*argv) == f"No episodes matching '{argv[0]}'.\n"
+
+    def test_json_reports_the_exact_phrase_only(self, store, search):
+        store.record("Archie is the neighbour's dog.", EpisodeType.OBSERVATION)
+        assert json.loads(search("dog Archie", "--json")) == {"episodes": [], "total_matching": 0}
 
 
 class TestFallbackTrigger:

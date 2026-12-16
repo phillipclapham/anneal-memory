@@ -349,3 +349,33 @@ def test_wrap_status_prints_a_save_a_gated_wrap_accepts(store, tmp_path):
     out = _cli(tmp_path / "m.db", "wrap-status").stdout
     line = next(x for x in out.splitlines() if "complete:" in x)
     assert "--session-id 'seat a'" in line and f"--prepare-id {'cd' * 16}" in line
+
+
+def test_a_stale_token_and_id_are_told_they_are_stale_before_the_gate_speaks(store):
+    prepare_wrap(store, tz="UTC", wrap_token=TOKEN)
+    store._conn.execute("UPDATE metadata SET value = 'bob' WHERE key = 'wrap_gated_session'")
+    store._conn.commit()
+    with pytest.raises(ValueError, match="wrap_token mismatch") as err:
+        validated_save_continuity(store, "memory", wrap_token="ef" * 16, prepare_id="ef" * 16)
+    assert "bob" not in str(err.value)
+
+
+def test_a_keyed_save_retry_keeps_its_limit_when_the_first_call_commits_after_its_read(
+        store, tmp_path, monkeypatch):
+    # The limit was read after the wrap: the first call's commit cleared it, and the
+    # retry refused its own max_chars over a committed save.
+    first = prepare_wrap(store, tz="UTC", max_chars=12000)
+    kw = dict(wrap_token=first["wrap_token"], prepare_id=first["prepare_id"],
+              idempotency_key="s", max_chars=12000)
+    import anneal_memory.continuity as continuity
+    real = continuity._check_save_authority
+
+    def raced(*a):
+        monkeypatch.setattr(continuity, "_check_save_authority", real)
+        with Store(tmp_path / "m.db", project_name="T") as other:
+            validated_save_continuity(other, "memory", **kw)
+        return real(*a)
+
+    monkeypatch.setattr(continuity, "_check_save_authority", raced)
+    assert validated_save_continuity(store, "memory", **kw)["replayed"] is True
+    assert len(store.get_wrap_history()) == 1

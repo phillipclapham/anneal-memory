@@ -959,6 +959,8 @@ def validated_save_continuity(
         # the prepare id, so a refusal below names one wrap's session and id, not the
         # id of the wrap read here and the session of one that replaced it since.
         gated_by = store.wrap_gated_session()
+        # The limit is the step's: the one its prompt stated, kept with the wrap.
+        step_limit = store.wrap_max_chars() or rolling.DEFAULT_MAX_CHARS
     if idempotency_key is not None and (snapshot is None or snapshot["token"] != wrap_token):
         # The first call under this key may have committed since the key was read above:
         # its key row and the wrap's end are one commit, so the row is there now.
@@ -979,10 +981,19 @@ def validated_save_continuity(
     # An early pass, so a refused save fails before any work. It is repeated
     # authoritatively inside the batch, after wrap_completed.
     _check_save_authority(store, session_id, wrap_token, allow_sole_live)
-    if (wrap_token is not None and prepare_id is not None
-            and wrap_token == snapshot["token"] and prepare_id != open_prepare_id):
-        # Before the gate's refusals, which offer a cancel of the open wrap: this caller's
-        # own wrap is gone, and that one is another's.
+    # Both stale cases come before the gate's refusals, which offer a cancel of the open
+    # wrap: this caller's own wrap is gone, and that one is another's.
+    if wrap_token is not None and wrap_token != snapshot["token"]:
+        raise ValueError(
+            f"wrap_token mismatch: caller passed '{wrap_token[:8]}…' but the in-progress wrap "
+            f"has token '{snapshot['token'][:8]}…'. The token is stale (the wrap was already "
+            f"completed or cancelled), from a different prepare_wrap call, from a "
+            f"concurrent process, or not the one this reply's prompt came with. Nothing was "
+            f"saved. If this reply answers the open wrap's prompt, save it again with the "
+            f"token packaged with that prompt (its 'Wrap token:' line); otherwise discard "
+            f"it, since it answers a step that is not the open one. " + _open_wrap_advice(store)
+        )
+    if wrap_token is not None and prepare_id is not None and prepare_id != open_prepare_id:
         # The token matched, so this is the stale reply the token cannot catch: its wrap
         # was cancelled and another prepared under the same token (a process before 4.0.7
         # records no token it used), or the id is not this wrap's.
@@ -1047,18 +1058,6 @@ def validated_save_continuity(
             "validated_save_continuity: pass the wrap_token that prepare_wrap returned: "
             "without it a save cannot tell which step the reply answers; nothing was saved."
         )
-    if snapshot["token"] != wrap_token:
-        raise ValueError(
-            f"wrap_token mismatch: caller passed '{wrap_token[:8]}…' but the in-progress wrap "
-            f"has token '{snapshot['token'][:8]}…'. The token is stale (the wrap was already "
-            f"completed or cancelled), from a different prepare_wrap call, from a "
-            f"concurrent process, or not the one this reply's prompt came with. Nothing was "
-            f"saved. If this reply answers the open wrap's prompt, save it again with the "
-            f"token packaged with that prompt (its 'Wrap token:' line); otherwise discard "
-            f"it, since it answers a step that is not the open one. " + _open_wrap_advice(store)
-        )
-    # The limit is the step's: the one its prompt stated, kept with the wrap.
-    step_limit = store.wrap_max_chars() or rolling.DEFAULT_MAX_CHARS
     if explicit_limit is not None and explicit_limit != step_limit:
         raise ValueError(
             f"validated_save_continuity: max_chars is {explicit_limit:,} but this step was "

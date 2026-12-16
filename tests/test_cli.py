@@ -586,6 +586,24 @@ class TestCmdDelete:
         with pytest.raises(SystemExit):
             cmd_delete(base_args_with_data)
 
+    def test_delete_without_a_terminal_refuses_cleanly(self, tmp_path):
+        """An agent's shell runs `delete ID` with no terminal: stdin ends at the
+        question. It used to end in an EOFError traceback; now it says how to
+        delete without asking, exits 1 and deletes nothing."""
+        db = str(tmp_path / "t.db")
+        with Store(db) as store:
+            ep_id = store.record("saved by mistake", "observation").id
+        run = subprocess.run(
+            [sys.executable, "-m", "anneal_memory.cli", "--db", db, "delete", ep_id],
+            capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+            cwd=Path(__file__).resolve().parent.parent,
+        )
+        assert run.returncode == 1
+        assert "Traceback" not in run.stderr
+        assert "Nothing was deleted" in run.stderr and "--force" in run.stderr
+        with Store(db) as store:
+            assert store.get(ep_id) is not None
+
     def test_delete_json(self, base_args_with_data, capsys):
         with Store(base_args_with_data.db, project_name="TestProject") as store:
             result = store.recall(limit=1)

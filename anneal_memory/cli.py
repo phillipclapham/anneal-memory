@@ -1080,7 +1080,14 @@ def cmd_delete(args: argparse.Namespace) -> None:
             print(f"Episode {episode.id} ({episode.type.value}):")
             print(f"  {_truncate(episode.content.replace(chr(10), ' '), 100)}")
             print()
-            confirm = input("Delete this episode? [y/N] ").strip().lower()
+            try:
+                confirm = input("Delete this episode? [y/N] ").strip().lower()
+            except EOFError:  # no terminal (an agent's shell, a script): no answer came
+                print()
+                print("Error: no answer to the question (standard input ended). Nothing "
+                      "was deleted. To delete without asking, pass --force.",
+                      file=sys.stderr)
+                sys.exit(1)
             if confirm != "y":
                 print("Cancelled.")
                 return

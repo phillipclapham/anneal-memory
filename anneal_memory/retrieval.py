@@ -122,12 +122,12 @@ def _query_keywords(query: str, *, short_words: bool) -> list[str]:
         tok = raw.lower()
         if tok in _STOPWORDS or tok in out:
             continue
-        if len(tok) < MIN_KEYWORD_LEN and not (
-            (raw.isalpha() and raw.isupper())
-            or any(c.isdigit() or c in "_-" for c in raw)
-        ):
-            contraction = query[found.end():found.end() + 2].lower() in ("'t", "\u2019t")
-            if not short_words or len(tok) < SHORT_KEYWORD_LEN or contraction:
+        if len(tok) < MIN_KEYWORD_LEN:
+            if query[found.end():found.end() + 2].lower() in ("'t", "\u2019t"):
+                continue
+            distinctive = (raw.isalpha() and raw.isupper()) or any(
+                c.isdigit() or c in "_-" for c in raw)
+            if not distinctive and not (short_words and len(tok) >= SHORT_KEYWORD_LEN):
                 continue
         out.append(tok)
         if len(out) >= MAX_KEYWORDS:

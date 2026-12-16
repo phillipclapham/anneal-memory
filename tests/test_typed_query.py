@@ -368,6 +368,7 @@ class TestQueryModeShortTokens:
         assert extract_keywords("dog Archie", mode="query") == ["dog", "archie"]
         assert extract_keywords("the dog and a cat", mode="query") == ["dog", "cat"]
         assert extract_keywords("don't panic at 5 pm", mode="query") == ["panic"]
+        assert extract_keywords("DON\u2019T panic", mode="query") == ["panic"]
         assert extract_keywords("ISN", mode="query") == ["isn"]
         assert extract_keywords("dog Archie barked", mode="query") == ["archie", "barked"]
 

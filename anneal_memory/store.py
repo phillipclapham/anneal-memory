@@ -5722,9 +5722,14 @@ class Store:
         under_held: dict[str, bool] = {}
         blocking: set[tuple[str, str]] = set()  # the forks a line was refused over
 
-        def continues_held_fork(h: str, source: str) -> bool:
+        def continues_held_fork(h: str | None, source: str) -> bool:
             """Whether line ``h`` or a line above it is one branch of a taken fork and
-            an episode of the author is, or may be, on another branch of it."""
+            an episode of the author is, or may be, on another branch of it. ``h`` is
+            None where a record names no predecessor: unknown, and not a root (``""``)."""
+            if h is None:
+                broken = [k for k, on in held_kids.items() if k[0] == source and on]
+                blocking.update(broken)
+                return bool(broken)
             path: list[str] = []
             while h and h not in under_held:
                 path.append(h)
@@ -5823,7 +5828,8 @@ class Store:
                         "reason": "a line of this import that was refused carries this id "
                                   "with other content, so no link onto it is made in this "
                                   "import; find out which one is right and import "
-                                  "again without the other"})
+                                  "again without the other. A link this import lists as "
+                                  "refused may need a new entry: its own reason says"})
         # A line offered twice is one conflict.
         once = {(c["id"], c["offered_hash"]): c for c in conflicts}
         offered = {e["hash"] for e in (*chain, *claims)}
@@ -5832,7 +5838,9 @@ class Store:
                    if isinstance(row["hash"], str)}
         stored_forks = []
         for (source, prev), on in sorted(held_kids.items(), key=lambda kv: kv[0]):
-            if len(on) < 2 and (source, prev) not in blocking:
+            # None: an entry whose branch is not known. It is named even when it is the
+            # only one left, since it may be on a branch the author does not have.
+            if len(on) < 2 and None not in on and (source, prev) not in blocking:
                 continue
             shown = [h for h in sorted(kids[source, prev]) if h in on or h in offered]
             branches = [{"offered": h in offered, "entries": fork_rows.get(h, [])}

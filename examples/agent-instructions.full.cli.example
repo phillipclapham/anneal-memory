@@ -69,6 +69,7 @@ equivalent.**
    conversation. Write the model's whole reply, the complete new memory
    file, to a file such as `memory.md`.
 3. `anneal-memory save-continuity memory.md --wrap-token TOKEN --prepare-id ID`
+   (no "Prepare id:" line was printed: leave out `--prepare-id ID`)
 4. If the result says episodes are still waiting (`pending_count` above
    zero), the next day's step is owed: prepare again and repeat. A catch-up
    over several days is several steps in order.

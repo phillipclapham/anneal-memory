@@ -1530,8 +1530,9 @@ def cmd_wrap_status(args: argparse.Namespace) -> None:
             # With the prepare id when the wrap has one, so the command refuses a wrap
             # prepared again under the same token.
             by_id = f" --prepare-id {pid}" if pid is not None else ""
+            own = f" --session-id {shlex.quote(gated_by)}" if gated_by is not None else ""
             print(f"  complete: anneal-memory --db {db_arg} save-continuity "
-                  f"--wrap-token {token}{by_id} <file>")
+                  f"--wrap-token {token}{by_id}{own} <file>")
             if pid is not None:
                 print("            (only for a reply whose own prompt came with this prepare id)")
             if gated_by is None and not bound:

@@ -246,3 +246,106 @@ def test_an_unreadable_or_stale_record_names_no_wrap(store):
             (value,))
         store._conn.commit()
         assert store._wrap_prepare_id() is None
+
+
+# -- day review 1215: the paths that acted on a wrap without its id --------------------
+
+
+def _retry_refusal(store, key):
+    with pytest.raises(IdempotencyConflictError) as err:
+        prepare_wrap(store, tz="UTC", wrap_token=TOKEN, idempotency_key=key)
+    assert err.value.reason == "sources_moved"
+    return str(err.value)
+
+
+def test_a_retry_of_a_key_without_an_id_does_not_send_the_caller_to_save(store, tmp_path):
+    # A key written by 4.0.7 to 4.1.0 has a fingerprint and no prepare id. "Save it from
+    # the first prompt" then kept A's reply against B, whose second episode it never saw.
+    prepare_wrap(store, tz="UTC", wrap_token=TOKEN, idempotency_key="k")
+    row = json.loads(store._conn.execute(
+        "SELECT result_json FROM idempotency_keys WHERE key = 'k'").fetchone()[0])
+    del row["prepare_id"]
+    store._conn.execute("UPDATE idempotency_keys SET result_json = ?", (json.dumps(row),))
+    store._conn.commit()
+    _older_writer_prepares_again(tmp_path / "m.db")
+    text = _retry_refusal(store, "k")
+    assert "Do not save from the first prompt" in text
+    assert "--prepare-id <its prepare id>" in text
+
+
+def test_a_retry_of_a_key_whose_id_is_the_open_wraps_may_save_its_first_reply(store):
+    first = prepare_wrap(store, tz="UTC", wrap_token=TOKEN, idempotency_key="k")
+    store._conn.execute("UPDATE episodes SET content = 'changed'")
+    store._conn.commit()
+    text = _retry_refusal(store, "k")
+    assert "Save the reply to the first prompt with its own token and prepare id" in text
+    assert "--prepare-id <its prepare id>" in text
+    done = validated_save_continuity(store, "memory", wrap_token=TOKEN, prepare_id=first["prepare_id"])
+    assert done["episodes_compressed"] == 1
+
+
+def test_a_retry_after_a_frozen_episode_is_deleted_names_the_cancel_by_id(store):
+    prepare_wrap(store, tz="UTC", wrap_token=TOKEN, idempotency_key="k")
+    store.record("stays", "observation", timestamp="2026-03-02T12:00:00.000000Z")
+    store.delete(store.load_wrap_snapshot()["episode_ids"][0])
+    text = _retry_refusal(store, "k")
+    assert "deleted or pruned" in text and "--prepare-id <its prepare id>" in text
+
+
+def test_the_empty_window_cleanup_leaves_a_wrap_prepared_again_under_its_token(
+        store, tmp_path, monkeypatch):
+    # The cleanup cancelled by the token alone: B, prepared under A's token after this
+    # call read an empty window, was ended by it.
+    prepare_wrap(store, tz="UTC", wrap_token=TOKEN)
+    for e in store.episodes_since_wrap():
+        store.delete(e.id)
+    real = store.wrap_cancelled
+
+    def raced(**kw):
+        monkeypatch.setattr(store, "wrap_cancelled", real)
+        with Store(tmp_path / "m.db", project_name="T") as other:
+            other.record("a note", "observation", timestamp="2026-03-01T12:00:00.000000Z")
+        _older_writer_prepares_again(tmp_path / "m.db")
+        return real(**kw)
+
+    monkeypatch.setattr(store, "wrap_cancelled", raced)
+    result = prepare_wrap(store, tz="UTC", wrap_token=TOKEN)
+    assert result["status"] == "downgraded" and "replaced" in result["message"]
+    _assert_b_open_and_nothing_written(store)
+
+
+def test_a_stale_save_is_told_it_is_stale_before_whose_gate_holds_the_open_wrap(store):
+    # The gate refusal offered a cancel of the open wrap to the caller whose own wrap was gone.
+    first = prepare_wrap(store, tz="UTC", wrap_token=TOKEN)
+    store._conn.execute("UPDATE metadata SET value = 'bob' WHERE key = 'wrap_gated_session'")
+    store._conn.execute("UPDATE metadata SET value = '' WHERE key = 'wrap_prepare_id'")
+    store._conn.commit()
+    with pytest.raises(ValueError, match="is not the open wrap's") as err:
+        validated_save_continuity(store, "memory", wrap_token=TOKEN, prepare_id=first["prepare_id"])
+    assert "bob" not in str(err.value)
+
+
+def test_a_keyed_save_retry_that_loses_the_race_returns_the_committed_save(
+        store, tmp_path, monkeypatch):
+    first = prepare_wrap(store, tz="UTC")
+    kw = dict(wrap_token=first["wrap_token"], prepare_id=first["prepare_id"], idempotency_key="s")
+    real = store._idempotency_replay
+
+    def raced(*a):
+        monkeypatch.setattr(store, "_idempotency_replay", real)
+        seen = real(*a)
+        with Store(tmp_path / "m.db", project_name="T") as other:
+            validated_save_continuity(other, "memory", **kw)
+        return seen
+
+    monkeypatch.setattr(store, "_idempotency_replay", raced)
+    assert validated_save_continuity(store, "memory", **kw)["replayed"] is True
+    assert len(store.get_wrap_history()) == 1
+
+
+def test_wrap_status_prints_a_save_a_gated_wrap_accepts(store, tmp_path):
+    store.wrap_started(token=TOKEN, episode_ids=[e.id for e in store.episodes_since_wrap()],
+                       gated_session_id="seat a", prepare_id="cd" * 16)
+    out = _cli(tmp_path / "m.db", "wrap-status").stdout
+    line = next(x for x in out.splitlines() if "complete:" in x)
+    assert "--session-id 'seat a'" in line and f"--prepare-id {'cd' * 16}" in line

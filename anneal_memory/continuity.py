@@ -303,8 +303,9 @@ def _replay_prepare(
             "prepare_wrap: this idempotency key's step can no longer be rebuilt: "
             f"{len(frozen) - len(step_eps)} of the episode(s) frozen into wrap "
             f"{wrap_token!r} were deleted or pruned since it was opened, so the step's "
-            "episodes changed and no prompt is returned. Nothing was written. Cancel "
-            "the wrap and prepare again with a new key.",
+            "episodes changed and no prompt is returned. Nothing was written; the wrap "
+            "stays open. Once it has ended, prepare again with a new key. "
+            + _open_wrap_advice(store),
             operation="wrap_started", path=str(store.path), reason="sources_moved")
     memory = store.load_continuity()
     prunes = store._prunes_episodes()
@@ -315,8 +316,17 @@ def _replay_prepare(
             "prepare_wrap: this idempotency key's prompt can no longer be rebuilt "
             f"as it was returned (its sources moved since wrap {wrap_token!r} was "
             "opened), so no prompt is returned. Nothing was written; the wrap stays "
-            "open. Save it from the first prompt, or cancel it and prepare again "
-            "with a new key.",
+            "open. " + (
+                "Save the reply to the first prompt with its own token and prepare id, or "
+                "cancel the wrap and prepare again with a new key. "
+                if prepare_id is not None else
+                # A key of 4.0.7 to 4.1.0: a process before 4.0.7 may have prepared the open
+                # wrap again under its token, on episodes the first prompt did not show.
+                "This key was written by a version before 4.2 and holds no prepare id, so it "
+                "cannot show that the open wrap is the one it prepared: a reply to the first "
+                "prompt saved against another would mark episodes it never saw as handled. "
+                "Do not save from the first prompt. Once the open wrap has ended, prepare "
+                "again with a new key. ") + _open_wrap_advice(store),
             operation="wrap_started", path=str(store.path), reason="sources_moved")
     rest = rolling.plan_steps(_rows([ep for ep in window if ep.id not in frozen]), tz=tz)
     # The slice numbers are those the first call returned, kept in the key row: planned
@@ -446,25 +456,22 @@ def prepare_wrap(
             return _replay_prepare(store, stored, max_chars=limit, tz=zone)
     # A meta written by a newer anneal-memory refuses HERE, before any wrap is opened.
     store.load_meta()
-    # Observe the wrap in progress (if any) BEFORE reading the episode window. The
-    # empty-window path below cancels only the wrap observed here, by compare-and-swap on
-    # its token, so a wrap another session starts after this point has a different token
-    # and can never be the one destroyed.
+    # Observe the wrap in progress (if any) BEFORE reading the episode window, in one
+    # read. The empty-window path below cancels only the wrap observed here, by
+    # compare-and-swap on its token and prepare id, so it leaves alone a wrap another
+    # session starts after this point, one prepared again under the same token included.
+    # (A wrap with no prepare id is compared by its token alone.)
     #
-    # StoreDatabaseError (a locked DB, disk I/O on the SELECT) is a TRANSIENT failure,
-    # not the partial lifecycle state the ``except StoreError`` below recovers from.
-    # Treating it as corruption would let a sessionless caller cancel ANOTHER session's
-    # healthy gated wrap, so it is checked first and propagated.
+    # A StoreDatabaseError (a locked DB, disk I/O on the SELECT) is a TRANSIENT failure,
+    # not the partial lifecycle state ``partial_error`` reports, and it propagates:
+    # treating it as corruption would let a sessionless caller cancel ANOTHER session's
+    # healthy gated wrap.
     window_last_wrap_id = store.last_wrap_id()
-    try:
-        observed = store.load_wrap_snapshot()
-        observed_partial = False
-    except StoreDatabaseError:
-        raise
-    except StoreError:
-        observed, observed_partial = None, True
-    observed_gated_by = store.wrap_gated_session()
-    observed_bound = store.wrap_bound_token()
+    open_wrap = store.wrap_status_snapshot()
+    observed = open_wrap.snapshot
+    observed_partial = open_wrap.partial_error is not None
+    observed_gated_by = open_wrap.gated_session
+    observed_bound = open_wrap.bound_token
     episodes = store.episodes_since_wrap()
 
     # The gate runs FIRST, before the empty-window path, because that path's wrap_cancelled()
@@ -508,7 +515,8 @@ def prepare_wrap(
             )
         try:
             if observed is not None:
-                store.wrap_cancelled(expect_token=observed["token"], lease_token=lease_token)
+                store.wrap_cancelled(expect_token=observed["token"], lease_token=lease_token,
+                                     prepare_id=open_wrap.prepare_id)
             elif observed_partial:
                 # Clear only the partial state observed above.
                 store.wrap_cancelled(expect_partial=True, lease_token=lease_token)
@@ -951,6 +959,12 @@ def validated_save_continuity(
         # the prepare id, so a refusal below names one wrap's session and id, not the
         # id of the wrap read here and the session of one that replaced it since.
         gated_by = store.wrap_gated_session()
+    if idempotency_key is not None and (snapshot is None or snapshot["token"] != wrap_token):
+        # The first call under this key may have committed since the key was read above:
+        # its key row and the wrap's end are one commit, so the row is there now.
+        replayed, stored = store._idempotency_replay(idempotency_key, idem_hash, "save_continuity")
+        if replayed:
+            return _save_replay(store, stored)
     if snapshot is None:
         raise ValueError(
             "No wrap in progress, nothing to save. If you already saved this step, you are "
@@ -965,6 +979,23 @@ def validated_save_continuity(
     # An early pass, so a refused save fails before any work. It is repeated
     # authoritatively inside the batch, after wrap_completed.
     _check_save_authority(store, session_id, wrap_token, allow_sole_live)
+    if (wrap_token is not None and prepare_id is not None
+            and wrap_token == snapshot["token"] and prepare_id != open_prepare_id):
+        # Before the gate's refusals, which offer a cancel of the open wrap: this caller's
+        # own wrap is gone, and that one is another's.
+        # The token matched, so this is the stale reply the token cannot catch: its wrap
+        # was cancelled and another prepared under the same token (a process before 4.0.7
+        # records no token it used), or the id is not this wrap's.
+        raise ValueError(
+            f"validated_save_continuity: prepare_id '{prepare_id[:8]}…' is not the open "
+            f"wrap's, though wrap_token '{wrap_token[:8]}…' is: the wrap this reply was "
+            f"written for was cancelled or saved, and the open one was prepared again under "
+            f"the same token, or the id is not the one packaged with this reply's prompt. "
+            f"Nothing was saved. If this reply answers the open wrap's prompt, save it "
+            f"again with the prepare id packaged with that prompt (its 'Prepare id:' line); "
+            f"otherwise discard it, since it answers a step that is not the open one. "
+            + _open_wrap_advice(store)
+        )
     # Only the session that prepared a gated wrap may commit it. A save that omits
     # session_id would skip every baton check (a token identifies the wrap, not the
     # actor).
@@ -1025,20 +1056,6 @@ def validated_save_continuity(
             f"saved. If this reply answers the open wrap's prompt, save it again with the "
             f"token packaged with that prompt (its 'Wrap token:' line); otherwise discard "
             f"it, since it answers a step that is not the open one. " + _open_wrap_advice(store)
-        )
-    if prepare_id is not None and prepare_id != open_prepare_id:
-        # The token matched, so this is the stale reply the token cannot catch: its wrap
-        # was cancelled and another prepared under the same token (a process before 4.0.7
-        # records no token it used), or the id is not this wrap's.
-        raise ValueError(
-            f"validated_save_continuity: prepare_id '{prepare_id[:8]}…' is not the open "
-            f"wrap's, though wrap_token '{wrap_token[:8]}…' is: the wrap this reply was "
-            f"written for was cancelled or saved, and the open one was prepared again under "
-            f"the same token, or the id is not the one packaged with this reply's prompt. "
-            f"Nothing was saved. If this reply answers the open wrap's prompt, save it "
-            f"again with the prepare id packaged with that prompt (its 'Prepare id:' line); "
-            f"otherwise discard it, since it answers a step that is not the open one. "
-            + _open_wrap_advice(store)
         )
     # The limit is the step's: the one its prompt stated, kept with the wrap.
     step_limit = store.wrap_max_chars() or rolling.DEFAULT_MAX_CHARS

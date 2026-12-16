@@ -1006,11 +1006,14 @@ def _stored_fork_text(fork: dict[str, Any]) -> str:
     delete = ("each with `anneal-memory --db <this store> delete <episode id>`; the next "
               "import takes the growth of the one left")
     if len(offered) == 1 and not branches[offered[0] - 1]["entries"]:
-        how = (f"This import carries branch {offered[0]} only, and its episodes were removed "
-               "here. If it is the author's current ledger, the wrong branch was deleted: "
-               "restore a backup from before that. Without one, delete every episode of the "
-               f"others, {delete}, without its removed entries. If it is not, import the "
-               "current one instead")
+        how = (f"This import carries branch {offered[0]} only, and no episode of it is stored "
+               "here: they were deleted, or its entries make none (acks, or entries refused "
+               "for their content). If this is not the author's current ledger, import the "
+               "current one instead. If its episodes were deleted here, the wrong branch was "
+               "deleted: restore a backup from before that. Otherwise, or without a backup, "
+               f"delete every episode of the others, {delete}, without its removed entries"
+               + (". An entry whose branch is not known goes with the others only if its id is "
+                  "not in that ledger" if fork["unplaced"] else ""))
     else:
         if len(offered) == 1:
             which = (f"This import carries branch {offered[0]} only: if it is the author's "

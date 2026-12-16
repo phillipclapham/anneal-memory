@@ -1781,3 +1781,46 @@ def test_records_without_chain_do_not_grow_a_fork_from_an_unknown_line(store, mo
     out = store.import_team_entries(_records(lines[-1:]))
     assert out["imported"] == [] and out["links_made"] == [] and out["stored_forks"]
     assert _ruling_shows(store)
+
+
+def test_a_record_that_omits_prev_does_not_grow_a_fork(store, monkeypatch):
+    # An omitted predecessor is an unknown one, not a root.
+    _as_an_older_writer(store, monkeypatch, _branch("one"))
+    _as_an_older_writer(store, monkeypatch, _branch("two"))
+    lines = ledger("alice", [RULING, {"type": "finding", "reason": "branch one", "id": _id(10)},
+                             ACK | {"id": _id(12)}, _retire(13) | {"ts": "2026-10-04T13:00:00Z"}])
+    recs = _records(lines[-1:])
+    del recs[0]["metadata"]["team"]["prev"]
+    out = store.import_team_entries(recs)
+    assert out["imported"] == [] and out["links_made"] == [] and out["stored_forks"]
+    assert _ruling_shows(store)
+
+
+def test_a_fork_is_named_while_an_entry_of_unknown_branch_is_the_only_one_left(store, monkeypatch):
+    # The branch this import carries is an ack, so it holds no episode; the other one's
+    # finding is deleted and its retire, below an unseen ack, still hides the ruling.
+    late = {"ts": "2026-10-04T13:00:00Z"}
+    mine = ledger("alice", [RULING, ACK | {"id": _id(10)}])
+    two = ledger("alice", [RULING, {"type": "finding", "reason": "branch two", "id": _id(20)},
+                           ACK | {"id": _id(21)}, _retire(22) | late])
+    import_ledger(store, mine)
+    _as_an_older_writer(store, monkeypatch, two)
+    _delete_branch(store, "two")
+    rep = import_ledger(store, mine)
+    assert not _ruling_shows(store) and not rep.clean
+    assert _id(22) in rep.chain_problems[-1]
+    assert "goes with the others only if its id is not in that ledger" in rep.chain_problems[-1]
+    store.delete(next(e.id for e in store.recall(limit=20).episodes if "asks to retire" in e.content))
+    assert _ruling_shows(store) and import_ledger(store, mine).clean
+
+
+def test_a_branch_of_acks_is_not_called_wrongly_deleted(store, monkeypatch):
+    mine = [RULING, ACK | {"id": _id(10)}]
+    import_ledger(store, ledger("alice", mine))
+    _as_an_older_writer(store, monkeypatch, _branch("two"))
+    grown = ledger("alice", [*mine, {"type": "finding", "reason": "new", "id": _id(11)}])
+    problem = import_ledger(store, grown).chain_problems[-1]
+    assert "If its episodes were deleted here, the wrong branch was deleted" in problem
+    assert "acks" in problem and _id(20) in problem
+    _delete_branch(store, "two")
+    assert [i["id"] for i in import_ledger(store, grown).imported] == [_id(11)]

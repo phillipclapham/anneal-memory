@@ -4386,6 +4386,8 @@ def _reader_gone(exc: OSError) -> bool:
         return True
     if os.name != "nt" or exc.errno != errno.EINVAL or sys.stdout is None:
         return False
+    if exc.filename is not None:  # a bad path, not a write to stdout
+        return False
     try:
         os.write(sys.stdout.fileno(), b"\n")
     except OSError:

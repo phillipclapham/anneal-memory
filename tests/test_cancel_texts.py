@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import pickle
 import re
 import shlex
 import subprocess
@@ -248,3 +249,72 @@ def test_the_frozen_episode_refusal_of_a_library_prepare_id_prints_the_library_c
     with pytest.raises(ValueError, match="deleted or pruned") as err:
         validated_save_continuity(store, "a reply", wrap_token="a" * 32, prepare_id=_UUID)
     _library_cancel(store, str(err.value), "a" * 32)
+
+
+@pytest.mark.parametrize("raiser", ["prepare_wrap", "wrap_started"])
+def test_the_preparing_session_is_told_the_exact_cancel(store, raiser):
+    """A wrap interrupted halfway: the session that prepared it was told only that it was
+    "its preparer's to finish or cancel", with no way out named (the stranger test of
+    4.2.1). Its own retry now names the cancel of that wrap; every other caller is told
+    what it was before."""
+    sessions.claim_baton(store.continuity_path, session_id="me")
+    first = prepare_wrap(store, session_id="me")
+    store.record("second", "observation", timestamp="2026-03-02T12:00:00.000000Z")
+
+    def again(session_id):
+        with pytest.raises(WrapInProgressError) as err:
+            if raiser == "prepare_wrap":
+                prepare_wrap(store, session_id=session_id)
+            else:
+                store.wrap_started(token="1" * 32, episode_ids=[], gated_session_id=session_id)
+        return err.value
+
+    own = again("me")
+    assert own.held == "gated" and own.started_at == store.get_wrap_started_at()
+    text = str(own)
+    assert str(pickle.loads(pickle.dumps(own))) == text
+    for other in ([None] if raiser == "prepare_wrap" else [None, "you"]):
+        said = str(again(other))
+        assert "its preparer's to finish or cancel, or the operator's to end" in said.replace(
+            "\n", " "), said
+        assert first["wrap_token"] not in said and "wrap-cancel" not in said, said
+
+    [cmd] = _commands(text, "wrap-cancel")
+    _ends(store, cmd, first["wrap_token"], first["prepare_id"])
+    assert prepare_wrap(store, session_id="me")["episode_count"] >= 1
+
+
+def test_the_preparing_sessions_cancel_spares_a_wrap_that_replaced_its_own(store):
+    sessions.claim_baton(store.continuity_path, session_id="me")
+    prepare_wrap(store, session_id="me")
+    with pytest.raises(WrapInProgressError) as err:
+        prepare_wrap(store, session_id="me")
+    [cmd] = _commands(str(err.value), "wrap-cancel")
+    store.wrap_cancelled(session_id="me")
+    _refused(store, cmd, prepare_wrap(store, session_id="me")["prepare_id"])
+
+
+def test_a_leased_wrap_names_no_cancel_to_its_session(store):
+    """Its cancel can need the lease token, which the text cannot know."""
+    sessions.claim_baton(store.continuity_path, session_id="me")
+    lease = store.lease_acquire("me", ttl_seconds=60).token
+    prepare_wrap(store, session_id="me", lease_token=lease)
+    with pytest.raises(WrapInProgressError) as err:
+        prepare_wrap(store, session_id="me", lease_token=lease)
+    assert "wrap-cancel" not in str(err.value) and err.value.held == "gated"
+
+
+def test_an_mcp_prepare_over_an_open_wrap_logs_one_line(tmp_path, caplog):
+    """The refusal is expected, and the server logged a full traceback for it."""
+    from anneal_memory.server import Server
+
+    with Store(tmp_path / "m.db", project_name="T") as s:
+        s.record("a note", "observation")
+        server = Server(s)
+        call = {"name": "prepare_wrap", "arguments": {}}
+        assert not server._handle_tools_call(call).get("isError")
+        caplog.clear()
+        refused = server._handle_tools_call(call)
+        assert refused["isError"] and "already in progress" in refused["content"][0]["text"]
+        [line] = caplog.records
+        assert line.exc_info is None and "\n" not in line.getMessage()

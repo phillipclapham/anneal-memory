@@ -61,6 +61,7 @@ from .store import (
     StoreError,
     WrapCancelBoundError,
     WrapCancelGatedError,
+    WrapInProgressError,
     WrapOwnershipError,
     _WRAP_TOKEN_RE,
 )
@@ -551,6 +552,11 @@ class Server:
             # tainted_by. Nothing gates on origin yet: it is stored and shown.
             with self._store.runtime_context(floor=self._store.trust_ceiling):
                 return handler(arguments)
+        except WrapInProgressError as e:
+            # An expected refusal, not a fault: one log line, no traceback.
+            logger.warning("%s refused: a wrap is already in progress (started %s)",
+                           name, e.started_at)
+            return _tool_result(f"Error: {e}", is_error=True)
         except Exception as e:
             logger.exception("Tool error for %s", name)
             return _tool_result(f"Error: {e}", is_error=True)

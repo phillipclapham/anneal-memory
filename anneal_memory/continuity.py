@@ -535,15 +535,15 @@ def prepare_wrap(
     # Real episodes to compress AND a wrap already in progress = a clobber. The consolidate
     # is single-writer by design; refuse structurally so every adapter inherits it.
     # One read snapshot, so the refusal's kind is that of the wrap whose start it names.
-    started, held = store._open_wrap_state()
-    if started:
+    refusal = store._open_wrap_refusal(session_id)
+    if refusal is not None:
         if idempotency_key is not None:
             # A keyed retry whose first call opened the wrap after the early check
             # above is a replay, not a refusal.
             replayed, stored = store._idempotency_replay(idempotency_key, idem_hash, "wrap_started")
             if replayed:
                 return _replay_prepare(store, stored, max_chars=limit, tz=zone)
-        raise WrapInProgressError(started_at=started, held=held)
+        raise refusal
 
     # All reads and the prompt build happen BEFORE wrap_started(): if any of them raises,
     # the store is left with no stale wrap-in-progress flag.
@@ -729,6 +729,21 @@ def _db_arg(store: Store) -> str:
     ``memory.db`` there."""
     path = store.path
     return _shell_arg(str(path if str(path) == ":memory:" else path.resolve()))
+
+
+def _wrap_cancel_command(store: Store, token: str, prepare_id: str | None) -> str:
+    """The cancel of exactly the wrap with this token and prepare id, as each transport
+    takes it. The command line and MCP take only 32-hex ids, so a wrap whose ids were
+    minted otherwise through the library gets the library's call alone."""
+    library = f"`store.wrap_cancelled(expect_token={token!r}"
+    library += f", prepare_id={prepare_id!r})`" if prepare_id is not None else ")`"
+    if not _WRAP_TOKEN_RE.fullmatch(token) or (
+            prepare_id is not None and not _WRAP_TOKEN_RE.fullmatch(prepare_id)):
+        return f"the library's {library}"
+    flag = f" --prepare-id {prepare_id}" if prepare_id is not None else ""
+    argument = f" and prepare_id {prepare_id}" if prepare_id is not None else ""
+    return (f"`anneal-memory --db {_db_arg(store)} wrap-cancel --wrap-token {token}{flag}` "
+            f"(MCP: wrap_cancel with wrap_token {token}{argument}; library: {library})")
 
 
 def _shell_arg(text: str) -> str:

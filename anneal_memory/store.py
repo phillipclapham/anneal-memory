@@ -857,7 +857,9 @@ class WrapInProgressError(AnnealMemoryError):
     ``_WRAP_CANCEL_PATHS`` above) for a plain wrap. For a wrap prepared under
     the consolidate gate or opened with a token its preparer holds (``held``),
     it says only whose the wrap is to end, and no recipe, as the cancel
-    refusals of those wraps do. For a wrap in partial state (``held="partial"``,
+    refusals of those wraps do; except that a gated wrap's refusal to the session
+    that prepared it (the ``session_id`` the gate itself goes by) names the exact
+    cancel of that wrap. For a wrap in partial state (``held="partial"``,
     whatever its kind) it names ``wrap-status`` and the partial-only clear, never
     the healthy wrap's recipe. A deliberate
     "discard the in-progress wrap and restart compression" path passes
@@ -917,13 +919,32 @@ class WrapInProgressError(AnnealMemoryError):
             "or the operator's to end, and a plain cancel of it is refused."
         )
 
-    def __reduce__(self) -> "tuple[type[WrapInProgressError], tuple[str | None, str | None]]":
-        # Reconstruct via the positional args so ``str(e)``, ``.started_at``
-        # and ``.held`` survive a pickle round-trip. No
+    @classmethod
+    def _for_preparing_session(
+        cls, started_at: str, session_id: str, cancel: str,
+    ) -> "WrapInProgressError":
+        """The refusal of a gated wrap to the session that prepared it. ``cancel``
+        names that wrap by its token and prepare id, so it ends that wrap or none.
+        The text does not offer the token for a save: a reply that outlived its
+        prompt may answer another wrap's."""
+        exc = cls(started_at=started_at, held="gated")
+        exc.args = (
+            f"a wrap is already in progress (started {started_at}). It was prepared "
+            f"under the consolidate gate by this session ({session_id!r}). Nothing was "
+            "changed. If its step is still being worked on, here or in another process "
+            "of this session, let it finish and save. If that step was lost, cancel the "
+            f"wrap with {cancel}, then prepare again: its episodes are offered again.",
+        )
+        return exc
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # Reconstruct via the positional args so ``.started_at`` and ``.held`` survive
+        # a pickle round-trip; the state carries the text, which
+        # ``_for_preparing_session`` replaces. No
         # module-level reconstructor needed (cf. ``_reconstruct_store_error``)
         # because this class has no subclasses whose identity would need
         # disambiguating — ``self.__class__`` is always WrapInProgressError.
-        return (self.__class__, (self.started_at, self.held))
+        return (self.__class__, (self.started_at, self.held), {"args": self.args})
 
 
 def _safe_unlink(path: Path) -> None:
@@ -8258,12 +8279,12 @@ class Store:
             # rewritten), so a keyed retry is answered before the refusal below. The key
             # is read after the wrap: a first call that commits between the two reads
             # is then a replay, where the other order refused it for its own wrap.
-            existing_started, held = (
-                (None, None) if allow_restart else self._open_wrap_state("wrap_started"))
+            refusal = None if allow_restart else self._open_wrap_refusal(
+                gated_session_id, "wrap_started")
             if idempotency is not None:
                 self._wrap_started_idempotency(idempotency)
-            if existing_started:
-                raise WrapInProgressError(started_at=existing_started, held=held)
+            if refusal is not None:
+                raise refusal
 
             # AM-PREPARE-GUARD (0.4.2): single-writer refusal at the true
             # write-point. BEGIN IMMEDIATE takes the write lock BEFORE the
@@ -8292,9 +8313,9 @@ class Store:
             if idempotency is not None:
                 self._wrap_started_idempotency(idempotency)
             if not allow_restart:
-                existing_started, held = self._open_wrap_state("wrap_started")
-                if existing_started:
-                    raise WrapInProgressError(started_at=existing_started, held=held)
+                refusal = self._open_wrap_refusal(gated_session_id, "wrap_started")
+                if refusal is not None:
+                    raise refusal
             # A token names one wrap. The save checks the reply's token against the
             # open wrap's, so a token reused for a later wrap would let a reply
             # written for the earlier one commit against it, marking episodes it
@@ -9030,6 +9051,34 @@ class Store:
             if self.wrap_bound_token():
                 return started, "bound"
             return started, None
+
+    def _open_wrap_refusal(
+        self, session_id: str | None, operation: StoreOperation = "get_wrap_started_at",
+    ) -> WrapInProgressError | None:
+        """The refusal for a prepare by ``session_id`` while a wrap is in progress, or
+        ``None`` when none is. Its kind, session, token and prepare id are read in one
+        snapshot, so the cancel it may name is of the wrap it describes.
+
+        Only a gated wrap's own session is told that cancel, by the test the gate uses:
+        an equal ``session_id``, which already cancels the wrap without its token. A
+        wrap prepared under a lease is left out: its cancel can need the lease token."""
+        with self._db_boundary(operation), self._read_snapshot():
+            started, held = self._open_wrap_state(operation)
+            if not started:
+                return None
+            if (held == "gated" and session_id is not None
+                    and session_id == self.wrap_gated_session()):
+                try:
+                    leased = self.wrap_lease_fence() is not None
+                except LeaseFencedError:  # an unreadable lease record
+                    leased = True
+                token = self._get_metadata("wrap_token")
+                if token and not leased:
+                    from .continuity import _wrap_cancel_command
+                    return WrapInProgressError._for_preparing_session(
+                        started, session_id,
+                        _wrap_cancel_command(self, token, self._wrap_prepare_id()))
+            return WrapInProgressError(started_at=started, held=held)
 
     def _wrap_prepare_id(self) -> str | None:
         """The prepare id of the wrap in progress (``prepare_wrap`` returns it), or

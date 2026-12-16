@@ -4378,6 +4378,21 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _reader_gone(exc: OSError) -> bool:
+    """Whether ``exc`` says that the reader of stdout left. Windows reports that write as
+    EINVAL, which other calls raise too, so there a newline is written to stdout to ask.
+    (A flush cannot ask: a print that failed partway can leave nothing buffered.)"""
+    if isinstance(exc, BrokenPipeError):
+        return True
+    if os.name != "nt" or exc.errno != errno.EINVAL or sys.stdout is None:
+        return False
+    try:
+        os.write(sys.stdout.fileno(), b"\n")
+    except OSError:
+        return True
+    return False
+
+
 def main() -> None:
     """CLI entry point for anneal-memory: :func:`_main`, ending quietly when the reader
     of its output has gone (``continuity | head``). A command that had chosen its exit
@@ -4392,7 +4407,9 @@ def main() -> None:
         # interpreter exit. (A process started with no stdout has None here.)
         if sys.stdout is not None and not sys.stdout.closed:
             sys.stdout.flush()
-    except BrokenPipeError:
+    except OSError as exc:
+        if not _reader_gone(exc):
+            raise
         # Point stdout at devnull so the exit-time flush of what is left cannot fail
         # again (it would exit 120 with a second message).
         if sys.stdout is not None:

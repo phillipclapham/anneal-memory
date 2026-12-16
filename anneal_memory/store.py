@@ -3111,11 +3111,22 @@ class WrapStatusSnapshot(_WrapStatusFields):
     """What :meth:`Store.wrap_status_snapshot` read, in one transaction.
 
     ``prepare_id`` (4.2.0) is an attribute and not a sixth tuple field, so code that
-    unpacks the five still works."""
+    unpacks the five still works. ``_replace`` carries it over and ``repr`` shows it;
+    ``_asdict`` and ``_fields`` hold the five tuple fields only."""
 
     # The open wrap's prepare id, or None: idle, or a wrap with none (a process
     # before 4.2.0 prepared it, or it was opened without prepare_wrap).
     prepare_id: str | None = None
+
+    def _replace(self, **kwargs: Any) -> "WrapStatusSnapshot":
+        # The tuple's own _replace builds a new instance from the five fields, which
+        # would read prepare_id as None: "cancel by the token alone".
+        new = super()._replace(**kwargs)
+        new.prepare_id = self.prepare_id
+        return new
+
+    def __repr__(self) -> str:
+        return f"{super().__repr__()[:-1]}, prepare_id={self.prepare_id!r})"
 
 
 # Team episodes retention keeps: the copy (entry id AND hash) of an entry that an

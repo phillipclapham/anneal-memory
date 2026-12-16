@@ -225,6 +225,20 @@ def test_status_shows_the_open_wraps_prepare_id(store, tmp_path):
     assert json.loads(_cli(store.path, "wrap-status", "--json").stdout)["wrap_prepare_id"] is None
 
 
+def test_the_snapshots_replace_and_repr_keep_the_prepare_id(store):
+    # None means "no prepare id: cancel by the token alone", so a copy that lost
+    # the id would send its reader to the unprotected cancel.
+    pid = prepare_wrap(store, tz="UTC")["prepare_id"]
+    status = store.wrap_status_snapshot()
+    replaced = status._replace(bound_token=None)
+    assert type(replaced) is type(status) and replaced.bound_token is None
+    assert replaced.prepare_id == pid
+    assert repr(status).endswith(f", prepare_id={pid!r})")
+    assert list(status._asdict()) == ["started_at", "snapshot", "partial_error",
+                                      "gated_session", "bound_token"]
+    assert pickle.loads(pickle.dumps(status)).prepare_id == pid
+
+
 def test_status_says_plainly_when_the_open_wrap_has_no_prepare_id(store):
     prepare_wrap(store, tz="UTC", wrap_token=TOKEN)
     _older_writer_prepares_again(store.path)  # a process before 4.2.0 opened B

@@ -15,6 +15,7 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 - Team import: a fork the store holds is reported while the only entry left of it is one whose branch is not known. A retire among those could go on hiding a ruling while the import reported nothing wrong.
 - `Store.import_team_entries`: a record that omits its predecessor hash, offered without `chain=`, no longer passes the rule that a stored fork does not grow. `team-import` always passes the chain and was not affected.
 - Team import: the recovery for a stored fork said the wrong branch had been deleted when the branch in the import had never had an episode here (its entries are acks, say). It now names both cases. A conflict that also refused a link no longer implies that importing again makes the link.
+- `WrapStatusSnapshot._replace` keeps the prepare id, and its `repr` shows it. `_replace` returned a snapshot whose `prepare_id` was `None`, the value that means the wrap has none and is cancelled by its token alone. `_asdict` still holds the five tuple fields only.
 - The README, MIGRATING_TO_4.md, the library quickstart and the two command-line `examples/` files left the prepare id out of some saves and cancels, and the README sent command-line users to `status` for a wrap's start time, which `wrap-status` prints.
 
 ## [4.2.0] - 2026-12-15

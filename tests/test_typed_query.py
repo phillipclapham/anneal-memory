@@ -368,6 +368,7 @@ class TestQueryModeShortTokens:
         assert extract_keywords("dog Archie", mode="query") == ["dog", "archie"]
         assert extract_keywords("the dog and a cat", mode="query") == ["dog", "cat"]
         assert extract_keywords("don't panic at 5 pm", mode="query") == ["panic"]
+        assert extract_keywords("ISN", mode="query") == ["isn"]
         assert extract_keywords("dog Archie barked", mode="query") == ["archie", "barked"]
 
     def test_bad_mode_raises(self):
@@ -421,6 +422,21 @@ class TestCliSearchFallback:
         store.record("Archie is the neighbour's dog.", EpisodeType.OBSERVATION)
         for argv in (["zebra"], ["zebra quagga"], ["the and"], ["dog Archie", "--limit", "0"]):
             assert search(*argv) == f"No episodes matching '{argv[0]}'.\n"
+
+    def test_both_searches_read_one_snapshot(self, store, search, monkeypatch):
+        """An episode with the phrase, recorded by a peer between the two searches, was
+        listed under "No episode contains the exact phrase"."""
+        store.record("Archie is the neighbour's dog.", EpisodeType.OBSERVATION)
+        late, real = [], cli.search_episodes_counted
+
+        def peer_first(*args, **kwargs):
+            with Store(store.path) as peer:
+                late.append(peer.record("dog Archie came back", EpisodeType.OBSERVATION).id)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(cli, "search_episodes_counted", peer_first)
+        out = search("dog Archie")
+        assert late and late[0] not in out and "(matched 2/2" in out
 
     def test_json_reports_the_exact_phrase_only(self, store, search):
         store.record("Archie is the neighbour's dog.", EpisodeType.OBSERVATION)

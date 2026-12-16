@@ -910,7 +910,10 @@ def cmd_search(args: argparse.Namespace) -> None:
     """Search episodes by keyword: the exact phrase, and in the text output, when no
     episode holds a phrase of two or more words, its single words (said in the output).
     ``--json`` reports the exact phrase only: its ``total_matching`` counts that."""
-    with _open_store(args, read_only=True) as store:
+    # One read snapshot: an episode recorded between the phrase search and the word search
+    # could hold the phrase that the output says no episode holds.
+    with _open_store(args, read_only=True) as store, \
+            store._db_boundary("recall"), store._read_snapshot():
         since = _duration_or_exit(args.since) if args.since else None
         ep_type = args.type if args.type else None
 
@@ -1125,7 +1128,9 @@ def cmd_delete(args: argparse.Namespace) -> None:
             print()
             try:
                 confirm = input("Delete this episode? [y/N] ").strip().lower()
-            except EOFError:  # no terminal (an agent's shell, a script): no answer came
+            # No terminal (an agent's shell, a script): no answer came. RuntimeError is
+            # input()'s for a process started with no stdin at all.
+            except (EOFError, RuntimeError):
                 print()
                 print("Error: no answer to the question (standard input ended). Nothing "
                       "was deleted. To delete without asking, pass --force.",
@@ -4374,7 +4379,34 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
-    """CLI entry point for anneal-memory.
+    """CLI entry point for anneal-memory: :func:`_main`, ending quietly when the reader
+    of its output has gone (``continuity | head``). A command that had chosen its exit
+    code keeps it; one cut short exits 1."""
+    leaving: SystemExit | None = None
+    try:
+        try:
+            _main()
+        except SystemExit as exc:
+            leaving = exc
+        # A reader that went away shows up at this flush, not as "Exception ignored" at
+        # interpreter exit. (A process started with no stdout has None here.)
+        if sys.stdout is not None and not sys.stdout.closed:
+            sys.stdout.flush()
+    except BrokenPipeError:
+        # Point stdout at devnull so the exit-time flush of what is left cannot fail
+        # again (it would exit 120 with a second message).
+        if sys.stdout is not None:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+            os.close(devnull)
+        if leaving is None:
+            sys.exit(1)
+    if leaving is not None:
+        raise leaving
+
+
+def _main() -> None:
+    """Parse the command line and run the command.
 
     Backward compatibility: when no subcommand is given, delegates entirely
     to server.main() which parses sys.argv with its own parser. This means
@@ -4444,16 +4476,6 @@ def main() -> None:
     # written. One boundary, all subcommands.
     try:
         args.func(args)
-        # A reader that went away early (`continuity | head`) shows up at this flush,
-        # inside the handler below, not as "Exception ignored" at interpreter exit.
-        sys.stdout.flush()
-    except BrokenPipeError:
-        # Point stdout at devnull so the exit-time flush of what is left cannot fail
-        # again (it would exit 120 with a second message).
-        devnull = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(devnull, sys.stdout.fileno())
-        os.close(devnull)
-        sys.exit(1)
     except StorePathError as exc:
         # Any subcommand that reaches Store/sqlite_path with a URI-shaped path
         # (init, serve build a Store directly): one clean refusal

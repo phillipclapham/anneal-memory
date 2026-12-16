@@ -857,8 +857,32 @@ class TestSubprocess:
         assert run.stderr.startswith("Error: SQLite record failed on "), run.stderr
         assert "disk I/O error" in run.stderr
 
-    @pytest.mark.parametrize("command", [["status"], ["episodes", "--limit", "500"]])
-    def test_reader_gone_is_quiet(self, tmp_path, command):
+    @pytest.mark.skipif(sys.platform == "win32", reason="closes descriptors in preexec_fn")
+    def test_a_process_started_without_stdio(self, tmp_path):
+        """With stdout closed the episode was saved and the command still failed (a retry
+        saves it twice); with stdin closed, delete ended in a traceback."""
+        db = str(tmp_path / "t.db")
+
+        def cli_without(fd, *argv):
+            return subprocess.run(
+                [sys.executable, "-m", "anneal_memory.cli", "--db", db, *argv],
+                stderr=subprocess.PIPE, text=True, timeout=60, check=False,
+                cwd=Path(__file__).resolve().parent.parent, preexec_fn=lambda: os.close(fd))
+
+        with Store(db) as store:
+            ep_id = store.record("kept", "observation").id
+        saved = cli_without(1, "record", "said once")
+        assert (saved.returncode, saved.stderr) == (0, "")
+        refused = cli_without(0, "delete", ep_id)
+        assert refused.returncode == 1 and "Nothing was deleted" in refused.stderr.replace(
+            "\n", " ") and "Traceback" not in refused.stderr
+        with Store(db) as store:
+            assert store.recall().total_matching == 2
+
+    @pytest.mark.parametrize("command, code", [
+        (["status"], 1), (["episodes", "--limit", "500"], 1),
+        (["search", "--help"], 0), (["--version"], 0)])
+    def test_reader_gone_is_quiet(self, tmp_path, command, code):
         """`anneal-memory continuity | head`: head exits, the pipe closes. Output
         that fits one buffer used to fail at exit ("Exception ignored on flushing
         sys.stdout: BrokenPipeError", exit 120); output larger than a buffer fails
@@ -879,7 +903,7 @@ class TestSubprocess:
         finally:
             os.close(wr)
         assert run.stderr == ""
-        assert run.returncode == 1
+        assert run.returncode == code
 
     def test_cli_record_and_search(self, tmp_path):
         """Test record + search round-trip as real subprocess calls."""

@@ -9060,8 +9060,11 @@ class Store:
         snapshot, so the cancel it may name is of the wrap it describes.
 
         Only a gated wrap's own session is told that cancel, by the test the gate uses:
-        an equal ``session_id``, which already cancels the wrap without its token. A
-        wrap prepared under a lease is left out: its cancel can need the lease token."""
+        an equal ``session_id``, which already cancels the wrap without its token. Left
+        out: a wrap opened with a token its preparer holds (there the session id alone
+        cancels nothing), one with no prepare id (a cancel by token alone can end a wrap
+        prepared again under it), and one prepared under a lease (its cancel can need
+        the lease token)."""
         with self._db_boundary(operation), self._read_snapshot():
             started, held = self._open_wrap_state(operation)
             if not started:
@@ -9073,11 +9076,12 @@ class Store:
                 except LeaseFencedError:  # an unreadable lease record
                     leased = True
                 token = self._get_metadata("wrap_token")
-                if token and not leased:
+                prepare_id = self._wrap_prepare_id()
+                if token and prepare_id and not leased and not self.wrap_bound_token():
                     from .continuity import _wrap_cancel_command
                     return WrapInProgressError._for_preparing_session(
                         started, session_id,
-                        _wrap_cancel_command(self, token, self._wrap_prepare_id()))
+                        _wrap_cancel_command(self, token, prepare_id))
             return WrapInProgressError(started_at=started, held=held)
 
     def _wrap_prepare_id(self) -> str | None:

@@ -731,19 +731,19 @@ def _db_arg(store: Store) -> str:
     return _shell_arg(str(path if str(path) == ":memory:" else path.resolve()))
 
 
-def _wrap_cancel_command(store: Store, token: str, prepare_id: str | None) -> str:
+def _wrap_cancel_command(store: Store, token: str, prepare_id: str) -> str:
     """The cancel of exactly the wrap with this token and prepare id, as each transport
     takes it. The command line and MCP take only 32-hex ids, so a wrap whose ids were
-    minted otherwise through the library gets the library's call alone."""
-    library = f"`store.wrap_cancelled(expect_token={token!r}"
-    library += f", prepare_id={prepare_id!r})`" if prepare_id is not None else ")`"
-    if not _WRAP_TOKEN_RE.fullmatch(token) or (
-            prepare_id is not None and not _WRAP_TOKEN_RE.fullmatch(prepare_id)):
+    minted otherwise through the library gets no form they refuse; nor does an in-memory
+    store get a command line, which would open another one."""
+    library = f"`store.wrap_cancelled(expect_token={token!r}, prepare_id={prepare_id!r})`"
+    if not (_WRAP_TOKEN_RE.fullmatch(token) and _WRAP_TOKEN_RE.fullmatch(prepare_id)):
         return f"the library's {library}"
-    flag = f" --prepare-id {prepare_id}" if prepare_id is not None else ""
-    argument = f" and prepare_id {prepare_id}" if prepare_id is not None else ""
-    return (f"`anneal-memory --db {_db_arg(store)} wrap-cancel --wrap-token {token}{flag}` "
-            f"(MCP: wrap_cancel with wrap_token {token}{argument}; library: {library})")
+    mcp = f"MCP: wrap_cancel with wrap_token {token} and prepare_id {prepare_id}"
+    if str(store.path) == ":memory:":
+        return f"the library's {library} ({mcp})"
+    return (f"`anneal-memory --db {_db_arg(store)} wrap-cancel --wrap-token {token} "
+            f"--prepare-id {prepare_id}` ({mcp}; library: {library})")
 
 
 def _shell_arg(text: str) -> str:

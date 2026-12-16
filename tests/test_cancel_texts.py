@@ -294,6 +294,30 @@ def test_the_preparing_sessions_cancel_spares_a_wrap_that_replaced_its_own(store
     _refused(store, cmd, prepare_wrap(store, session_id="me")["prepare_id"])
 
 
+@pytest.mark.parametrize("kind", ["bound", "no-prepare-id"])
+def test_a_wrap_its_session_cannot_safely_cancel_names_no_cancel(store, kind):
+    """Opened with a token its preparer holds, its session id alone does not cancel it;
+    with no prepare id, a cancel by token can end a wrap prepared again under it."""
+    sessions.claim_baton(store.continuity_path, session_id="me")
+    if kind == "bound":
+        prepare_wrap(store, session_id="me", wrap_token="a" * 32)
+    else:
+        store.wrap_started(token="a" * 32, episode_ids=[], gated_session_id="me")
+        assert store._wrap_prepare_id() is None
+    with pytest.raises(WrapInProgressError) as err:
+        prepare_wrap(store, session_id="me")
+    assert "wrap-cancel" not in str(err.value) and "a" * 32 not in str(err.value)
+
+
+def test_an_in_memory_store_names_no_command_line():
+    with Store(":memory:", project_name="T", audit=False) as s:
+        s.wrap_started(token="a" * 32, episode_ids=[], gated_session_id="me",
+                       prepare_id="b" * 32)
+        with pytest.raises(WrapInProgressError) as err:
+            s.wrap_started(token="1" * 32, episode_ids=[], gated_session_id="me")
+        assert "--db" not in str(err.value) and "b" * 32 in str(err.value)
+
+
 def test_a_leased_wrap_names_no_cancel_to_its_session(store):
     """Its cancel can need the lease token, which the text cannot know."""
     sessions.claim_baton(store.continuity_path, session_id="me")

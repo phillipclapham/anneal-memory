@@ -74,7 +74,7 @@ get got getting go going gone goes make makes made making want wants wanted need
 think thinks thought know knows knew let lets let's really maybe kinda sorta gonna wanna
 one two three first next last new old good bad big small lot lots bit
 like likes liked use uses used using see sees saw look looks looking
-me dude ok okay yeah yep nope hey hi don isn
+me dude ok okay yeah yep nope hey hi
 """.split())
 
 # Tokens kept whole even though they contain punctuation (domain terms).
@@ -114,17 +114,21 @@ def extract_keywords(query: str, *, mode: RetrievalMode = "prompt") -> list[str]
 
 
 def _query_keywords(query: str, *, short_words: bool) -> list[str]:
-    """Query mode's keywords, with or without its plain lowercase short words."""
+    """Query mode's keywords, with or without its plain lowercase short words (never the
+    stem of a contraction: the ``don`` of ``don't``)."""
     out: list[str] = []
-    for raw in _QUERY_TOKEN_RE.findall(query):
+    for found in _QUERY_TOKEN_RE.finditer(query):
+        raw = found.group()
         tok = raw.lower()
         if tok in _STOPWORDS or tok in out:
             continue
-        if len(tok) < (SHORT_KEYWORD_LEN if short_words else MIN_KEYWORD_LEN) and not (
+        if len(tok) < MIN_KEYWORD_LEN and not (
             (raw.isalpha() and raw.isupper())
             or any(c.isdigit() or c in "_-" for c in raw)
         ):
-            continue
+            contraction = query[found.end():found.end() + 2].lower() in ("'t", "\u2019t")
+            if not short_words or len(tok) < SHORT_KEYWORD_LEN or contraction:
+                continue
         out.append(tok)
         if len(out) >= MAX_KEYWORDS:
             break

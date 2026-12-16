@@ -54,7 +54,7 @@ class AnnealMemoryMiddleware(AgentMiddleware):
             result = self.store.recall(keyword=last_msg[:100], limit=5)
             if result.episodes:
                 context = "\n".join(
-                    f"[{ep.type}] {ep.content}" for ep in result.episodes
+                    f"[{ep.type.value}] {ep.content}" for ep in result.episodes
                 )
                 return {"recalled_context": context}
         return None

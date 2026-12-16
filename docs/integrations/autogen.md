@@ -53,7 +53,7 @@ def enrich_with_recall(messages: list[dict]) -> list[dict]:
             result = store.recall(keyword=last_content[:100], limit=3)
             if result.episodes:
                 recall_text = "\n".join(
-                    f"[{ep.type}] {ep.content}" for ep in result.episodes
+                    f"[{ep.type.value}] {ep.content}" for ep in result.episodes
                 )
                 # Prepend memory context to messages
                 memory_msg = {
@@ -171,7 +171,7 @@ def memory_tool(query: str, context_variables: ContextVariables) -> str:
     context_variables["session_episodes"] = context_variables.get("session_episodes", 0) + 1
     if not result.episodes:
         return "No relevant memories found."
-    return "\n".join(f"[{ep.type}] {ep.content}" for ep in result.episodes)
+    return "\n".join(f"[{ep.type.value}] {ep.content}" for ep in result.episodes)
 ```
 
 ## Key Considerations

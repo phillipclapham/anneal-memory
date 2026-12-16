@@ -65,7 +65,7 @@ def recall_memory(query: str) -> str:
     if not result.episodes:
         return "No relevant memories found."
     return "\n".join(
-        f"[{ep.type}] ({ep.timestamp[:10]}) {ep.content}"
+        f"[{ep.type.value}] ({ep.timestamp[:10]}) {ep.content}"
         for ep in result.episodes
     )
 

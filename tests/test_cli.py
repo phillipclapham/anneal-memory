@@ -596,7 +596,7 @@ class TestCmdDelete:
         run = subprocess.run(
             [sys.executable, "-m", "anneal_memory.cli", "--db", db, "delete", ep_id],
             capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
-            cwd=Path(__file__).resolve().parent.parent,
+            cwd=Path(__file__).resolve().parent.parent, check=False,
         )
         assert run.returncode == 1
         assert "Traceback" not in run.stderr
@@ -850,7 +850,7 @@ class TestSubprocess:
             [sys.executable, "-m", "anneal_memory.cli", "--db", db,
              "record", "disk " * 20_000],
             capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
-            cwd=Path(__file__).resolve().parent.parent, preexec_fn=small_disk,
+            cwd=Path(__file__).resolve().parent.parent, preexec_fn=small_disk, check=False,
         )
         assert run.returncode == 1
         assert "Traceback" not in run.stderr, run.stderr[-300:]
@@ -874,6 +874,7 @@ class TestSubprocess:
                 [sys.executable, "-m", "anneal_memory.cli", "--db", db, *command],
                 stdout=wr, stderr=subprocess.PIPE, text=True, timeout=60,
                 stdin=subprocess.DEVNULL, cwd=Path(__file__).resolve().parent.parent,
+                check=False,
             )
         finally:
             os.close(wr)

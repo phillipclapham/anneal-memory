@@ -4411,7 +4411,10 @@ def main() -> None:
         sys.exit(1)
     except StoreDatabaseError as exc:
         if not _is_write_lock_contention(exc):
-            raise
+            # Any other SQLite failure mid-command (a full disk: "disk I/O error"):
+            # the message names the operation, the store and SQLite's words.
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(1)
         _print_contention(getattr(args, "db", "the store"))
         sys.exit(1)
     except AnnealMemoryError as exc:

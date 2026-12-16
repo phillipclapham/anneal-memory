@@ -832,6 +832,31 @@ class TestSubprocess:
         assert result.returncode == 0
         assert "Episodes:   0 total" in result.stdout
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="RLIMIT_FSIZE is POSIX")
+    def test_record_on_a_full_disk_is_an_error_line_not_a_traceback(self, tmp_path):
+        """A disk that fills while a command writes (faked with a file-size limit
+        under the WAL's next write) fails the commit with SQLite's "disk I/O
+        error". The command used to end in a ~30-line traceback; now one line."""
+        import resource
+
+        db = str(tmp_path / "t.db")
+        with Store(db) as store:
+            store.record("before the disk filled", "observation")
+
+        def small_disk() -> None:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (50_000, 50_000))
+
+        run = subprocess.run(
+            [sys.executable, "-m", "anneal_memory.cli", "--db", db,
+             "record", "disk " * 20_000],
+            capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+            cwd=Path(__file__).resolve().parent.parent, preexec_fn=small_disk,
+        )
+        assert run.returncode == 1
+        assert "Traceback" not in run.stderr, run.stderr[-300:]
+        assert run.stderr.startswith("Error: SQLite record failed on "), run.stderr
+        assert "disk I/O error" in run.stderr
+
     def test_cli_record_and_search(self, tmp_path):
         """Test record + search round-trip as real subprocess calls."""
         db_path = str(tmp_path / "test.db")

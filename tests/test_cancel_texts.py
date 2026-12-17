@@ -35,11 +35,23 @@ def _split(cmd: str, nt: bool = os.name == "nt") -> list[str]:
     return shlex.split(cmd)
 
 
+_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _python(*args: str) -> subprocess.CompletedProcess:
+    # This checkout first on the child's path: a child started in another directory
+    # (a test that changed directory) would otherwise import an installed release.
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(_ROOT), *([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])])
+    return subprocess.run([sys.executable, *args], capture_output=True, text=True,
+                          timeout=60, env=env)
+
+
 def _run(cmd: str) -> subprocess.CompletedProcess:
     argv = _split(cmd)
     assert argv[0] == "anneal-memory"
-    return subprocess.run([sys.executable, "-m", "anneal_memory", *argv[1:]],
-                          capture_output=True, text=True, timeout=60)
+    return _python("-m", "anneal_memory", *argv[1:])
 
 
 def _commands(text: str, sub: str) -> list[str]:
@@ -576,3 +588,9 @@ def test_a_windows_store_path_is_anchored_as_before(monkeypatch):
     for given in ("C:\\data\\memory.db", "C:\\data\\link\\..\\memory.db"):
         assert store_mod._anchored_path(given) == store_mod._absolute_path(given) == ntpath.abspath(given)
 
+
+def test_a_printed_command_runs_this_checkout_from_another_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    r = _python("-c", "import anneal_memory; print(anneal_memory.__file__)")
+    assert r.returncode == 0, r.stderr
+    assert Path(r.stdout.strip()) == _ROOT / "anneal_memory" / "__init__.py", r.stdout

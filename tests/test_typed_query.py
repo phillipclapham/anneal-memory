@@ -386,6 +386,17 @@ class TestQueryModeShortTokens:
                      EpisodeType.DECISION)
         assert [m.episode.id for m in search_episodes(store, "SQL")] == [hit.id]
 
+    def test_a_three_letter_word_matches_only_as_a_word(self, store):
+        # "cat" is inside "education" and "application", "dog" inside "dogma": an episode
+        # holding neither as a word was ranked first, said to match both.
+        both = store.record("The dog chased the cat", EpisodeType.OBSERVATION)
+        one = store.record("Our dog read about education", EpisodeType.OBSERVATION)
+        store.record("Read about dogma and the application", EpisodeType.OBSERVATION)
+        assert [(m.episode.id, m.matched) for m in search_episodes(store, "dog cat")] == [
+            (both.id, ("dog", "cat")), (one.id, ("dog",))]
+        assert store.keyword_candidates(["dog", "cat"], limit_per_keyword=10)[1] == {
+            "dog": 2, "cat": 1}
+
 
 class TestCliSearchFallback:
     """``anneal-memory search "dog Archie"`` printed "No episodes matching" on a store that

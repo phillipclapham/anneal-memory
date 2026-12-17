@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from math import log
 from typing import Any, Literal
 
-from .store import Store
+from .store import Store, _keyword_found
 from .types import Episode, EpisodeType, ScoredEpisode
 
 RetrievalMode = Literal["prompt", "query"]
@@ -304,7 +304,8 @@ def _score_text(
 ) -> tuple[float, int, float]:
     """Weighted keyword-overlap score for one item's searchable text. Returns
     (score, distinct_hit_count, top_hit_weight). Substring match (``kw in text``) so a
-    query word matches inside a snake_case name/term. ``top_hit_weight`` is the largest
+    query word matches inside a snake_case name/term; a word of three letters matches
+    only as a whole word (:func:`~anneal_memory.store._keyword_found`). ``top_hit_weight`` is the largest
     weight among the MATCHED keywords (0.0 if none) — the distinctiveness-anchor signal:
     in the IDF regime an item must clear :data:`IDF_ANCHOR_WEIGHT` on it to surface."""
     lc = text.lower()
@@ -312,7 +313,7 @@ def _score_text(
     hits = 0
     top = 0.0
     for kw in keywords:
-        if kw in lc:
+        if _keyword_found(kw, lc):
             w = weights[kw]
             score += w
             hits += 1
@@ -514,7 +515,7 @@ def _search_episodes(
     matches = [
         EpisodeMatch(
             episode=e,
-            matched=tuple(kw for kw in keywords if kw in e.content.lower()),
+            matched=tuple(kw for kw in keywords if _keyword_found(kw, e.content.lower())),
             superseded_by=candidates[e.id].superseded_by,
         )
         for e in scored[:limit]

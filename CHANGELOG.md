@@ -9,6 +9,7 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 - A save retried with its idempotency key was refused, with "Nothing was written", when the first call had committed and the baton had passed to another session while the retry was checking. It returns the committed save.
 - `copy.replace` (Python 3.13) on a `WrapStatusSnapshot` keeps the prepare id, as `_replace` does since 4.2.1.
 - `anneal-memory search WORD --limit 0` said "No episodes matching" when there were matches. It prints their number.
+- A word search (`search` when no episode holds the exact phrase, MCP `recall` for such a phrase, `search_episodes`) matched a three-letter word inside other words: `dog cat` ranked "Read about dogma and education" first, said to match both words. A word of three letters now matches as a whole word only; longer words match inside other words as before.
 - Docs: the library quickstart said that `wrap_cancelled(force=True)` ends a wrap of the session that is gone. It ends whatever wrap is open; cancel by the token and prepare id instead.
 
 ## [4.2.2] - 2026-12-16

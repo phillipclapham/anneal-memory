@@ -2970,6 +2970,22 @@ def _keyword_like_pattern(keyword: str) -> str:
     return f"%{escaped}%"
 
 
+def _keyword_is_word(keyword: str) -> bool:
+    """A keyword of three letters (``dog``, ``cat``), which a word search matches as a
+    whole word only: inside other words it is the common case (``cat`` in
+    ``education``, ``dog`` in ``dogma``). Longer keywords, and short ones with a digit,
+    ``_`` or ``-``, match as substrings."""
+    return len(keyword) == 3 and keyword.isalpha()
+
+
+def _keyword_found(keyword: str, lowered: str) -> bool:
+    """Whether a word search's ``keyword`` (lower case) is in ``lowered`` (the text,
+    lower-cased): a whole word for :func:`_keyword_is_word`, else as a substring."""
+    if not _keyword_is_word(keyword):
+        return keyword in lowered
+    return re.search(rf"(?<![^\W_]){re.escape(keyword)}(?![^\W_])", lowered) is not None
+
+
 # Store.recall(order="relevance"): the episodes the keyword's LIKE matched, ranked by a
 # BM25-shaped score computed in SQL, so ranking reorders the match set and never changes
 # it (FTS5 was not used for that reason: its tokenized MATCH selects a different set than
@@ -7710,7 +7726,8 @@ class Store:
         Returns ``(episodes, doc_freq, corpus_n)``: the union of each keyword's
         newest ``limit_per_keyword`` matches (by id), each keyword's
         ``total_matching``, and the number of episodes the filters select with no
-        keyword. A keyword matches as in :meth:`recall`. All three are read in one
+        keyword. A keyword matches as in :meth:`recall`, except that a keyword of
+        three letters matches only as a whole word (:func:`_keyword_found`). All three are read in one
         snapshot, so a concurrent writer cannot make the counts disagree with each
         other or with the episodes.
 
@@ -7744,15 +7761,21 @@ class Store:
                 patterns = [_keyword_like_pattern(kw) for kw in group]
                 flags = ", ".join(_KEYWORD_LIKE_SQL for _ in group)
                 any_kw = " OR ".join(_KEYWORD_LIKE_SQL for _ in group)
+                # A three-letter word's LIKE match is checked again here as a whole
+                # word, so it is neither a candidate nor counted where it is only
+                # inside another word.
+                words = {i for i, kw in enumerate(group) if _keyword_is_word(kw)}
                 hits = self._conn.execute(
-                    f"""SELECT id, timestamp, {flags} FROM episodes
+                    f"""SELECT id, timestamp, {flags}{", content" if words else ""}
+                        FROM episodes
                         WHERE {base} AND ({any_kw})
                         ORDER BY timestamp DESC""",
                     [*patterns, *params, *patterns],
                 )
                 for row in hits:
+                    lowered = (row[2 + len(group)] or "").lower() if words else ""
                     for i, kw in enumerate(group):
-                        if row[2 + i]:
+                        if row[2 + i] and (i not in words or _keyword_found(kw, lowered)):
                             doc_freq[kw] += 1
                             if doc_freq[kw] <= limit_per_keyword:
                                 kept[row[0]] = row[1]

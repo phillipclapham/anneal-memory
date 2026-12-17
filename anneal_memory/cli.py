@@ -940,7 +940,7 @@ def cmd_search(args: argparse.Namespace) -> None:
                       "(showing 0).")
                 return
             matches, truncated = (
-                _search_by_words(store, args, since) if args.limit > 0 else ([], False))
+                _search_by_words(store, args, since) if args.limit >= 0 else ([], False))
             if not matches:
                 print(f"No episodes matching '{args.query}'.")
                 return

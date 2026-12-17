@@ -435,9 +435,17 @@ class TestCliSearchFallback:
 
     def test_misses_that_stay_misses(self, store, search):
         store.record("Archie is the neighbour's dog.", EpisodeType.OBSERVATION)
-        for argv in (["zebra"], ["zebra quagga"], ["the and"], ["dog Archie", "--limit", "0"]):
+        for argv in (["zebra"], ["zebra quagga"], ["the and"], ["zebra quagga", "--limit", "0"]):
             assert search(*argv) == f"No episodes matching '{argv[0]}'.\n"
         assert search("Archie", "--limit", "0") == "Found 1 episodes matching 'Archie' (showing 0).\n"
+
+    def test_a_word_match_is_counted_at_limit_zero(self, store, search):
+        # "--limit 0" counts: it said "No episodes matching" where the default limit lists one.
+        store.record("Archie is the neighbour's dog.", EpisodeType.OBSERVATION)
+        assert search("dog Archie", "--limit", "0") == (
+            "No episode contains the exact phrase 'dog Archie'. Matched by single words "
+            "(dog, archie) instead:\nFound 1 episodes with any of them (showing 0, best "
+            "match first):\n\n")
 
     def test_both_searches_read_one_snapshot(self, store, search, monkeypatch):
         """An episode with the phrase, recorded by a peer between the two searches, was

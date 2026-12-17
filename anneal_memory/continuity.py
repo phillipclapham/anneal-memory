@@ -995,7 +995,17 @@ def validated_save_continuity(
         )
     # An early pass, so a refused save fails before any work. It is repeated
     # authoritatively inside the batch, after wrap_completed.
-    _check_save_authority(store, session_id, wrap_token, allow_sole_live)
+    try:
+        _check_save_authority(store, session_id, wrap_token, allow_sole_live)
+    except SaveAuthorityError:
+        # The first call under this key may have committed after the wrap was read above,
+        # and the baton passed on since: the save is kept, so "nothing was written" is false.
+        if idempotency_key is not None:
+            replayed, stored = store._idempotency_replay(
+                idempotency_key, idem_hash, "save_continuity")
+            if replayed:
+                return _save_replay(store, stored)
+        raise
     # Both stale cases come before the gate's refusals, which offer a cancel of the open
     # wrap: this caller's own wrap is gone, and that one is another's.
     if wrap_token is not None and wrap_token != snapshot["token"]:

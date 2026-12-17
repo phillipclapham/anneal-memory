@@ -4,6 +4,13 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+- A word search for a query with a longer contraction took its stem for a word: `dog didn't bark` looked for "didn" and "bark" and left "dog" out. The stem of `didn't`, `doesn't` and the like is no longer a search word, as that of `don't` already was not.
+- A save retried with its idempotency key was refused, with "Nothing was written", when the first call had committed and the baton had passed to another session while the retry was checking. It returns the committed save.
+- `copy.replace` (Python 3.13) on a `WrapStatusSnapshot` keeps the prepare id, as `_replace` does since 4.2.1.
+- `anneal-memory search WORD --limit 0` said "No episodes matching" when there were matches. It prints their number.
+- Docs: the library quickstart said that `wrap_cancelled(force=True)` ends a wrap of the session that is gone. It ends whatever wrap is open; cancel by the token and prepare id instead.
+
 ## [4.2.2] - 2026-12-16
 
 Patch release: fixes only, with no new arguments or fields and no file format change. All but two come from installing 4.2.1 from PyPI and using it from the README alone.
@@ -11,9 +18,9 @@ Patch release: fixes only, with no new arguments or fields and no file format ch
 ### Fixed
 - `anneal-memory search "dog Archie"` printed "No episodes matching" when no episode held that exact phrase, though one held both words. It now lists the episodes that hold the single words, best match first, and says that the exact phrase was not found, which words it looked for, and how many each episode matched. An exact hit is printed as before, and a one-word search is unchanged. `search --json` still reports the exact phrase only, and so does the library's `Store.recall`, whose result counts the episodes that hold the phrase; the library's word search is `search_episodes`.
 - A word search (MCP `recall` for a phrase no episode holds, `search_episodes`, and now `search`) skipped lowercase words of three letters, so `dog Archie` looked for "archie" alone and `dog cat` found nothing. A query left with fewer than two words now takes its three-letter words back. A query that has two longer words is read as before.
-- A `prepare_wrap` refused because a wrap prepared under the consolidate gate is already open said that the wrap was "its preparer's to finish or cancel" and named no way to do it, even to the session that prepared it (after a wrap interrupted halfway, say). A call with that session's id is now told the exact cancel, with the wrap's token and prepare id, for the command line, MCP and the library. Every other caller reads what it did before. So does the session itself when the wrap was opened with a caller's own token or under a lease, or by a version before 4.2, which gave it no prepare id.
+- A `prepare_wrap` refused because a wrap prepared under the consolidate gate is already open said that the wrap was "its preparer's to finish or cancel" and named no way to do it, even to the session that prepared it (after a wrap interrupted halfway, say). A call with that session's id is now told the exact cancel, with the wrap's token and prepare id, for the command line, MCP and the library. On a store that does not require the baton, only a library call passes that id on. Every other caller reads what it did before. So does the session itself when the wrap was opened with a caller's own token or under a lease, or by a version before 4.2, which gave it no prepare id.
 - The MCP server logged a full traceback for a `prepare_wrap` refused because a wrap is already open. It is one warning line.
-- `anneal-memory delete ID` run with no terminal (from a script or an agent's shell) ended in an `EOFError` traceback. It now says that nothing was deleted and to pass `--force`, and exits 1.
+- `anneal-memory delete ID` whose standard input ends without an answer (from a script or an agent's shell) ended in an `EOFError` traceback. It now says that nothing was deleted and to pass `--force`, and exits 1.
 - A command-line call that met a SQLite failure such as a full disk ended in a traceback. It now prints one `Error:` line and exits 1.
 - Output piped into a command that stops reading early (`anneal-memory continuity | head`) printed a `BrokenPipeError` message or traceback. It now ends quietly, with exit code 1, or with the command's own code when it had already chosen one.
 - The example code in the README, the library quickstart and six integration guides printed `[EpisodeType.DECISION]` where it means `[decision]`, on Python 3.11 and later.

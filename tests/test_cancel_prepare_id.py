@@ -233,6 +233,8 @@ def test_the_snapshots_replace_and_repr_keep_the_prepare_id(store):
     replaced = status._replace(bound_token=None)
     assert type(replaced) is type(status) and replaced.bound_token is None
     assert replaced.prepare_id == pid
+    if hasattr(copy, "replace"):  # Python 3.13
+        assert copy.replace(status, bound_token=None).prepare_id == pid
     assert repr(status).endswith(f", prepare_id={pid!r})")
     assert list(status._asdict()) == ["started_at", "snapshot", "partial_error",
                                       "gated_session", "bound_token"]

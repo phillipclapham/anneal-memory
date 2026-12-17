@@ -82,6 +82,8 @@ _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9_\-]{2,}")
 # Query mode tokenizes the original-cased text and admits 2-character tokens (S3, k8, v2);
 # which short ones survive is decided in extract_keywords.
 _QUERY_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_\-]+")
+# What follows the stem of a negative contraction (``don't``), straight or curly.
+_CONTRACTION_TAIL_RE = re.compile("['\u2019][tT](?![A-Za-z0-9])")
 
 
 def extract_keywords(query: str, *, mode: RetrievalMode = "prompt") -> list[str]:
@@ -115,16 +117,16 @@ def extract_keywords(query: str, *, mode: RetrievalMode = "prompt") -> list[str]
 
 def _query_keywords(query: str, *, short_words: bool) -> list[str]:
     """Query mode's keywords, with or without its plain lowercase short words (never the
-    stem of a contraction: the ``don`` of ``don't``)."""
+    stem of a negative contraction: the ``don`` of ``don't``, the ``didn`` of ``didn't``)."""
     out: list[str] = []
     for found in _QUERY_TOKEN_RE.finditer(query):
         raw = found.group()
         tok = raw.lower()
         if tok in _STOPWORDS or tok in out:
             continue
+        if tok.endswith("n") and _CONTRACTION_TAIL_RE.match(query, found.end()):
+            continue
         if len(tok) < MIN_KEYWORD_LEN:
-            if query[found.end():found.end() + 2].lower() in ("'t", "\u2019t"):
-                continue
             distinctive = (raw.isalpha() and raw.isupper()) or any(
                 c.isdigit() or c in "_-" for c in raw)
             if not distinctive and not (short_words and len(tok) >= SHORT_KEYWORD_LEN):

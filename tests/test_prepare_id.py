@@ -17,14 +17,14 @@ import sys
 
 import pytest
 
-from anneal_memory import Store, rolling
+from anneal_memory import Store, rolling, sessions
 from anneal_memory.continuity import (
     format_wrap_package_text,
     prepare_wrap,
     validated_save_continuity,
 )
 from anneal_memory.server import Server
-from anneal_memory.store import IdempotencyConflictError
+from anneal_memory.store import IdempotencyConflictError, SaveAuthorityError
 
 TOKEN = "ab" * 16
 
@@ -379,3 +379,31 @@ def test_a_keyed_save_retry_keeps_its_limit_when_the_first_call_commits_after_it
     monkeypatch.setattr(continuity, "_check_save_authority", raced)
     assert validated_save_continuity(store, "memory", **kw)["replayed"] is True
     assert len(store.get_wrap_history()) == 1
+
+
+def test_a_keyed_save_retry_returns_the_committed_save_when_the_baton_passed_on(
+        store, tmp_path, monkeypatch):
+    # The first call commits after the retry read the open wrap, and another session then
+    # takes the baton: the retry was told "Nothing was written".
+    import anneal_memory.continuity as continuity
+    sessions.claim_baton(store.continuity_path, "a")
+    first = prepare_wrap(store, tz="UTC", session_id="a")
+    kw = dict(wrap_token=first["wrap_token"], prepare_id=first["prepare_id"],
+              idempotency_key="s", session_id="a")
+    real = continuity._check_save_authority
+
+    def raced(*a):
+        monkeypatch.setattr(continuity, "_check_save_authority", real)
+        with Store(tmp_path / "m.db", project_name="T") as other:
+            validated_save_continuity(other, "memory", **kw)
+        sessions.claim_baton(store.continuity_path, "b", take=True)
+        return real(*a)
+
+    monkeypatch.setattr(continuity, "_check_save_authority", raced)
+    assert validated_save_continuity(store, "memory", **kw)["replayed"] is True
+    assert len(store.get_wrap_history()) == 1
+    store.record("later", "observation", timestamp="2026-03-02T12:00:00.000000Z")
+    prepared = prepare_wrap(store, tz="UTC", session_id="b")
+    with pytest.raises(SaveAuthorityError):  # another key has committed nothing
+        validated_save_continuity(store, "memory", session_id="a", idempotency_key="other",
+                                  wrap_token=prepared["wrap_token"])

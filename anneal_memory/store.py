@@ -3146,6 +3146,9 @@ class WrapStatusSnapshot(_WrapStatusFields):
         new.prepare_id = self.prepare_id
         return new
 
+    # ``copy.replace`` (Python 3.13) calls this name, which the tuple binds to its own.
+    __replace__ = _replace
+
     def __repr__(self) -> str:
         return f"{super().__repr__()[:-1]}, prepare_id={self.prepare_id!r})"
 

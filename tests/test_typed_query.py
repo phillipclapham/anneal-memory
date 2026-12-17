@@ -369,6 +369,9 @@ class TestQueryModeShortTokens:
         assert extract_keywords("the dog and a cat", mode="query") == ["dog", "cat"]
         assert extract_keywords("don't panic at 5 pm", mode="query") == ["panic"]
         assert extract_keywords("DON\u2019T panic", mode="query") == ["panic"]
+        assert extract_keywords("dog didn't bark", mode="query") == ["dog", "bark"]
+        assert extract_keywords("it DOESN\u2019T bark", mode="query") == ["bark"]
+        assert extract_keywords("main'test' bark", mode="query") == ["main", "test", "bark"]
         assert extract_keywords("ISN", mode="query") == ["isn"]
         assert extract_keywords("dog Archie barked", mode="query") == ["archie", "barked"]
 
@@ -423,6 +426,7 @@ class TestCliSearchFallback:
         store.record("Archie is the neighbour's dog.", EpisodeType.OBSERVATION)
         for argv in (["zebra"], ["zebra quagga"], ["the and"], ["dog Archie", "--limit", "0"]):
             assert search(*argv) == f"No episodes matching '{argv[0]}'.\n"
+        assert search("Archie", "--limit", "0") == "Found 1 episodes matching 'Archie' (showing 0).\n"
 
     def test_both_searches_read_one_snapshot(self, store, search, monkeypatch):
         """An episode with the phrase, recorded by a peer between the two searches, was

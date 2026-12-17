@@ -935,10 +935,12 @@ def cmd_search(args: argparse.Namespace) -> None:
             return
 
         if not result.episodes:
-            # A --limit of 0 shows nothing of matches that exist: not a miss.
+            if result.total_matching:  # a --limit of 0: matches exist, none is shown
+                print(f"Found {result.total_matching} episodes matching '{args.query}' "
+                      "(showing 0).")
+                return
             matches, truncated = (
-                _search_by_words(store, args, since)
-                if result.total_matching == 0 and args.limit > 0 else ([], False))
+                _search_by_words(store, args, since) if args.limit > 0 else ([], False))
             if not matches:
                 print(f"No episodes matching '{args.query}'.")
                 return

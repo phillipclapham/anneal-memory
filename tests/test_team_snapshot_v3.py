@@ -627,6 +627,21 @@ def test_l1_l2_round_fixes(store):
     assert not r.chain_problems
 
 
+@pytest.mark.parametrize("key", ["west #2", "-west"])
+def test_the_printed_release_of_a_key_names_that_key(store, key):
+    # Unquoted, "west #2" was a comment to a POSIX shell: the command released "west".
+    from anneal_memory import cli
+    from tests.test_cancel_texts import _split
+    a, b = lines()
+    import_ledger(store, v3([(a, True, []), (b, True, [A0])]))
+    import_ledger(store, v3([(a, True, []), (b, True, [])], key=key, pos=9, seq=9))
+    r = import_ledger(store, v3([(a, True, []), (b, True, [A0])], key="k1", pos=2, seq=1))
+    assert r.snapshot == "stale_stream", r
+    cmd = r.snapshot_notes[0].split("`")[1]
+    args = cli.build_parser().parse_args(_split(cmd)[1:])
+    assert args.command == "team-forget-key" and args.key == key, cmd
+
+
 def test_l1_handle_alone_never_adopts(store):
     # ledger 1: bob's B0 links over alice's A0 (a v2 import, operator-authorised)
     a, b = lines()

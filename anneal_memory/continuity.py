@@ -752,10 +752,11 @@ def _wrap_status_how(store: Store) -> str:
 
 def _baton_claim_how(store: Store, name: str, take: str) -> str:
     """The operator's claim of the baton for ``name``: the command line, or for an
-    in-memory store, which no command can open, the library call."""
+    in-memory store, which no command can open, the library call. That one gives the
+    path itself, so the operator of a running server can make it from another process."""
     if store._in_memory:
-        return (f"the library's `sessions.claim_baton(store.continuity_path, {name!r}"
-                f"{', take=True' if take else ''})` on this store")
+        return (f"the library's `sessions.claim_baton({str(store.continuity_path)!r}, {name!r}"
+                f"{', take=True' if take else ''})` while this store is open")
     return f"anneal-memory --db {_db_arg(store)} baton claim {name}{take}"
 
 

@@ -133,8 +133,38 @@ def test_an_in_memory_store_opens_with_no_temporary_directory(tmp_path, monkeypa
     monkeypatch.setattr(store_mod.tempfile, "mkdtemp", none_usable)
     with Store(":memory:", audit=False) as store:
         store.record("one", "observation")
-        assert store.status().total_episodes == 1
+        assert store.status().total_episodes == 1 and store.recall(keyword="one").episodes
+        store.save_continuity("private\n")  # kept in the database, in no shared place
+        assert store.load_continuity() == "private\n"
+        with pytest.raises(OSError):
+            sessions.claim_baton(store.continuity_path, "desk")
         assert not store.continuity_path.parent.exists()
+
+
+def test_a_directory_that_cannot_be_removed_at_close_is_removed_later(monkeypatch):
+    from anneal_memory import store as store_mod
+    rmtree = store_mod.shutil.rmtree
+    store = Store(":memory:")
+    private = store.continuity_path.parent
+    monkeypatch.setattr(store_mod.shutil, "rmtree", lambda *a, **k: None)  # held open
+    store.close()
+    assert private.is_dir()
+    monkeypatch.setattr(store_mod.shutil, "rmtree", rmtree)
+    del store
+    gc.collect()
+    assert not private.exists()
+
+
+def test_the_claim_a_running_server_prints_works_from_another_process():
+    with _protected() as store:
+        server = Server(store, session_id="desk")
+        [call] = re.findall(r"`(sessions\.claim_baton\(.*?\))`", server._baton_status_line(1))
+        r = subprocess.run(
+            [sys.executable, "-c", f"from anneal_memory import sessions; {call}"],
+            capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(ROOT)})
+        assert r.returncode == 0, r.stderr
+        assert prepare_wrap(store, session_id="desk")["status"] == "ready"
+        assert "a restart begins empty" in Server(store)._baton_status_line(1)
 
 
 def test_a_whole_wrap_runs_in_an_in_memory_store():
@@ -227,6 +257,16 @@ def test_a_command_refuses_an_in_memory_database(argv, spelling):
     assert r.returncode == 1 and r.stdout == "", r.stdout
     assert "is an in-memory database" in r.stderr and "Traceback" not in r.stderr, r.stderr
     _no_command(r.stderr.replace("':memory:'", ""))
+
+
+def test_an_empty_import_is_refused_and_a_command_of_another_file_is_not(tmp_path_factory):
+    d = tmp_path_factory.mktemp("files")
+    (d / "e.json").write_text('{"anneal_memory_export": "1", "episodes": []}', encoding="utf-8")
+    (d / "m.spores.json").write_text('{"schema_version": 1, "spores": []}', encoding="utf-8")
+    r = _cli("--db", ":memory:", "import", str(d / "e.json"))
+    assert r.returncode == 1 and "is an in-memory database" in r.stderr, r.stdout
+    r = _cli("--db", ":memory:", "intention", "migrate-key", "--file", str(d / "m.spores.json"))
+    assert r.returncode == 0, r.stderr
 
 
 @pytest.mark.parametrize("argv", [("serve",), ()], ids=["serve", "bare"])

@@ -84,7 +84,7 @@ except ImportError:  # pragma: no cover - exercised only on non-POSIX platforms
 
 from .origin import _BIDI_CONTROLS, strip_hidden_controls  # noqa: F401 (re-exported)
 from .origin import validate_origin_key as _validate_narrow_origin_key
-from .store import AnnealMemoryError
+from .store import AnnealMemoryError, _anchored_path
 
 # The stored document. Schema v2 keys the open rows under ``OPEN_KEY``
 # ("intentions"); v1 keyed them under ``LEGACY_OPEN_KEY`` ("spores"). A v1 file is
@@ -795,7 +795,7 @@ class SporeStore:
                 f"{LEGACY_OPEN_KEY!r}); this anneal-memory reads schema "
                 f"v{SPORE_SCHEMA_VERSION} only (open rows under {OPEN_KEY!r}). It is "
                 f"refused, not read, so no row is silently missed. Convert it once, "
-                f"with a backup: anneal-memory intention migrate-key --file {_shell_arg(os.path.abspath(self.path))}"
+                f"with a backup: anneal-memory intention migrate-key --file {_shell_arg(_anchored_path(str(self.path)))}"
             )
         if LEGACY_OPEN_KEY in data:
             raise SporeSchemaError(

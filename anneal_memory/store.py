@@ -3287,6 +3287,11 @@ def _anchored_path(target: str) -> str:
         return full
 
 
+def _shell_word(text: str) -> str:
+    from .continuity import _shell_arg  # not at the top: continuity imports this module
+    return _shell_arg(text)
+
+
 def _is_in_memory(path: str | Path) -> bool:
     """Whether a database path, as SQLite receives it, names no file but the in-memory
     database. The one spelling this package takes is ``:memory:``: :func:`sqlite_path`
@@ -3294,7 +3299,7 @@ def _is_in_memory(path: str | Path) -> bool:
     return str(Path(path)) == ":memory:"
 
 
-def _private_sidecar_base(owner: object) -> tuple[Path, Callable[[], object]]:
+def _private_sidecar_base(owner: object) -> tuple[Path, Callable[[], object] | None]:
     """A path for an in-memory store's side files, in a directory of its own, and the
     call that removes that directory.
 
@@ -3303,20 +3308,35 @@ def _private_sidecar_base(owner: object) -> tuple[Path, Callable[[], object]]:
     written where the caller happens to be. It is removed by that call, or when
     ``owner`` is collected, or at exit. A forked child never removes its parent's.
 
-    With no writable temporary directory (the current directory included) the path is
-    one that does not exist: the store works, and a write of a side file fails as it
-    would have in a directory that cannot be written."""
+    With no writable temporary directory the path is one below ``os.devnull``, which no
+    call can create: the store records and recalls, and a write of a side file fails
+    rather than leave it in a place other users can read."""
     try:
-        made = os.path.realpath(tempfile.mkdtemp(prefix="anneal-memory-"))
+        made = tempfile.mkdtemp(prefix="anneal-memory-")
     except OSError:
-        made = os.path.join(os.path.realpath(os.getcwd()), f".anneal-memory-{uuid.uuid4().hex}")
-    remove = weakref.finalize(owner, _remove_private_dir, made, os.getpid())
+        return Path(os.devnull) / "no-temporary-directory" / "memory.db", None
+    try:
+        made = os.path.realpath(made)
+    except OSError:
+        pass
+    pid = os.getpid()
+    later = weakref.finalize(owner, _remove_private_dir, made, pid)
+
+    def remove() -> None:
+        # What cannot be removed now (a file another program holds open, on Windows) is
+        # tried again at collection or exit.
+        if _remove_private_dir(made, pid):
+            later.detach()
+
     return Path(made) / "memory.db", remove
 
 
-def _remove_private_dir(path: str, pid: int) -> None:
+def _remove_private_dir(path: str, pid: int) -> bool:
+    """Whether the directory is gone, or is not this process's to remove."""
     if os.getpid() == pid:
         shutil.rmtree(path, ignore_errors=True)
+        return not os.path.lexists(path)
+    return True
 
 
 def _existing_file_uri(abs_path: str, mode: str = "rw") -> str:
@@ -5186,7 +5206,9 @@ class Store:
                     rep["stream_notes"].append(
                         f"not replaced: the active key {blockers[0]!r} holds a later view "
                         f"of this ledger; if that clone is gone or behind a host rewrite, "
-                        + self._how_to(f"team-forget-key {blockers[0]}",
+                        + self._how_to("team-forget-key "
+                                       + ("-- " if blockers[0].startswith("-") else "")
+                                       + _shell_word(blockers[0]),
                                        f"team_forget_key({blockers[0]!r})") + " releases it")
             rep["snapshot"] = status or "replaced"
             by_entry, gone = self._team_held()

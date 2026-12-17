@@ -470,8 +470,9 @@ def test_a_printed_maintenance_command_acts_on_this_store_from_another_directory
     else:
         (here / "memory.spores.json").write_text(
             json.dumps({"schema_version": 1, "spores": []}), encoding="utf-8")
-        cmd = printed("spore list", r"(anneal-memory intention migrate-key --file .*)")
-        assert _split(cmd)[-1] == str(here / "memory.spores.json"), cmd
+        r = _run(printed("spore list", r"(anneal-memory intention migrate-key --file .*)"))
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "intentions" in json.loads((here / "memory.spores.json").read_text("utf-8"))
     assert list(home.iterdir()) == []
 
 
@@ -536,6 +537,7 @@ def test_an_in_memory_store_prints_the_librarys_claim_not_a_command(tmp_path, mo
     from anneal_memory.server import Server
     monkeypatch.chdir(tmp_path)
     store = Store(":memory:", consolidate_requires_baton_on_create=True)
+    path = str(store.continuity_path)
     try:
         store.record("one thing", "observation")
         texts = [prepare_wrap(store, session_id="desk")["message"],
@@ -546,7 +548,7 @@ def test_an_in_memory_store_prints_the_librarys_claim_not_a_command(tmp_path, mo
         store.close()
     for text in texts:
         assert "--db" not in text and "anneal-memory " not in text, text
-        assert "sessions.claim_baton(store.continuity_path, " in text, text
+        assert f"sessions.claim_baton({path!r}, " in text, text
 
 
 @pytest.mark.parametrize("form", ["relative", "absolute", "symlink"])

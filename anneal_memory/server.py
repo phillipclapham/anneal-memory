@@ -1581,10 +1581,12 @@ class Server:
                 else "another session holds the baton")
         take = " --take" if (not readable or holder is not None) else ""
         if self._store._in_memory:
-            how = ("the operator calls " + _baton_claim_how(
+            how = "the operator calls " + _baton_claim_how(
                 self._store, self._session_id or "NAME", take)
-                + ("" if self._session_id else
-                   " and starts this server with session_id NAME"))
+            if not self._session_id:
+                how = ("a server needs a session id from its start (--session-id NAME), and "
+                       "this one has none; its memory is in memory only and ends with it, "
+                       f"so a restart begins empty. Once a server has one, {how}")
         elif self._session_id:
             how = ("the operator runs: "
                    + _baton_claim_how(self._store, _shell_arg(self._session_id), take))

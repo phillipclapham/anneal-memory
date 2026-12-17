@@ -3787,7 +3787,8 @@ def cmd_migrate_check(args: argparse.Namespace) -> None:
     operator review, then runs ``migrate ack``. The db need not exist — the
     acknowledgement marker is an independent sibling file.
     """
-    db_path = _db_path(args.db)
+    # Anchored before the marker is read: the printed ack names the store it was read for.
+    db_path = Path(_anchored_path(str(_db_path(args.db))))
     marker = marker_path_for(db_path)
     acknowledged = read_marker(marker)
     pending = pending_migrations(acknowledged)
@@ -3819,8 +3820,7 @@ def cmd_migrate_check(args: argparse.Namespace) -> None:
         print(f"    {entry['suggested_edit']}")
         print()
     print("When you've applied (or deliberately skipped) these, record it:")
-    db = _shell_arg(_anchored_path(str(db_path)))
-    print(f"  anneal-memory --db {db} migrate ack  # acknowledges {__version__}")
+    print(f"  anneal-memory --db {_shell_arg(str(db_path))} migrate ack  # acknowledges {__version__}")
 
 
 def cmd_migrate_ack(args: argparse.Namespace) -> None:
@@ -4516,6 +4516,11 @@ def _main() -> None:
     # window is not specific to that command — every subcommand that writes has
     # it. Fixing the one site that was noticed is how the previous scoping got
     # written. One boundary, all subcommands.
+    # Before the command starts, so one that reads stdin has consumed none of it. The
+    # server takes an in-memory database; `migrate-key --file` uses no database.
+    if args.func is not cmd_serve and not (
+            args.func is cmd_spore_migrate_key and args.file):
+        _refuse_in_memory_db(args.db)
     try:
         args.func(args)
     except StorePathError as exc:

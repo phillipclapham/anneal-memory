@@ -342,3 +342,40 @@ def test_an_mcp_prepare_over_an_open_wrap_logs_one_line(tmp_path, caplog):
         assert refused["isError"] and "already in progress" in refused["content"][0]["text"]
         [line] = caplog.records
         assert line.exc_info is None and "\n" not in line.getMessage()
+
+
+def _windows_argv(cmd: str) -> list[str]:
+    # The printed command as cmd.exe would split it: single quotes are no quoting there.
+    return _split(cmd, nt=True)
+
+
+def test_wrap_status_prints_its_complete_line_for_the_windows_shell(store, monkeypatch, capsys):
+    # The --db and --session-id of wrap-status's complete: line were POSIX-quoted on every
+    # platform: on cmd.exe '/a b/m.db' and 'seat a' split at the space.
+    from types import SimpleNamespace
+    from anneal_memory import cli
+    store.wrap_started(token="ab" * 16, episode_ids=[e.id for e in store.episodes_since_wrap()],
+                       gated_session_id="seat a", prepare_id="cd" * 16)
+    monkeypatch.setattr(continuity, "os", SimpleNamespace(name="nt"))
+    cli.cmd_wrap_status(cli.build_parser().parse_args(["--db", str(store.path), "wrap-status"]))
+    out = capsys.readouterr().out
+    assert "save-continuity --session-id \"seat a\")" in out, out
+    line = next(x for x in out.splitlines() if "complete:" in x)
+    argv = _windows_argv(line.split("complete: ", 1)[1])
+    assert argv[:3] == ["anneal-memory", "--db", str(store.path.resolve())], argv
+    assert argv[argv.index("--session-id") + 1] == "seat a", argv
+
+
+def test_the_frozen_episode_refusal_prints_its_session_for_the_windows_shell(store, monkeypatch):
+    from types import SimpleNamespace
+    store.wrap_started(token="ab" * 16, episode_ids=[e.id for e in store.episodes_since_wrap()],
+                       gated_session_id="seat a", prepare_id="cd" * 16)
+    assert store.delete(store.load_wrap_snapshot()["episode_ids"][0]) is True
+    sessions.claim_baton(store.continuity_path, session_id="seat a")
+    monkeypatch.setattr(continuity, "os", SimpleNamespace(name="nt"))
+    with pytest.raises(ValueError, match="deleted or pruned") as err:
+        validated_save_continuity(store, "a reply", wrap_token="ab" * 16,
+                                  prepare_id="cd" * 16, session_id="seat a")
+    [cmd] = _commands(str(err.value), "wrap-cancel")
+    argv = _windows_argv(cmd)
+    assert argv[argv.index("--session-id") + 1] == "seat a", argv

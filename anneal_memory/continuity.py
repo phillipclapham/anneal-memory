@@ -107,7 +107,7 @@ def _claim_recipe(store: Store, session_id: str | None, episode_count: int) -> s
         take = " --take" if holder is not None and holder != session_id else ""
     except (OSError, json.JSONDecodeError):
         take = " --take"
-    db = shlex.quote(str(store.path))
+    db = _shell_arg(str(store.path))
     waiting = (
         f"{episode_count} episode(s) since the last wrap are waiting to be consolidated. "
         "Show your human this; do not run it yourself: "
@@ -120,7 +120,7 @@ def _claim_recipe(store: Store, session_id: str | None, episode_count: int) -> s
         )
     return waiting + (
         "to let this session consolidate, the operator runs: "
-        f"anneal-memory --db {db} baton claim {shlex.quote(session_id)}{take}"
+        f"anneal-memory --db {db} baton claim {_shell_arg(session_id)}{take}"
     )
 
 
@@ -1188,7 +1188,7 @@ def validated_save_continuity(
                     f"{_db_arg(store)} wrap-cancel --wrap-token {_shell_arg(wrap_token)}" + (
                         f" --prepare-id {open_prepare_id}" if open_prepare_id is not None else ""
                     ) + (
-                        f" --session-id {shlex.quote(gated_by)}" if gated_by is not None else ""
+                        f" --session-id {_shell_arg(gated_by)}" if gated_by is not None else ""
                     ) + "`; MCP: wrap_cancel with that wrap_token" + (
                         f" and prepare_id {open_prepare_id}" if open_prepare_id is not None
                         else "; this wrap was prepared by a version before 4.2 and has no "

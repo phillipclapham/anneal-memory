@@ -41,7 +41,6 @@ import errno
 import json
 import os
 import re
-import shlex
 import sqlite3
 import stat
 import time
@@ -85,6 +84,7 @@ def _audit_file_names(audit_dir: Path, stem: str) -> frozenset[str] | None:
         return None
 from .continuity import (
     _db_arg,
+    _shell_arg,
     format_wrap_package_text,
     lease_refusal_text,
     prepare_wrap as _lib_prepare_wrap,
@@ -527,7 +527,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         print(
             "  Consolidation: operator-gated. Agents record freely; a wrap consolidates only\n"
             "  under a session id the operator has claimed the baton for, once:\n"
-            f"    anneal-memory --db {shlex.quote(str(db_path))} baton claim NAME\n"
+            f"    anneal-memory --db {_shell_arg(str(db_path))} baton claim NAME\n"
             "  (then wrap with --session-id NAME, or start the MCP server with --session-id NAME)"
         )
     else:
@@ -1566,7 +1566,7 @@ def cmd_wrap_status(args: argparse.Namespace) -> None:
         if gated_by is not None:
             print(f"  prepared under the consolidate gate by session {gated_by!r}: only that")
             print("  session can complete it (save-continuity --session-id "
-                  f"{shlex.quote(gated_by)})")
+                  f"{_shell_arg(gated_by)})")
         bound = status.bound_token == snapshot["token"]
         if bound:
             print("  opened with a token its preparer holds: a cancel without that token")
@@ -1583,11 +1583,11 @@ def cmd_wrap_status(args: argparse.Namespace) -> None:
             print("  no command is printed: the command line takes only a 32-hex prepare id,")
             print("  so save or cancel this wrap through the library")
         elif _WRAP_TOKEN_RE.fullmatch(token):
-            db_arg = shlex.quote(str(_db_path(args.db).resolve()))
+            db_arg = _db_arg(store)
             # With the prepare id when the wrap has one, so the command refuses a wrap
             # prepared again under the same token.
             by_id = f" --prepare-id {pid}" if pid is not None else ""
-            own = f" --session-id {shlex.quote(gated_by)}" if gated_by is not None else ""
+            own = f" --session-id {_shell_arg(gated_by)}" if gated_by is not None else ""
             print(f"  complete: anneal-memory --db {db_arg} save-continuity "
                   f"--wrap-token {token}{by_id}{own} <file>")
             if pid is not None:
@@ -3277,7 +3277,7 @@ def _baton_status_line(store: Store, episodes_since_wrap: int) -> str:
     consolidate and how many episodes are waiting, with the claim command when
     nobody may."""
     holder, readable = _baton_read(store)
-    db = shlex.quote(str(store.path))
+    db = _shell_arg(str(store.path))
     if not readable:
         return (
             "  Baton-protected, baton file UNREADABLE: nobody may consolidate. Recover with:\n"
@@ -3375,7 +3375,7 @@ def cmd_baton(args: argparse.Namespace) -> None:
         print(f"Episodes since last wrap: {status.episodes_since_wrap}")
         if status.consolidate_requires_baton:
             take = "" if readable and holder is None else " --take"
-            print(f"Claim: anneal-memory --db {shlex.quote(str(store.path))} "
+            print(f"Claim: anneal-memory --db {_shell_arg(str(store.path))} "
                   f"baton claim NAME{take}")
 
 

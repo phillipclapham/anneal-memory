@@ -10,6 +10,7 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 - `copy.replace` (Python 3.13) on a `WrapStatusSnapshot` keeps the prepare id, as `_replace` does since 4.2.1.
 - `anneal-memory search WORD --limit 0` said "No episodes matching" when there were matches. It prints their number. So does a `--limit 0` search of two or more words that only single words match (`search "dog Archie" --limit 0`).
 - A word search (`search` when no episode holds the exact phrase, MCP `recall` for such a phrase, `search_episodes`) matched a three-letter word inside other words: `dog cat` ranked "Read about dogma and education" first, said to match both words. A word of three letters now matches as a whole word only; longer words match inside other words as before.
+- On Windows, some printed commands quoted a store path or session id for a POSIX shell, so cmd.exe split `'C:\Users\Jane Doe\memory.db'` or `'my session'` at the space: the `complete:` line and the gated session of `wrap-status`, the cancel of a save refused for a deleted frozen episode, and the baton claim commands of `init`, `status`, `baton status` and of a `prepare_wrap` that may not consolidate. They are now quoted for the platform's shell, as the other printed commands already were.
 - Docs: the library quickstart said that `wrap_cancelled(force=True)` ends a wrap of the session that is gone. It ends whatever wrap is open; cancel by the token and prepare id instead.
 
 ## [4.2.2] - 2026-12-16

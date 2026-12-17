@@ -103,8 +103,7 @@ def extract_keywords(query: str, *, mode: RetrievalMode = "prompt") -> list[str]
     seen: set[str] = set()
     out: list[str] = []
     if mode == "query":
-        out = _query_keywords(query, short_words=False)
-        return out if len(out) >= 2 else _query_keywords(query, short_words=True)
+        return _query_terms(query)[0]
     for tok in _TOKEN_RE.findall(query.lower()):
         if len(tok) < MIN_KEYWORD_LEN or tok in _STOPWORDS or tok in seen:
             continue
@@ -115,9 +114,24 @@ def extract_keywords(query: str, *, mode: RetrievalMode = "prompt") -> list[str]
     return out
 
 
-def _query_keywords(query: str, *, short_words: bool) -> list[str]:
+def _query_terms(query: str) -> tuple[list[str], frozenset[str]]:
+    """Query mode's keywords, and those of them a word search matches as whole words:
+    the plain short words that only a query left with fewer than two other keywords
+    takes back (``dog``; not ``SQL``, ``S3`` or ``k8s``), which inside other words are
+    the common case (``cat`` in ``education``, ``dog`` in ``dogma``)."""
+    words: set[str] = set()
+    out = _query_keywords(query, short_words=False)
+    if len(out) < 2:
+        out = _query_keywords(query, short_words=True, words=words)
+    return out, frozenset(words)
+
+
+def _query_keywords(
+    query: str, *, short_words: bool, words: set[str] | None = None,
+) -> list[str]:
     """Query mode's keywords, with or without its plain lowercase short words (never the
-    stem of a negative contraction: the ``don`` of ``don't``, the ``didn`` of ``didn't``)."""
+    stem of a negative contraction: the ``don`` of ``don't``, the ``didn`` of ``didn't``).
+    The short words taken are added to ``words``."""
     out: list[str] = []
     for found in _QUERY_TOKEN_RE.finditer(query):
         raw = found.group()
@@ -129,8 +143,11 @@ def _query_keywords(query: str, *, short_words: bool) -> list[str]:
         if len(tok) < MIN_KEYWORD_LEN:
             distinctive = (raw.isalpha() and raw.isupper()) or any(
                 c.isdigit() or c in "_-" for c in raw)
-            if not distinctive and not (short_words and len(tok) >= SHORT_KEYWORD_LEN):
-                continue
+            if not distinctive:
+                if not (short_words and len(tok) >= SHORT_KEYWORD_LEN):
+                    continue
+                if words is not None:
+                    words.add(tok)
         out.append(tok)
         if len(out) >= MAX_KEYWORDS:
             break
@@ -300,12 +317,13 @@ def _anchor_floor(used_idf: bool, mode: str = "prompt") -> float:
 
 
 def _score_text(
-    text: str, keywords: list[str], weights: dict[str, float]
+    text: str, keywords: list[str], weights: dict[str, float],
+    words: frozenset[str] = frozenset(),
 ) -> tuple[float, int, float]:
     """Weighted keyword-overlap score for one item's searchable text. Returns
     (score, distinct_hit_count, top_hit_weight). Substring match (``kw in text``) so a
-    query word matches inside a snake_case name/term; a word of three letters matches
-    only as a whole word (:func:`~anneal_memory.store._keyword_found`). ``top_hit_weight`` is the largest
+    query word matches inside a snake_case name/term; a keyword in ``words`` matches only
+    as a whole word (:func:`~anneal_memory.store._keyword_found`). ``top_hit_weight`` is the largest
     weight among the MATCHED keywords (0.0 if none) — the distinctiveness-anchor signal:
     in the IDF regime an item must clear :data:`IDF_ANCHOR_WEIGHT` on it to surface."""
     lc = text.lower()
@@ -313,7 +331,7 @@ def _score_text(
     hits = 0
     top = 0.0
     for kw in keywords:
-        if _keyword_found(kw, lc):
+        if _keyword_found(kw, lc, kw in words):
             w = weights[kw]
             score += w
             hits += 1
@@ -329,6 +347,7 @@ def _fetch_episode_candidates(
     until: str | None,
     filters: dict[str, Any] | None = None,
     uncapped: bool = False,
+    words: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, Episode], dict[str, int], int]:
     """Per-keyword episode candidates → (unioned candidate episodes, per-keyword document
     frequency, corpus size). One :meth:`Store.keyword_candidates` call: a single scan
@@ -340,10 +359,11 @@ def _fetch_episode_candidates(
     ``uncapped`` (query mode) fetches up to :data:`QUERY_CANDIDATE_LIMIT` matches of each
     keyword instead of the newest :data:`CANDIDATE_LIMIT_PER_KEYWORD`: an explicit query
     should not lose an older episode that matches several words to a modest pile of newer
-    one-word matches, and the ceiling keeps a very common word from stalling the process."""
+    one-word matches, and the ceiling keeps a very common word from stalling the process.
+    ``words`` (query mode) are the keywords matched as whole words."""
     fetch_limit = QUERY_CANDIDATE_LIMIT if uncapped else CANDIDATE_LIMIT_PER_KEYWORD
-    return store.keyword_candidates(
-        keywords, limit_per_keyword=fetch_limit, until=until, **(filters or {})
+    return store._keyword_scan(
+        keywords, words, limit_per_keyword=fetch_limit, until=until, **(filters or {})
     )
 
 
@@ -356,6 +376,7 @@ def _score_candidate_episodes(
     require_anchor: float = 0.0,
     min_hits: int | None = None,
     min_len: int | None = None,
+    words: frozenset[str] = frozenset(),
 ) -> list[ScoredEpisode]:
     """Score pre-fetched candidate episodes by weighted overlap — the FULL ranked set
     clearing the precision bar (NOT capped; the caller slices it). ``score_threshold``
@@ -373,7 +394,7 @@ def _score_candidate_episodes(
         content = ep.content or ""
         if len(content) < len_floor:
             continue
-        score, hits, top = _score_text(content, keywords, weights)
+        score, hits, top = _score_text(content, keywords, weights, words)
         if hits < floor or top < require_anchor:
             continue
         if ep.type in _HIGH_SIGNAL_TYPES:
@@ -490,7 +511,7 @@ def _search_episodes(
         episode_type = EpisodeType(episode_type)
     if limit <= 0:
         return [], False
-    keywords = extract_keywords(query, mode="query")
+    keywords, words = _query_terms(query)
     if len(keywords) < QUERY_MIN_KEYWORDS:
         return [], False
     filters: dict[str, Any] = {
@@ -500,7 +521,7 @@ def _search_episodes(
         "include_superseded": include_superseded,
     }
     candidates, doc_freq, corpus_n = _fetch_episode_candidates(
-        store, keywords, until=until, filters=filters, uncapped=True
+        store, keywords, until=until, filters=filters, uncapped=True, words=words
     )
     weights, used_idf = _query_weights(
         store, keywords, doc_freq, until=until, filters=filters, corpus_n=corpus_n
@@ -511,11 +532,13 @@ def _search_episodes(
         require_anchor=_anchor_floor(used_idf, "query"),
         min_hits=_min_hits("query"),
         min_len=_min_episode_len("query"),
+        words=words,
     )
     matches = [
         EpisodeMatch(
             episode=e,
-            matched=tuple(kw for kw in keywords if _keyword_found(kw, e.content.lower())),
+            matched=tuple(
+                kw for kw in keywords if _keyword_found(kw, e.content.lower(), kw in words)),
             superseded_by=candidates[e.id].superseded_by,
         )
         for e in scored[:limit]

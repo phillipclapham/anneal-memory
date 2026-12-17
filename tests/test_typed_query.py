@@ -394,8 +394,56 @@ class TestQueryModeShortTokens:
         store.record("Read about dogma and the application", EpisodeType.OBSERVATION)
         assert [(m.episode.id, m.matched) for m in search_episodes(store, "dog cat")] == [
             (both.id, ("dog", "cat")), (one.id, ("dog",))]
-        assert store.keyword_candidates(["dog", "cat"], limit_per_keyword=10)[1] == {
+        assert store._keyword_scan(
+            ["dog", "cat"], frozenset({"dog", "cat"}), limit_per_keyword=10)[1] == {
             "dog": 2, "cat": 1}
+
+    def test_keyword_candidates_matches_as_recall(self, store):
+        # The public method kept no word rule of its own: "SQL" found nothing in "SQL
+        # views" (the content was lower-cased, the keyword not), and "sql" nothing in
+        # "PostgreSQL".
+        store.record("SQL views", EpisodeType.OBSERVATION)
+        store.record("PostgreSQL tuning", EpisodeType.OBSERVATION)
+        store.record("Read about dogma", EpisodeType.OBSERVATION)
+        found = store.keyword_candidates(["SQL", "sql", "dog"], limit_per_keyword=10)[1]
+        assert found == {kw: store.recall(keyword=kw, limit=0).total_matching
+                         for kw in ("SQL", "sql", "dog")} == {"SQL": 2, "sql": 2, "dog": 1}
+
+    @pytest.mark.parametrize("text, query, matched", [
+        ("Café ouvert", "café latte", ("caf",)),
+        ("SQLで集計", "SQL reporting", ("sql",)),
+        ("SQLで集計", "sql reporting", ("sql",)),
+        ("PostgreSQL views", "SQL reporting", ("sql",)),
+        ("The dogs barked", "dog zebra", ("dog",)),
+        ("The dog's bowl", "dog zebra", ("dog",)),
+        ("a dog_food and hot-dog stand", "dog zebra", ("dog",)),
+    ])
+    def test_a_word_search_finds(self, store, text, query, matched):
+        # Only a plain three-letter word written without capitals throughout matches as a
+        # whole word, which may carry a plural s; its edge is any character that is not an
+        # ASCII letter or digit.
+        ep = store.record(text, EpisodeType.OBSERVATION)
+        assert [(m.episode.id, m.matched) for m in search_episodes(store, query)] == [
+            (ep.id, matched)]
+
+    @pytest.mark.parametrize("text, query", [
+        ("Read about dogma", "dog zebra"),
+        ("Hotdog stand", "dog zebra"),
+        ("Dogsled race", "Dog zebra"),
+        ("Tidy the postgresql config", "sql reporting"),
+    ])
+    def test_a_word_search_does_not_find(self, store, text, query):
+        store.record(text, EpisodeType.OBSERVATION)
+        assert search_episodes(store, query) == []
+
+    def test_a_word_inside_another_does_not_spend_the_candidate_cap(self, store):
+        old = store.record("The dog barked", EpisodeType.OBSERVATION,
+                           timestamp="2026-01-01T00:00:00+00:00")
+        store.record("Read about dogma", EpisodeType.OBSERVATION,
+                     timestamp="2026-02-01T00:00:00+00:00")
+        eps, doc_freq, _ = store._keyword_scan(
+            ["dog"], frozenset({"dog"}), limit_per_keyword=1)
+        assert (list(eps), doc_freq) == ([old.id], {"dog": 1})
 
 
 class TestCliSearchFallback:

@@ -2970,20 +2970,30 @@ def _keyword_like_pattern(keyword: str) -> str:
     return f"%{escaped}%"
 
 
-def _keyword_is_word(keyword: str) -> bool:
-    """A keyword of three letters (``dog``, ``cat``), which a word search matches as a
-    whole word only: inside other words it is the common case (``cat`` in
-    ``education``, ``dog`` in ``dogma``). Longer keywords, and short ones with a digit,
-    ``_`` or ``-``, match as substrings."""
-    return len(keyword) == 3 and keyword.isalpha()
-
-
-def _keyword_found(keyword: str, lowered: str) -> bool:
+def _keyword_found(keyword: str, lowered: str, whole_word: bool = False) -> bool:
     """Whether a word search's ``keyword`` (lower case) is in ``lowered`` (the text,
-    lower-cased): a whole word for :func:`_keyword_is_word`, else as a substring."""
-    if not _keyword_is_word(keyword):
-        return keyword in lowered
-    return re.search(rf"(?<![^\W_]){re.escape(keyword)}(?![^\W_])", lowered) is not None
+    lower-cased): as a substring, or with ``whole_word`` as a whole word, which may
+    carry a plural ``s`` (``dog`` in ``dogs``, not in ``dogma`` or ``hotdog``). A word's
+    edge is any character that is not an ASCII letter or digit, so ``caf`` is a whole
+    word in ``café`` and ``sql`` in ``sqlで集計``. Plain string search, with the
+    neighbouring characters looked at only where the keyword occurs."""
+    at = lowered.find(keyword)
+    if not whole_word or at < 0:
+        return at >= 0
+    end = len(lowered)
+    while at >= 0:
+        if at == 0 or not _ascii_alnum(lowered[at - 1]):
+            after = at + len(keyword)
+            if after < end and lowered[after] == "s":
+                after += 1
+            if after == end or not _ascii_alnum(lowered[after]):
+                return True
+        at = lowered.find(keyword, at + 1)
+    return False
+
+
+def _ascii_alnum(char: str) -> bool:
+    return char.isascii() and char.isalnum()
 
 
 # Store.recall(order="relevance"): the episodes the keyword's LIKE matched, ranked by a
@@ -7726,8 +7736,7 @@ class Store:
         Returns ``(episodes, doc_freq, corpus_n)``: the union of each keyword's
         newest ``limit_per_keyword`` matches (by id), each keyword's
         ``total_matching``, and the number of episodes the filters select with no
-        keyword. A keyword matches as in :meth:`recall`, except that a keyword of
-        three letters matches only as a whole word (:func:`_keyword_found`). All three are read in one
+        keyword. A keyword matches as in :meth:`recall`. All three are read in one
         snapshot, so a concurrent writer cannot make the counts disagree with each
         other or with the episodes.
 
@@ -7736,6 +7745,28 @@ class Store:
         timestamp at a keyword's cutoff the one kept may differ (SQL gives no
         order there either).
         """
+        return self._keyword_scan(
+            keywords, frozenset(), limit_per_keyword=limit_per_keyword, since=since,
+            until=until, episode_type=episode_type, source=source,
+            include_superseded=include_superseded,
+        )
+
+    def _keyword_scan(
+        self,
+        keywords: list[str],
+        words: frozenset[str],
+        *,
+        limit_per_keyword: int,
+        since: str | None = None,
+        until: str | None = None,
+        episode_type: EpisodeType | str | None = None,
+        source: str | None = None,
+        include_superseded: bool = False,
+    ) -> tuple[dict[str, Episode], dict[str, int], int]:
+        """:meth:`keyword_candidates`, with the keywords in ``words`` matched as whole
+        words (:func:`_keyword_found`): an episode that holds such a keyword only inside
+        another word is neither a candidate for it nor counted in its ``doc_freq``. The
+        word search (``search_episodes``) passes the three-letter words of its query."""
         if episode_type is not None and isinstance(episode_type, str):
             episode_type = EpisodeType(episode_type)
         if limit_per_keyword < 0:
@@ -7761,21 +7792,25 @@ class Store:
                 patterns = [_keyword_like_pattern(kw) for kw in group]
                 flags = ", ".join(_KEYWORD_LIKE_SQL for _ in group)
                 any_kw = " OR ".join(_KEYWORD_LIKE_SQL for _ in group)
-                # A three-letter word's LIKE match is checked again here as a whole
-                # word, so it is neither a candidate nor counted where it is only
-                # inside another word.
-                words = {i for i, kw in enumerate(group) if _keyword_is_word(kw)}
+                # A whole word's LIKE match is checked again in Python, only on the
+                # rows where that LIKE matched.
+                whole = [kw in words for kw in group]
+                content = ", content" if any(whole) else ""
                 hits = self._conn.execute(
-                    f"""SELECT id, timestamp, {flags}{", content" if words else ""}
-                        FROM episodes
+                    f"""SELECT id, timestamp, {flags}{content} FROM episodes
                         WHERE {base} AND ({any_kw})
                         ORDER BY timestamp DESC""",
                     [*patterns, *params, *patterns],
                 )
                 for row in hits:
-                    lowered = (row[2 + len(group)] or "").lower() if words else ""
+                    lowered: str | None = None
                     for i, kw in enumerate(group):
-                        if row[2 + i] and (i not in words or _keyword_found(kw, lowered)):
+                        if row[2 + i] and whole[i]:
+                            if lowered is None:
+                                lowered = (row[2 + len(group)] or "").lower()
+                            if not _keyword_found(kw, lowered, True):
+                                continue
+                        if row[2 + i]:
                             doc_freq[kw] += 1
                             if doc_freq[kw] <= limit_per_keyword:
                                 kept[row[0]] = row[1]

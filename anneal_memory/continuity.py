@@ -729,10 +729,12 @@ def _warn_after_commit(message: str) -> None:
 
 
 def _db_arg(store: Store) -> str:
-    """The store's path for a printed ``--db``: the absolute spelling the store took when
-    it opened, so a command run from another directory, or after the caller changed
-    directory, still names this store. No symlink is resolved: the command opens the
-    store by the name its sidecars (the baton among them) are found by."""
+    """The store's path for a printed ``--db``: the path the store anchored when it
+    opened (absolute, its parent directory resolved), so a command run from another
+    directory, after the caller changed directory, or after a directory link moved,
+    still names this store. The file's own name is kept, a symlinked file included:
+    the command opens the store by the name its sidecars (the baton among them) are
+    found by."""
     return _shell_arg(str(store._path))
 
 

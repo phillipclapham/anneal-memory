@@ -3261,6 +3261,21 @@ def _absolute_path(target: str) -> str:
     return os.path.join(os.getcwd(), target)
 
 
+def _anchored_path(target: str) -> str:
+    """Where a :class:`Store` opened by ``target`` lives: its absolute spelling with the
+    PARENT directory resolved (symlinked directories followed) and the file's own name
+    kept as given, so ``alias.db`` keeps its ``alias.*`` sidecars while a later move of
+    a directory link (``current -> a`` becoming ``current -> b``) cannot move this store's
+    sidecars or the ``--db`` it prints to another store. A missing directory is resolved
+    as far as it exists (``realpath``, non-strict). Windows keeps :func:`_absolute_path`
+    unchanged: it resolves a path by its text."""
+    full = _absolute_path(target)
+    if os.name == "nt":
+        return full
+    head, name = os.path.split(full)
+    return os.path.join(os.path.realpath(head), name)
+
+
 def _existing_file_uri(abs_path: str, mode: str = "rw") -> str:
     """An SQLite ``mode=rw`` (or ``mode=ro``) URI that names exactly ``abs_path``.
 
@@ -3389,13 +3404,14 @@ class Store:
         consolidate_requires_baton_on_create: bool = False,
     ) -> None:
         # ``path`` as given is what :attr:`path` returns. Everything else is anchored to
-        # its absolute spelling, taken now: a caller that changes directory afterwards
-        # still reaches this store's sidecars, and a printed ``--db`` names this file.
-        # No symlink is resolved, so a store opened through ``alias.db`` keeps the
-        # ``alias.*`` sidecars it has always had.
+        # where it points now (``_anchored_path``): the absolute spelling with its parent
+        # directory resolved, so a caller that changes directory, or a directory link
+        # moved afterwards, still reaches this store's sidecars, and a printed ``--db``
+        # names this file. The file's own name is kept, so a store opened through
+        # ``alias.db`` keeps the ``alias.*`` sidecars it has always had.
         given = sqlite_path(path)
         self._given_path = Path(given)
-        self._path = self._given_path if given == ":memory:" else Path(_absolute_path(given))
+        self._path = self._given_path if given == ":memory:" else Path(_anchored_path(given))
         # KL-19: the require-baton consolidate policy a store gets when THIS open
         # creates it, written in the transaction that creates the schema, so no
         # moment exists in which the new store is open to any session (rc1 L3

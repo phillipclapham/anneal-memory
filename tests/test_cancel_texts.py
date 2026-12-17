@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import pickle
+from pathlib import Path
 import re
 import shlex
 import subprocess
@@ -513,3 +514,65 @@ def test_an_existing_store_keeps_finding_its_sidecars_by_their_old_names(tmp_pat
         assert sessions.baton_holder(store.continuity_path) == "desk"
         assert str(store.path) == arg  # the public path is still the one given
     assert (tmp_path / f"{stem}.audit.jsonl").exists()
+
+
+def test_a_store_opened_through_a_symlinked_directory_stays_with_the_directory_it_opened(tmp_path):
+    # current -> a when the store opens; the link then moves to b, whose own baton has a
+    # holder. The printed claim, run after the move, must move a's baton, and the open
+    # store must keep reading a's, not follow the link to b's.
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    Store(b / "memory.db").close()
+    current = tmp_path / "current"
+    current.symlink_to(a)
+    sessions.claim_baton(a / "memory.continuity.md", "a holder")
+    sessions.claim_baton(b / "memory.continuity.md", "b holder")
+    store = Store(current / "memory.db", consolidate_requires_baton_on_create=True)
+    try:
+        store.record("one thing", "observation")
+        assert str(store.path) == str(current / "memory.db")  # the public path as given
+        first = prepare_wrap(store, session_id="desk")
+        assert first["status"] == "downgraded", first
+        cmd = _claim_command(first["message"])
+        current.unlink()
+        current.symlink_to(b)
+        r = _run(cmd)
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert sessions.baton_holder(b / "memory.continuity.md") == "b holder"
+        assert sessions.baton_holder(a / "memory.continuity.md") == "desk"
+        assert store.continuity_path == a / "memory.continuity.md"
+        assert prepare_wrap(store, session_id="desk")["status"] == "ready"
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("arg, where", [
+    ("memory.db", ""),                    # relative
+    ("new/deeper/memory.db", "new/deeper"),  # a missing parent directory is made
+    ("~/memory.db", "~"),                 # the library expands no ~: a folder named ~
+    ("memory.db/", ""),                   # a trailing slash names the file
+])
+def test_a_store_path_form_opens_where_it_always_did(tmp_path, monkeypatch, arg, where):
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / where if where else tmp_path
+    with Store(arg) as store:
+        store.record("one thing", "observation")
+        assert store.path == Path(arg)  # the public path is still the one given
+        assert store.continuity_path == folder / "memory.continuity.md"
+        assert store.meta_path == folder / "memory.continuity.meta.json"
+    assert (folder / "memory.db").is_file()
+    assert (folder / "memory.audit.jsonl").exists()
+
+
+def test_a_windows_store_path_is_anchored_as_before(monkeypatch):
+    # Windows resolves a path by its text (Win32 normalisation), so a Windows store keeps
+    # abspath's spelling, drive-relative forms included; no directory link is read.
+    import ntpath
+    from types import SimpleNamespace
+    from anneal_memory import store as store_mod
+    fake = SimpleNamespace(name="nt", path=ntpath, getcwd=lambda: "C:\\work")
+    monkeypatch.setattr(store_mod, "os", fake)
+    for given in ("C:\\data\\memory.db", "C:\\data\\link\\..\\memory.db"):
+        assert store_mod._anchored_path(given) == store_mod._absolute_path(given) == ntpath.abspath(given)
+

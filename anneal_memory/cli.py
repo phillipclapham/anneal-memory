@@ -527,7 +527,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         print(
             "  Consolidation: operator-gated. Agents record freely; a wrap consolidates only\n"
             "  under a session id the operator has claimed the baton for, once:\n"
-            f"    anneal-memory --db {_shell_arg(str(db_path))} baton claim NAME\n"
+            f"    anneal-memory --db {_db_arg(store)} baton claim NAME\n"
             "  (then wrap with --session-id NAME, or start the MCP server with --session-id NAME)"
         )
     else:
@@ -3277,7 +3277,7 @@ def _baton_status_line(store: Store, episodes_since_wrap: int) -> str:
     consolidate and how many episodes are waiting, with the claim command when
     nobody may."""
     holder, readable = _baton_read(store)
-    db = _shell_arg(str(store.path))
+    db = _db_arg(store)
     if not readable:
         return (
             "  Baton-protected, baton file UNREADABLE: nobody may consolidate. Recover with:\n"
@@ -3375,7 +3375,7 @@ def cmd_baton(args: argparse.Namespace) -> None:
         print(f"Episodes since last wrap: {status.episodes_since_wrap}")
         if status.consolidate_requires_baton:
             take = "" if readable and holder is None else " --take"
-            print(f"Claim: anneal-memory --db {_shell_arg(str(store.path))} "
+            print(f"Claim: anneal-memory --db {_db_arg(store)} "
                   f"baton claim NAME{take}")
 
 

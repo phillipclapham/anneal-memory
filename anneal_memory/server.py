@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import json
 from functools import partial
-import shlex
 import logging
 import os
 import re
@@ -30,6 +29,7 @@ from ._retention import retention_days_arg
 from .staleness import find_stale, format_report as format_stale_report
 from .continuity import (
     _db_arg,
+    _shell_arg,
     format_wrap_package_text,
     lease_refusal_text,
     prepare_wrap as _lib_prepare_wrap,
@@ -1572,9 +1572,9 @@ class Server:
         held = ("the baton file is unreadable" if not readable
                 else "no session holds the baton" if holder is None
                 else "another session holds the baton")
-        db = shlex.quote(str(self._store.path))
+        db = _db_arg(self._store)
         take = " --take" if (not readable or holder is not None) else ""
-        name = shlex.quote(self._session_id) if self._session_id else "NAME"
+        name = _shell_arg(self._session_id) if self._session_id else "NAME"
         how = (
             f"the operator runs: anneal-memory --db {db} baton claim {name}{take}"
             if self._session_id

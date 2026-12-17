@@ -107,7 +107,7 @@ def _claim_recipe(store: Store, session_id: str | None, episode_count: int) -> s
         take = " --take" if holder is not None and holder != session_id else ""
     except (OSError, json.JSONDecodeError):
         take = " --take"
-    db = _shell_arg(str(store.path))
+    db = _db_arg(store)
     waiting = (
         f"{episode_count} episode(s) since the last wrap are waiting to be consolidated. "
         "Show your human this; do not run it yourself: "

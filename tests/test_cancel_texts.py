@@ -379,3 +379,40 @@ def test_the_frozen_episode_refusal_prints_its_session_for_the_windows_shell(sto
     [cmd] = _commands(str(err.value), "wrap-cancel")
     argv = _windows_argv(cmd)
     assert argv[argv.index("--session-id") + 1] == "seat a", argv
+
+
+@pytest.mark.parametrize("nt", [False, True])
+def test_every_baton_claim_names_the_store_by_its_absolute_path(tmp_path, monkeypatch, capsys, nt):
+    # A claim printed with a relative --db, pasted in another project's directory, moved
+    # that project's baton; and MCP status quoted for a POSIX shell on Windows.
+    from types import SimpleNamespace
+    from anneal_memory import cli
+    from anneal_memory.server import Server
+    here = tmp_path / "project a"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    if nt:
+        monkeypatch.setattr(continuity, "os", SimpleNamespace(name="nt"))
+
+    def run(*argv: str) -> str:
+        args = cli.build_parser().parse_args(["--db", "memory.db", *argv])
+        args.func(args)
+        return capsys.readouterr().out
+
+    said = {"init": run("init")}
+    store = Store("memory.db")
+    store.record("one thing", "observation")
+    said["status"] = run("status")
+    said["baton status"] = run("baton", "status")
+    said["MCP status"] = Server(store, session_id="desk a")._baton_status_line(1)
+    said["prepare_wrap"] = str(prepare_wrap(store, session_id="desk a"))
+    store.close()
+    for where, text in said.items():
+        [cmd] = re.findall(
+            r"anneal-memory --db .*? baton claim (?:NAME|'desk a'|\"desk a\")(?: --take)?",
+            text) or [None]
+        assert cmd is not None, (where, text)
+        argv = _split(cmd, nt=nt)
+        assert argv[:3] == ["anneal-memory", "--db", str(here / "memory.db")], (where, cmd)
+        assert argv[3:5] == ["baton", "claim"], (where, cmd)
+        assert argv[5] in ("NAME", "desk a"), (where, cmd)

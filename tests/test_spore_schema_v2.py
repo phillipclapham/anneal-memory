@@ -360,7 +360,9 @@ def test_the_instruction_quotes_a_path_with_a_space(tmp_path):
     path.write_text(json.dumps(_v1_doc()))
     with pytest.raises(SporeSchemaError) as exc:
         SporeStore(path).list_open()
-    assert f"--file '{path}'" in str(exc.value)
+    from anneal_memory.continuity import _shell_arg
+    quoted = _shell_arg(str(path))  # in double quotes on Windows, single elsewhere
+    assert quoted != str(path) and f"--file {quoted}" in str(exc.value)
 
 
 def test_a_backup_that_cannot_complete_leaves_no_partial_file_and_the_store_untouched(v1_store, tmp_path, monkeypatch):

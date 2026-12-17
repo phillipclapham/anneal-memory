@@ -68,7 +68,6 @@ import errno
 import hashlib
 import json
 import os
-import shlex
 import tempfile
 import unicodedata
 import uuid
@@ -784,6 +783,7 @@ class SporeStore:
                 f"on the next save."
             )
         if version < SPORE_SCHEMA_VERSION:
+            from .continuity import _shell_arg  # not at the top: continuity imports us
             if not _is_convertible_v1(data):
                 raise SporeSchemaError(
                     f"{self.path} claims schema v{version} but is not a store "
@@ -795,7 +795,7 @@ class SporeStore:
                 f"{LEGACY_OPEN_KEY!r}); this anneal-memory reads schema "
                 f"v{SPORE_SCHEMA_VERSION} only (open rows under {OPEN_KEY!r}). It is "
                 f"refused, not read, so no row is silently missed. Convert it once, "
-                f"with a backup: anneal-memory intention migrate-key --file {shlex.quote(str(self.path))}"
+                f"with a backup: anneal-memory intention migrate-key --file {_shell_arg(os.path.abspath(self.path))}"
             )
         if LEGACY_OPEN_KEY in data:
             raise SporeSchemaError(

@@ -418,7 +418,9 @@ def test_every_baton_claim_names_the_store_by_its_absolute_path(tmp_path, monkey
     said["status"] = run("status")
     said["baton status"] = run("baton", "status")
     said["MCP status"] = Server(store, session_id="desk a")._baton_status_line(1)
-    said["prepare_wrap"] = str(prepare_wrap(store, session_id="desk a"))
+    # The message itself: str() of the whole result would show a Windows path with its
+    # backslashes doubled, as a repr does.
+    said["prepare_wrap"] = prepare_wrap(store, session_id="desk a")["message"]
     store.close()
     for where, text in said.items():
         [cmd] = re.findall(
@@ -429,6 +431,48 @@ def test_every_baton_claim_names_the_store_by_its_absolute_path(tmp_path, monkey
         assert argv[:3] == ["anneal-memory", "--db", str(here / "memory.db")], (where, cmd)
         assert argv[3:5] == ["baton", "claim"], (where, cmd)
         assert argv[5] in ("NAME", "desk a"), (where, cmd)
+
+
+@pytest.mark.parametrize("case", ["status", "audit-repair", "migrate ack", "migrate-key"])
+def test_a_printed_maintenance_command_acts_on_this_store_from_another_directory(
+        tmp_path, monkeypatch, case):
+    # These named no store, so pasted as printed they read or repaired the default one.
+    home, here, away = tmp_path / "home", tmp_path / "project a", tmp_path / "away"
+    for d in (home, here, away):
+        d.mkdir()
+    monkeypatch.setenv("ANNEAL_MEMORY_DB", str(home / "default.db"))
+    monkeypatch.chdir(here)
+    with Store("memory.db") as store:
+        store.record("one thing", "observation")
+
+    def printed(argv: str, pattern: str) -> str:
+        r = _run(f"anneal-memory --db memory.db {argv}")
+        [cmd] = re.findall(pattern, r.stdout + r.stderr) or [None]
+        assert cmd is not None, r.stdout + r.stderr
+        monkeypatch.chdir(away)
+        return cmd
+
+    if case == "status":
+        r = _run(printed("status", r"`(anneal-memory .*? verify)`"))
+        assert r.returncode == 0 and "1 " in r.stdout, r.stdout + r.stderr
+    elif case == "audit-repair":
+        (here / "memory.audit.manifest.json").write_text("not json", encoding="utf-8")
+        with Store("memory.db") as store, pytest.warns(UserWarning):
+            store.record("two", "observation")  # refused by the trail, which is quarantined
+        r = _run(printed("verify", r"`(anneal-memory .*? audit-repair)`"))
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (here / "memory.audit.manifest.json").exists()
+    elif case == "migrate ack":
+        from anneal_memory.migration import marker_path_for, read_marker
+        r = _run(printed("migrate check", r"(anneal-memory --db .*? migrate ack)"))
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert read_marker(marker_path_for(here / "memory.db")) is not None
+    else:
+        (here / "memory.spores.json").write_text(
+            json.dumps({"schema_version": 1, "spores": []}), encoding="utf-8")
+        cmd = printed("spore list", r"(anneal-memory intention migrate-key --file .*)")
+        assert _split(cmd)[-1] == str(here / "memory.spores.json"), cmd
+    assert list(home.iterdir()) == []
 
 
 def _claim_command(text: str) -> str:
@@ -490,7 +534,7 @@ def test_a_store_keeps_its_directory_when_the_caller_changes_directory(tmp_path,
 
 def test_an_in_memory_store_prints_the_librarys_claim_not_a_command(tmp_path, monkeypatch):
     from anneal_memory.server import Server
-    monkeypatch.chdir(tmp_path)  # an in-memory store's audit sidecars land in the cwd
+    monkeypatch.chdir(tmp_path)
     store = Store(":memory:", consolidate_requires_baton_on_create=True)
     try:
         store.record("one thing", "observation")
@@ -516,7 +560,7 @@ def test_an_existing_store_keeps_finding_its_sidecars_by_their_old_names(tmp_pat
         (tmp_path / "alias.db").symlink_to(tmp_path / "real.db")
     arg = {"relative": "memory.db", "absolute": str(tmp_path / "memory.db"),
            "symlink": "alias.db"}[form]
-    (tmp_path / f"{stem}.continuity.md").write_text("kept\n", encoding="utf-8")
+    (tmp_path / f"{stem}.continuity.md").write_bytes(b"kept\n")  # no platform line end
     sessions.claim_baton(tmp_path / f"{stem}.continuity.md", "desk")
     with Store(arg) as store:
         store.record("one thing", "observation")
@@ -577,16 +621,62 @@ def test_a_store_path_form_opens_where_it_always_did(tmp_path, monkeypatch, arg,
     assert (folder / "memory.audit.jsonl").exists()
 
 
-def test_a_windows_store_path_is_anchored_as_before(monkeypatch):
-    # Windows resolves a path by its text (Win32 normalisation), so a Windows store keeps
-    # abspath's spelling, drive-relative forms included; no directory link is read.
+@pytest.mark.skipif(sys.platform != "win32", reason="a junction exists on Windows only")
+def test_a_store_opened_through_a_junction_stays_with_the_directory_it_opened(tmp_path):
+    # A junction is the directory link a Windows user makes without special rights.
+    import _winapi
+    a, b, current = tmp_path / "a", tmp_path / "b", tmp_path / "current"
+    a.mkdir()
+    b.mkdir()
+    _winapi.CreateJunction(str(a), str(current))
+    sessions.claim_baton(b / "memory.continuity.md", "b holder")
+    with Store(current / "memory.db") as store:
+        store.record("one thing", "observation")
+        os.rmdir(current)
+        _winapi.CreateJunction(str(b), str(current))
+        assert store.continuity_path == a / "memory.continuity.md"
+        assert sessions.baton_holder(store.continuity_path) is None
+        assert _split(_shell_arg(str(store._path))) == [str(a / "memory.db")]
+        store.record("another", "observation")
+    assert not (b / "memory.db").exists() and not (b / "memory.audit.jsonl").exists()
+
+
+@pytest.mark.parametrize("text", ["one\ntwo\n", "one\r\ntwo\r\n"])
+def test_the_continuity_file_keeps_its_line_ends_on_every_platform(tmp_path, text):
+    # What is on disk is what was saved, and what is read is what is on disk: no platform
+    # turns a line end into its own.
+    path = tmp_path / "memory.continuity.md"
+    with Store(tmp_path / "memory.db") as store:
+        store.save_continuity(text)
+        assert path.read_bytes() == text.encode()
+        assert store.load_continuity() == text
+    with Store(tmp_path / "memory.db") as store:
+        assert store.load_continuity() == text
+
+
+def test_a_path_no_link_can_be_read_in_keeps_its_absolute_spelling(tmp_path, monkeypatch):
+    # realpath raises on a Windows volume whose driver cannot answer: the store still
+    # opens, by the absolute path.
+    from anneal_memory import store as store_mod
+
+    def refuse(path, **kw):
+        raise OSError(1, "Incorrect function")
+
+    monkeypatch.setattr(store_mod.os.path, "realpath", refuse)
+    assert store_mod._anchored_path(str(tmp_path / "m.db")) == str(tmp_path / "m.db")
+
+
+def test_a_windows_store_path_is_collapsed_by_text_first(monkeypatch):
+    # Windows resolves ``link\\..`` by its text (Win32 normalisation), so the links are
+    # followed in abspath's spelling, drive-relative forms included. (Off Windows,
+    # ntpath.realpath reads no link; the two link tests above run on both systems.)
     import ntpath
     from types import SimpleNamespace
     from anneal_memory import store as store_mod
     fake = SimpleNamespace(name="nt", path=ntpath, getcwd=lambda: "C:\\work")
     monkeypatch.setattr(store_mod, "os", fake)
-    for given in ("C:\\data\\memory.db", "C:\\data\\link\\..\\memory.db"):
-        assert store_mod._anchored_path(given) == store_mod._absolute_path(given) == ntpath.abspath(given)
+    for given in ("Q:\\data\\memory.db", "Q:\\data\\link\\..\\memory.db"):
+        assert store_mod._anchored_path(given) == "Q:\\data\\memory.db"
 
 
 def test_a_printed_command_runs_this_checkout_from_another_directory(tmp_path, monkeypatch):

@@ -30,6 +30,7 @@ import time
 import unicodedata
 import uuid
 import warnings
+import weakref
 from collections import deque
 from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager
@@ -892,6 +893,7 @@ class WrapInProgressError(AnnealMemoryError):
                 f"a wrap is already in progress{when}, but its state is PARTIAL — a "
                 "crash or a hand edit left it half-written, and it cannot be saved. "
                 "Nothing was changed. `anneal-memory --db <this store> wrap-status` "
+                "(Python: `store.wrap_status_snapshot()`) "
                 f"diagnoses it; to recover, {_WRAP_PARTIAL_CANCEL_PATHS}, then start "
                 "a new wrap."
             )
@@ -912,7 +914,8 @@ class WrapInProgressError(AnnealMemoryError):
             f"a wrap is already in progress{when}. Either "
             f"{_WRAP_FINISH_PATHS}, or {_WRAP_CANCEL_PATHS}, "
             "before starting a new wrap. Without that token, "
-            "`anneal-memory --db <this store> wrap-status` shows the wrap open when it "
+            "`anneal-memory --db <this store> wrap-status` (Python: "
+            "`store.wrap_status_snapshot()`) shows the wrap open when it "
             "runs, its token and its prepare id; another may have replaced this one, so check its start "
             "time before you cancel it. If it was prepared under the consolidate "
             "gate, or opened with a token its preparer holds, it is the preparer's "
@@ -3267,13 +3270,53 @@ def _anchored_path(target: str) -> str:
     kept as given, so ``alias.db`` keeps its ``alias.*`` sidecars while a later move of
     a directory link (``current -> a`` becoming ``current -> b``) cannot move this store's
     sidecars or the ``--db`` it prints to another store. A missing directory is resolved
-    as far as it exists (``realpath``, non-strict). Windows keeps :func:`_absolute_path`
-    unchanged: it resolves a path by its text."""
+    as far as it exists (``realpath``, non-strict).
+
+    The same on Windows, for symbolic links and junctions: the absolute path is already
+    collapsed by text there, as the OS itself does, so following the links of what is
+    left names the file an open of ``target`` reaches. ``realpath`` also spells out a
+    short (8.3) name and turns a mapped or ``subst`` drive into what it stands for.
+    Where a volume's driver cannot answer, ``realpath`` raises on Windows, and the
+    absolute spelling is kept: such a store opens as it did, but a directory link in
+    its path is not followed."""
     full = _absolute_path(target)
-    if os.name == "nt":
-        return full
     head, name = os.path.split(full)
-    return os.path.join(os.path.realpath(head), name)
+    try:
+        return os.path.join(os.path.realpath(head), name)
+    except OSError:
+        return full
+
+
+def _is_in_memory(path: str | Path) -> bool:
+    """Whether a database path, as SQLite receives it, names no file but the in-memory
+    database. The one spelling this package takes is ``:memory:``: :func:`sqlite_path`
+    refuses SQLite's URI spellings, and an empty path is the current directory."""
+    return str(Path(path)) == ":memory:"
+
+
+def _private_sidecar_base(owner: object) -> tuple[Path, Callable[[], object]]:
+    """A path for an in-memory store's side files, in a directory of its own, and the
+    call that removes that directory.
+
+    The directory is absolute, private to this user and new for each store, so two
+    in-memory stores share no baton, continuity file or audit trail, and nothing is
+    written where the caller happens to be. It is removed by that call, or when
+    ``owner`` is collected, or at exit. A forked child never removes its parent's.
+
+    With no writable temporary directory (the current directory included) the path is
+    one that does not exist: the store works, and a write of a side file fails as it
+    would have in a directory that cannot be written."""
+    try:
+        made = os.path.realpath(tempfile.mkdtemp(prefix="anneal-memory-"))
+    except OSError:
+        made = os.path.join(os.path.realpath(os.getcwd()), f".anneal-memory-{uuid.uuid4().hex}")
+    remove = weakref.finalize(owner, _remove_private_dir, made, os.getpid())
+    return Path(made) / "memory.db", remove
+
+
+def _remove_private_dir(path: str, pid: int) -> None:
+    if os.getpid() == pid:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def _existing_file_uri(abs_path: str, mode: str = "rw") -> str:
@@ -3328,6 +3371,11 @@ class Store:
 
     Use as a context manager (``with Store(...) as s:``) to ensure the
     connection is closed properly.
+
+    ``Store(":memory:")`` keeps the database in memory. Its side files (the continuity
+    file and its metadata, the baton, the audit trail) are in a private temporary
+    directory, new for each store and removed when the store closes or is collected:
+    :attr:`continuity_path` names the place while the store is open.
 
     **Wrap-lifecycle invariants (10.5c.4):** The wrap state machine is
     tracked across three metadata keys — ``wrap_started_at``,
@@ -3411,7 +3459,15 @@ class Store:
         # ``alias.db`` keeps the ``alias.*`` sidecars it has always had.
         given = sqlite_path(path)
         self._given_path = Path(given)
-        self._path = self._given_path if given == ":memory:" else Path(_anchored_path(given))
+        self._in_memory: bool = _is_in_memory(given)
+        # What the side files are named after: the database file, or for an in-memory
+        # store a path in a private directory that goes when the store does.
+        self._remove_sidecars: Callable[[], object] | None = None
+        if self._in_memory:
+            self._path = self._given_path
+            self._sidecar_base, self._remove_sidecars = _private_sidecar_base(self)
+        else:
+            self._path = self._sidecar_base = Path(_anchored_path(given))
         # KL-19: the require-baton consolidate policy a store gets when THIS open
         # creates it, written in the transaction that creates the schema, so no
         # moment exists in which the new store is open to any session (rc1 L3
@@ -3562,7 +3618,7 @@ class Store:
         self._outbox_reflush: bool = False
         if audit and not read_only:
             self._audit = AuditTrail(
-                self._path,
+                self._sidecar_base,
                 retention_days=audit_retention_days,
                 on_event=on_audit_event,
             )
@@ -3836,7 +3892,7 @@ class Store:
             # ``_lease_token_digest``), and held through
             # the seed's commit: a generation-2 writer mid-write finishes its
             # rename first, so its text is seeded, never filed as ``.diverged``.
-            if (self._path != Path(":memory:")
+            if (not self._in_memory
                     and _conn_has_table(self._conn, "episodes")
                     and not _conn_has_table(self._conn, "identity_versions")
                     and os.path.lexists(self.continuity_path)):
@@ -5130,7 +5186,8 @@ class Store:
                     rep["stream_notes"].append(
                         f"not replaced: the active key {blockers[0]!r} holds a later view "
                         f"of this ledger; if that clone is gone or behind a host rewrite, "
-                        f"`anneal-memory team-forget-key {blockers[0]}` releases it")
+                        + self._how_to(f"team-forget-key {blockers[0]}",
+                                       f"team_forget_key({blockers[0]!r})") + " releases it")
             rep["snapshot"] = status or "replaced"
             by_entry, gone = self._team_held()
             if status is None:
@@ -5431,7 +5488,16 @@ class Store:
         if not clear:
             return ""
         return (f"; the link {new} -> {old} is no key's, and removing it ends this: "
-                f"`anneal-memory unsupersede --old {new} --new {old}`")
+                + self._how_to(f"unsupersede --old {new} --new {old}",
+                               f"unsupersede(old_id={new!r}, new_id={old!r})"))
+
+    def _how_to(self, command: str, call: str) -> str:
+        """An operator's next step for a message: the command line, naming this store,
+        or for an in-memory store, which no command can open, the library call."""
+        if self._in_memory:
+            return f"the library's `store.{call}`"
+        from .continuity import _db_arg
+        return f"`anneal-memory --db {_db_arg(self)} {command}`"
 
     def _snapshot_replace(
         self, rep: dict[str, Any], notes: list[tuple[str, str, str]],
@@ -10370,9 +10436,10 @@ class Store:
     def continuity_path(self) -> Path:
         """Path to the continuity sidecar file.
 
-        Pattern: ./memory.db -> ./memory.continuity.md
+        Pattern: ./memory.db -> ./memory.continuity.md. An in-memory store's is in
+        its private directory, which is removed when the store closes.
         """
-        return self._path.parent / f"{self._path.stem}.continuity.md"
+        return self._sidecar_base.parent / f"{self._sidecar_base.stem}.continuity.md"
 
     @property
     def meta_path(self) -> Path:
@@ -10380,7 +10447,7 @@ class Store:
 
         Pattern: ./memory.db -> ./memory.continuity.meta.json
         """
-        return self._path.parent / f"{self._path.stem}.continuity.meta.json"
+        return self._sidecar_base.parent / f"{self._sidecar_base.stem}.continuity.meta.json"
 
     def continuity_lock(self, *, require: bool = False) -> AbstractContextManager[bool]:
         """Convenience: :func:`continuity_lock` keyed on this store's
@@ -13609,8 +13676,8 @@ class Store:
             # of an earlier shape (a groundwork dev copy) never flushes, so that
             # one is counted and warned, not left looking healthy.
             if ("no such column" in str(exc)
-                    and str(self._path) not in _OUTBOX_SHAPE_REPORTED):
-                _OUTBOX_SHAPE_REPORTED.add(str(self._path))
+                    and str(self._sidecar_base) not in _OUTBOX_SHAPE_REPORTED):
+                _OUTBOX_SHAPE_REPORTED.add(str(self._sidecar_base))
                 self._note_outbox_row_failure(
                     0, exc, kept=True, method="audit outbox",
                     committed="a queued audit event")
@@ -14514,7 +14581,7 @@ class Store:
             )
         if self._conn is None:
             # Construction failed before connect ever ran.
-            self._closed = True
+            self._mark_closed()
             return
         if self._wal_clear_owed:
             # An erasing write whose WAL clear could not complete (W3); best
@@ -14553,11 +14620,16 @@ class Store:
                 self._conn.close()
             except Exception:
                 pass
-            self._closed = True
+            self._mark_closed()
             raise
         with self._db_boundary("close"):
             self._conn.close()
+        self._mark_closed()
+
+    def _mark_closed(self) -> None:
         self._closed = True
+        if self._remove_sidecars is not None:
+            self._remove_sidecars()
 
     def __enter__(self) -> Store:
         return self

@@ -7,6 +7,7 @@ Transport layer tests (_read_message) use mocked stdin/stdout.
 from tests.prior_seed import seed_prior_levels
 import io
 import json
+import re
 import uuid
 import warnings
 
@@ -370,7 +371,7 @@ class TestToolStatus:
         assert "entries" in text
         assert ".audit.jsonl" in text
         assert "retention unlimited" in text
-        assert "anneal-memory verify" in text
+        assert re.search(r"anneal-memory --db .+ verify", text)
 
     def test_status_surfaces_audit_disabled(self, tmp_path):
         """audit=False: status must say so in one clean line."""

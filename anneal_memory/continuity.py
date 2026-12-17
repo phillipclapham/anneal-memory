@@ -111,7 +111,7 @@ def _claim_recipe(store: Store, session_id: str | None, episode_count: int) -> s
         f"{episode_count} episode(s) since the last wrap are waiting to be consolidated. "
         "Show your human this; do not run it yourself: "
     )
-    if str(store._path) == ":memory:":
+    if store._in_memory:
         return waiting + (
             "to let a session consolidate, the operator calls "
             + _baton_claim_how(store, "NAME" if session_id is None else session_id, take)
@@ -689,10 +689,14 @@ def lease_refusal_text(
             what = ("a consolidation lease (a 3.x feature) holds this step and no matching "
                     f"lease token was given (reason={exc.reason})")
         tok = wrap_token or "<token>"
-        db = f"--db {_db_arg(store)} " if store is not None else ""
+        in_memory = store is not None and store._in_memory
+        db = f"--db {_db_arg(store)} " if store is not None and not in_memory else ""
         redo = (
             f"call wrap_cancel with wrap_token {tok}"
             f"{f' and prepare_id {prepare_id}' if prepare_id else ''}, then prepare_wrap again" if mcp
+            else f"call `store.wrap_cancelled(expect_token={tok!r}"
+                 f"{f', prepare_id={prepare_id!r}' if prepare_id else ''})`, then prepare_wrap again"
+            if in_memory
             else f"run `anneal-memory {db}wrap-cancel --wrap-token {tok}"
                  f"{f' --prepare-id {prepare_id}' if prepare_id else ''}`, then prepare-wrap again"
         )
@@ -738,10 +742,18 @@ def _db_arg(store: Store) -> str:
     return _shell_arg(str(store._path))
 
 
+def _wrap_status_how(store: Store) -> str:
+    """How to read the wrap open on this store: the command line, or for an in-memory
+    store the library call."""
+    if store._in_memory:
+        return "the library's `store.wrap_status_snapshot()`"
+    return f"`anneal-memory --db {_db_arg(store)} wrap-status`"
+
+
 def _baton_claim_how(store: Store, name: str, take: str) -> str:
     """The operator's claim of the baton for ``name``: the command line, or for an
     in-memory store, which no command can open, the library call."""
-    if str(store._path) == ":memory:":
+    if store._in_memory:
         return (f"the library's `sessions.claim_baton(store.continuity_path, {name!r}"
                 f"{', take=True' if take else ''})` on this store")
     return f"anneal-memory --db {_db_arg(store)} baton claim {name}{take}"
@@ -756,7 +768,7 @@ def _wrap_cancel_command(store: Store, token: str, prepare_id: str) -> str:
     if not (_WRAP_TOKEN_RE.fullmatch(token) and _WRAP_TOKEN_RE.fullmatch(prepare_id)):
         return f"the library's {library}"
     mcp = f"MCP: wrap_cancel with wrap_token {token} and prepare_id {prepare_id}"
-    if str(store.path) == ":memory:":
+    if store._in_memory:
         return f"the library's {library} ({mcp})"
     return (f"`anneal-memory --db {_db_arg(store)} wrap-cancel --wrap-token {token} "
             f"--prepare-id {prepare_id}` ({mcp}; library: {library})")
@@ -780,19 +792,25 @@ def _open_wrap_advice(store: Store) -> str:
     it. The cancel is the one that names the store and that wrap's token and prepare
     id: a bare wrap-cancel ends the wrap open when it runs (one opened with a caller's
     token, or under the gate, refuses it), which may have replaced the one checked."""
-    db = _db_arg(store)
+    cancel = (
+        "the library's `store.wrap_cancelled(expect_token=<that wrap's token>, "
+        "prepare_id=<its prepare id>)`"
+        if store._in_memory else
+        f"`anneal-memory --db {_db_arg(store)} wrap-cancel --wrap-token <that wrap's token> "
+        "--prepare-id <its prepare id>`"
+    )
     return (
         "prepare_wrap refuses while the open wrap stands: it ends when its own reply is "
         "saved with its own token, or when it is cancelled by its token. Abandoning it "
         "discards its compression and is the operator's decision: check it first with "
-        f"`anneal-memory --db {db} wrap-status` (a wrap that began moments ago is probably "
-        "a live session; it prints the wrap's token and prepare id), and cancel it only by "
+        f"{_wrap_status_how(store)} (a wrap that began moments ago is probably "
+        f"a live session; it {'gives' if store._in_memory else 'prints'} the wrap's token "
+        "and prepare id), and cancel it only by "
         "naming the store, that wrap's token and its prepare id "
-        f"(`anneal-memory --db {db} wrap-cancel --wrap-token <that wrap's token> "
-        "--prepare-id <its prepare id>`; MCP: wrap_cancel with that wrap_token and "
+        f"({cancel}; MCP: wrap_cancel with that wrap_token and "
         "prepare_id), which refuses if yet another wrap has replaced it. A wrap that shows "
         "no prepare id is cancelled by its token alone, which refuses only a wrap with "
-        "another token. A wrap-cancel without a token can end another wrap than the one "
+        "another token. A cancel without a token can end another wrap than the one "
         "checked."
     )
 
@@ -1062,19 +1080,26 @@ def validated_save_continuity(
         # a wrap that has replaced the one described here. The command line and MCP take
         # only a 32-hex prepare id (cli.py's wrap-status makes the same check), so one
         # minted through the library gets the library's cancel, never a command without it.
-        db = _db_arg(store)
+        # So does an in-memory store, which no command line can open.
+        if store._in_memory:
+            by_hand = "the library's `store.wrap_cancelled(expect_token=<this wrap's token>" + (
+                f", prepare_id={open_prepare_id!r})`" if open_prepare_id is not None else ")`")
+        else:
+            by_hand = (f"`anneal-memory --db {_db_arg(store)} wrap-cancel --wrap-token "
+                       "<this wrap's token>" + (
+                           f" --prepare-id {open_prepare_id}`" if open_prepare_id is not None
+                           else "`"))
         cancel = (
             f"the library's `store.wrap_cancelled(expect_token=<this wrap's token>, "
             f"prepare_id={open_prepare_id!r})` (the command line and MCP take only a 32-hex "
             f"prepare id; the token is the one session {gated_by!r}'s prepare_wrap returned),"
             if open_prepare_id is not None and not _WRAP_TOKEN_RE.fullmatch(open_prepare_id)
             else
-            f"`anneal-memory --db {db} wrap-cancel --wrap-token <this wrap's token> "
-            f"--prepare-id {open_prepare_id}` (MCP: wrap_cancel with that wrap_token and "
+            f"{by_hand} (MCP: wrap_cancel with that wrap_token and "
             f"prepare_id {open_prepare_id}; the token is the one session {gated_by!r}'s "
             "prepare_wrap returned, and the prepare id is this wrap's),"
             if open_prepare_id is not None else
-            f"`anneal-memory --db {db} wrap-cancel --wrap-token <this wrap's token>` (MCP: "
+            f"{by_hand} (MCP: "
             f"wrap_cancel with that wrap_token; the token is the one session {gated_by!r}'s "
             "prepare_wrap returned; this wrap was prepared by a version before 4.2 and has "
             "no prepare id, so it is cancelled by its token alone),"
@@ -1182,10 +1207,12 @@ def validated_save_continuity(
             # nothing about the rows: one erased or pruned after prepare may still sit in
             # the reply, so every frozen row must still exist.
             if store._count_existing_episodes(frozen_ids) != len(set(frozen_ids)):
-                if not _WRAP_TOKEN_RE.fullmatch(wrap_token) or (
-                        open_prepare_id is not None
-                        and not _WRAP_TOKEN_RE.fullmatch(open_prepare_id)):
-                    # Ids the command line and MCP refuse (cli.py's wrap-status check).
+                unprintable = not _WRAP_TOKEN_RE.fullmatch(wrap_token) or (
+                    open_prepare_id is not None
+                    and not _WRAP_TOKEN_RE.fullmatch(open_prepare_id))
+                if unprintable or store._in_memory:
+                    # Ids the command line and MCP refuse (cli.py's wrap-status check), or
+                    # a store no command line can open.
                     raise ValueError(
                         "validated_save_continuity: an episode frozen into this wrap was "
                         "deleted or pruned after prepare_wrap, and the reply may carry its "
@@ -1194,8 +1221,8 @@ def validated_save_continuity(
                         + (f", prepare_id={open_prepare_id!r}" if open_prepare_id is not None
                            else "")
                         + (f", session_id={gated_by!r}" if gated_by is not None else "")
-                        + ")`; the command line and MCP take only 32-hex ids) and "
-                        "prepare_wrap again."
+                        + ")`" + ("; the command line and MCP take only 32-hex ids"
+                                  if unprintable else "") + ") and prepare_wrap again."
                     )
                 raise ValueError(
                     "validated_save_continuity: an episode frozen into this wrap was deleted "

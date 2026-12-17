@@ -30,6 +30,7 @@ from .staleness import find_stale, format_report as format_stale_report
 from .continuity import (
     _baton_claim_how,
     _db_arg,
+    _wrap_status_how,
     _shell_arg,
     format_wrap_package_text,
     lease_refusal_text,
@@ -404,7 +405,9 @@ class Server:
         # The prospective (spore) store is a JSON sibling of the episodic db:
         # ``<stem>.spores.json``, mirroring the ``<stem>.continuity.md`` sibling.
         # Created on first write, so it need not pre-exist.
-        base = Path(store._path)  # the absolute spelling taken at open, like continuity_path
+        # Named after the same base as the store's other side files: its database's
+        # absolute path, or an in-memory store's private directory.
+        base = store._sidecar_base
         self._spore_store = SporeStore(base.parent / f"{base.stem}.spores.json")
         # The ``intention_*`` tools run on the SAME file under the concept's new
         # name: a second view of it that mints ``intention-NNN`` ids. Both views
@@ -1396,9 +1399,12 @@ class Server:
             # opened after this refusal (codex 1211e, followed and reproduced).
             # `status` does not print the token; wrap-status does.
             inspect = (
-                "end only a wrap you have inspected: the operator runs `anneal-memory --db "
-                f"{_db_arg(self._store)} wrap-status`, which prints the open "
-                "wrap's token, its prepare id and when it started, and you call "
+                "end only a wrap you have inspected: the operator "
+                + ("calls " if self._store._in_memory else "runs ")
+                + _wrap_status_how(self._store)
+                + (", which gives the open " if self._store._in_memory
+                   else ", which prints the open ")
+                + "wrap's token, its prepare id and when it started, and you call "
                 "wrap_cancel again with THAT wrap_token and prepare_id"
             )
             never = (
@@ -1574,7 +1580,7 @@ class Server:
                 else "no session holds the baton" if holder is None
                 else "another session holds the baton")
         take = " --take" if (not readable or holder is not None) else ""
-        if str(self._store._path) == ":memory:":
+        if self._store._in_memory:
             how = ("the operator calls " + _baton_claim_how(
                 self._store, self._session_id or "NAME", take)
                 + ("" if self._session_id else
@@ -1690,9 +1696,11 @@ class Server:
             lines.append(audit_line)
             if status.audit_log_path is not None:
                 lines.append(f"Audit log: {status.audit_log_path}")
-            lines.append(
-                "Audit chain: run `anneal-memory verify` to validate"
-            )
+            if not self._store._in_memory:  # no command can open that one
+                lines.append(
+                    f"Audit chain: run `anneal-memory --db {_db_arg(self._store)} verify` "
+                    "to validate"
+                )
         else:
             lines.append("Audit: disabled")
 
@@ -2049,7 +2057,7 @@ def main() -> None:
         return
 
     # Expand ~ in db path (user-provided or default)
-    args.db = str(_db_path(args.db))
+    args.db = str(_db_path(args.db, in_memory_ok=not args.verify_audit))
 
     # Verify audit trail mode
     if args.verify_audit:

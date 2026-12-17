@@ -1118,7 +1118,7 @@ class AuditTrail:
                 "is gone (deleted or emptied, or sealed by another process); not "
                 "continuing the chain past it. If "
                 "it can be restored, put it back and retry; otherwise run "
-                "`anneal-memory audit-repair` to record the week as a gap"
+                f"{_repair_command(self._db_path)} to record the week as a gap"
             )
         had_entry = self._active_has_entry
         # ⛔ THE APPEND MUST START AT A LINE BOUNDARY, AND UNTIL 2026-09-07
@@ -1658,11 +1658,11 @@ class AuditTrail:
         if self._first_entry_path().name in names:
             names = self._names_after_staged_window(audit_dir, stem, names)
         if _markers_in(names, stem):
-            raise OSError("the audit manifest is quarantined; run `anneal-memory audit-repair`")
+            raise OSError(f"the audit manifest is quarantined; run {_repair_command(self._db_path)}")
         if self._first_entry_path().name in names:
             raise OSError(
                 "a staged first audit entry is waiting to be finished or set aside "
-                "by the next append or `anneal-memory audit-repair`"
+                f"by the next append or {_repair_command(self._db_path)}"
             )
         try:
             with _open_regular(self._active_path) as f:
@@ -1744,7 +1744,7 @@ class AuditTrail:
             # MED: with no record the lost trail read as a healthy 0).
             raise OSError(
                 "the active audit file held entries and is gone or empty; run "
-                "`anneal-memory audit-repair`"
+                f"{_repair_command(self._db_path)}"
             )
 
     @classmethod
@@ -1875,7 +1875,7 @@ class AuditTrail:
                 anchor_trusted=False,
                 error=(
                     f"Manifest quarantined ({markers[-1]}): sealed history is "
-                    "not covered until `anneal-memory audit-repair` rebuilds it"
+                    f"not covered until {_repair_command(db_path)} rebuilds it"
                 ),
             )
 
@@ -1979,8 +1979,8 @@ class AuditTrail:
                     anchor_trusted=anchor_trusted,
                     error=(
                         f"The active audit file {active_path.name} held entries in week "
-                        f"{begun['period']} and now holds none; run `anneal-memory "
-                        f"audit-repair` to record them as a gap{_RERUN_HINT}"
+                        f"{begun['period']} and now holds none; run "
+                        f"{_repair_command(db_path)} to record them as a gap{_RERUN_HINT}"
                     ),
                 )
 
@@ -2497,7 +2497,7 @@ class AuditTrail:
                 untracked=untracked,
                 error=(
                     "The rebuilt manifest was changed or quarantined again while repair "
-                    "ran; run `anneal-memory audit-repair` again."
+                    f"ran; run {_repair_command(db_path)} again."
                 ),
             )
 
@@ -2588,8 +2588,8 @@ class AuditTrail:
                     "Sealed audit file(s) newer than the manifest cannot be read, and "
                     f"are not known to be corrupt: {'; '.join(not_corrupt)}. Fix the "
                     "access (e.g. chmod) or the disk and retry: writes then resume with "
-                    "no gap. To set them aside anyway, run `anneal-memory audit-repair "
-                    "--set-aside-unreadable`. Nothing was written."
+                    "no gap. To set them aside anyway, run "
+                    f"{_repair_command(db_path, set_aside=True)}. Nothing was written."
                 ),
             )
         if new and trail._active_path.name in names:
@@ -2763,7 +2763,7 @@ class AuditTrail:
                     set_aside=moved,  # only what was actually moved (L3 r1, glm)
                     error=(
                         f"Recorded {record['filename']} as set aside, but could not move it: "
-                        f"{e}; run `anneal-memory audit-repair` again."
+                        f"{e}; run {_repair_command(db_path)} again."
                     ),
                 )
             moved.append(record)
@@ -3081,7 +3081,7 @@ class AuditTrail:
             f"week {self._tip_week or self._last_week or '?'}); not continuing the "
             "chain past it. The next write re-reads the trail from disk. If the "
             "file was lost rather than sealed, put it back and retry, or run "
-            "`anneal-memory audit-repair` to record the week as a gap"
+            f"{_repair_command(self._db_path)} to record the week as a gap"
         )
 
     def _open_and_flock(
@@ -3436,7 +3436,7 @@ class AuditTrail:
         if markers:
             raise _ManifestQuarantined(
                 f"audit append refused: the audit manifest is quarantined "
-                f"({markers[-1]}); run `anneal-memory audit-repair`, then writes "
+                f"({markers[-1]}); run {_repair_command(self._db_path)}, then writes "
                 "resume. Until then audit writes are counted as dropped (status: "
                 "audit_write_failures)"
             )
@@ -3584,7 +3584,7 @@ class AuditTrail:
             if markers:
                 raise _ManifestQuarantined(
                     f"{undecided}: it is quarantined as {markers[-1]}; run "
-                    "`anneal-memory audit-repair`",
+                    f"{_repair_command(self._db_path)}",
                     markers,
                 )
             manifest = None  # no manifest, no record
@@ -3672,7 +3672,7 @@ class AuditTrail:
             f"{begun['period']} (first entry hash {begun['first_hash']}) and now holds "
             "none: it was deleted or emptied. Appending would continue the chain past "
             "them with nothing reporting the loss. If the file can be restored, put it "
-            "back and retry; otherwise run `anneal-memory audit-repair` to record the "
+            f"back and retry; otherwise run {_repair_command(self._db_path)} to record the "
             "week as a gap, and writes resume"
         )
 
@@ -3689,10 +3689,10 @@ class AuditTrail:
             f"sealed audit file(s) newer than the manifest cannot be read: {bad}. "
             "With no usable active file the chain would continue past them. A "
             "permission or I/O error: fix it (e.g. chmod) and retry, and writes "
-            "resume with no gap. A corrupt file: `anneal-memory audit-repair` sets "
+            f"resume with no gap. A corrupt file: {_repair_command(self._db_path)} sets "
             "it aside (kept on disk, recorded in the manifest, reported by verify); "
-            "for a read error that cannot be fixed, `anneal-memory audit-repair "
-            "--set-aside-unreadable`. A set-aside week can be renamed back only "
+            "for a read error that cannot be fixed, "
+            f"{_repair_command(self._db_path, set_aside=True)}. A set-aside week can be renamed back only "
             "before the next write; after it, the chain has continued without it"
         )
 
@@ -3709,7 +3709,7 @@ class AuditTrail:
         if not sealed:
             raise _ManifestQuarantined(
                 "the audit manifest is quarantined and there is no sealed file to "
-                "continue the chain from; run `anneal-memory audit-repair`"
+                f"continue the chain from; run {_repair_command(self._db_path)}"
             )
         newest = max(_sealed_period(p.name, stem) for p in sealed)
         candidates = sorted(
@@ -3724,7 +3724,7 @@ class AuditTrail:
                 return
         raise _ManifestQuarantined(
             f"the audit manifest is quarantined and the newest sealed week ({newest}) "
-            "has no readable entry to continue the chain from; run `anneal-memory audit-repair`"
+            f"has no readable entry to continue the chain from; run {_repair_command(self._db_path)}"
         )
 
     def _adopt_orphaned_files(self) -> bool:
@@ -4404,7 +4404,7 @@ class AuditTrail:
         if markers:
             raise _ManifestQuarantined(
                 f"the audit manifest is quarantined as {markers[-1]}; "
-                "run `anneal-memory audit-repair`",
+                f"run {_repair_command(self._db_path)}",
                 markers,
             )
         try:
@@ -4444,7 +4444,7 @@ class AuditTrail:
             if markers:
                 raise _ManifestQuarantined(
                     f"the audit manifest is quarantined as {markers[-1]}; "
-                    "run `anneal-memory audit-repair`",
+                    f"run {_repair_command(self._db_path)}",
                     markers,
                 )
             try:
@@ -4466,7 +4466,7 @@ class AuditTrail:
                 marker = self._quarantine_manifest()
                 raise _ManifestQuarantined(
                     f"the audit manifest is invalid ({e}) and was quarantined as "
-                    f"{marker}; run `anneal-memory audit-repair`",
+                    f"{marker}; run {_repair_command(self._db_path)}",
                     [marker],
                 ) from e
         except _AuditLockError as e:
@@ -4491,7 +4491,8 @@ class AuditTrail:
         _log(logging.WARNING,
             "Quarantined an invalid audit manifest as %s. Audit appends are refused "
             "(counted as dropped writes), and rotation, orphan adoption and retention "
-            "are paused, until `anneal-memory audit-repair` rebuilds it.", target.name,
+            "are paused, until %s rebuilds it.", target.name,
+            _repair_command(self._db_path),
         )
         return target.name
 
@@ -4994,6 +4995,17 @@ def vanished_active_week(manifest: dict[str, Any]) -> dict[str, str] | None:
     return dict(begun)
 
 
+def _repair_command(db_path: str | Path, *, set_aside: bool = False) -> str:
+    """The repair of the audit trail beside ``db_path``, as a message prints it: the
+    command names the database, by its absolute path, because a bare one repairs the
+    trail of the default store."""
+    from .continuity import _shell_arg
+    from .store import _anchored_path
+
+    full = _shell_arg(_anchored_path(str(db_path)))
+    return f"`anneal-memory --db {full} audit-repair{' --set-aside-unreadable' if set_aside else ''}`"
+
+
 def set_aside_report_lines(
     records: list[dict[str, str]], db_path: str | Path
 ) -> list[str]:
@@ -5041,7 +5053,7 @@ def set_aside_report_lines(
                 f"({record['period']}) was recorded as set aside as "
                 f"{record['set_aside_as']}, which is not on disk. If the week was "
                 "renamed back after a write, rename it to that name again; if a "
-                "repair stopped before its rename, run `anneal-memory audit-repair`"
+                f"repair stopped before its rename, run {_repair_command(Path(db_path).expanduser())}"
             )
     return lines
 

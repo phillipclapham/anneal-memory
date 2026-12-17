@@ -68,6 +68,7 @@ from .audit import (
     _signatures_match as _audit_signatures_match,
     _stat_signature as _audit_stat_signature,
     _unmanifested_sealed_names as _unmanifested_audit_names,
+    _repair_command,
     set_aside_report_lines,
 )
 
@@ -114,6 +115,8 @@ from .spores import (
 from .store import (
     AnnealMemoryError,
     StorePathError,
+    _anchored_path,
+    _is_in_memory,
     connect as sqlite_connect,
     sqlite_path,
     Store,
@@ -321,13 +324,30 @@ def _default_db() -> str:
         return _DEFAULT_DB
 
 
-def _db_path(db: str) -> Path:
+def _db_path(db: str, *, in_memory_ok: bool = False) -> Path:
     """``--db`` with ``~`` expanded, or exit 1 naming the fix when it cannot be
-    (no home directory, or a ``~user`` naming no user)."""
+    (no home directory, or a ``~user`` naming no user). An in-memory database is
+    refused too: it would end with the command, so only a running server takes one
+    (``in_memory_ok``)."""
+    if not in_memory_ok:
+        _refuse_in_memory_db(db)
     try:
         return Path(db).expanduser()
     except RuntimeError as exc:
         _refuse_unexpandable_db(db, exc)
+
+
+def _refuse_in_memory_db(db: str) -> None:
+    if not _is_in_memory(db):
+        return
+    print(
+        "Error: ':memory:' is an in-memory database, which is gone as soon as this "
+        "command ends, so there is nothing here to create, read or change. Pass --db "
+        "with a file path. An in-memory store works inside one process: the library's "
+        "Store(':memory:'), or the MCP server (the serve command).",
+        file=sys.stderr,
+    )
+    sys.exit(1)
 
 
 def _refuse_unexpandable_db(db: str, exc: RuntimeError) -> NoReturn:
@@ -373,6 +393,7 @@ def _existing_db_path(args: argparse.Namespace, *, require_file: bool = False) -
     when the command starts: a database removed after that point is not noticed.
     Whether an existing file is THIS store is not decided here: a check that guesses
     at it from the file's contents refused real stores and accepted impostors."""
+    _refuse_in_memory_db(args.db)
     exists = is_file = False
     db_path = Path(args.db)
     try:
@@ -637,7 +658,7 @@ def cmd_status(args: argparse.Namespace) -> None:
                     print(f"    last: {status.audit_last_failure}")
             if status.audit_log_path is not None:
                 print(f"  Log:      {status.audit_log_path}")
-            print(f"  Verify:   `anneal-memory verify` validates hash chain")
+            print(f"  Verify:   `anneal-memory --db {_db_arg(store)} verify` validates hash chain")
         else:
             print(f"Audit:      disabled")
 
@@ -2712,7 +2733,7 @@ def _read_audit_entries(
         warnings.append(
             f"Warning: the audit manifest is quarantined as {markers[-1]}; "
             "sealed audit history is omitted, showing the active file only. "
-            "Run `anneal-memory audit-repair` to rebuild it."
+            f"Run {_repair_command(db_path)} to rebuild it."
         )
     elif marker_list_error is not None:
         # codex, L3 of the hybrid, reproduced at mode 0o300: an unlistable
@@ -3397,11 +3418,10 @@ def cmd_serve(args: argparse.Namespace) -> None:
         generate_integrity_file(out)
         print(f"Generated {out}", file=sys.stderr)
         return
-    db_path = str(_db_path(args.db))
-
     if getattr(args, "verify_audit", False):
         cmd_verify(args)
         return
+    db_path = str(_db_path(args.db, in_memory_ok=True))
 
     start_server(
         db_path=db_path,
@@ -3799,7 +3819,8 @@ def cmd_migrate_check(args: argparse.Namespace) -> None:
         print(f"    {entry['suggested_edit']}")
         print()
     print("When you've applied (or deliberately skipped) these, record it:")
-    print(f"  anneal-memory migrate ack          # acknowledges {__version__}")
+    db = _shell_arg(_anchored_path(str(db_path)))
+    print(f"  anneal-memory --db {db} migrate ack  # acknowledges {__version__}")
 
 
 def cmd_migrate_ack(args: argparse.Namespace) -> None:

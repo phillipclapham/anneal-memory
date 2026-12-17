@@ -4,6 +4,7 @@ import gzip
 import json
 import logging
 import os
+import re
 import sys
 import tempfile
 import uuid
@@ -6813,7 +6814,7 @@ class TestFixDiffRound9LoudNotSilent:
         with pytest.raises(audit_module._ManifestUnavailable) as refused:
             AuditTrail(db).log("after_reopen", {})
         assert corrupt.name in str(refused.value)
-        assert "anneal-memory audit-repair" in str(refused.value)
+        assert re.search(r"anneal-memory --db .+ audit-repair", str(refused.value))
         result = AuditTrail.verify(db)
         assert result.valid is False
         assert "Unmanifested sealed audit file" in (result.error or "")

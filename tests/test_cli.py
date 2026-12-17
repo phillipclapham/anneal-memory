@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -315,7 +316,7 @@ class TestCmdStatus:
         assert "enabled" in captured.out
         assert ".audit.jsonl" in captured.out
         assert "retention" in captured.out
-        assert "anneal-memory verify" in captured.out
+        assert re.search(r"anneal-memory --db .+ verify", captured.out)
 
     def test_status_json_includes_audit_block(
         self, base_args_with_data, capsys

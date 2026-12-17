@@ -19,6 +19,7 @@ import pytest
 
 from anneal_memory import Store, rolling, sessions
 from anneal_memory.continuity import (
+    _shell_arg,
     format_wrap_package_text,
     prepare_wrap,
     validated_save_continuity,
@@ -348,7 +349,7 @@ def test_wrap_status_prints_a_save_a_gated_wrap_accepts(store, tmp_path):
                        gated_session_id="seat a", prepare_id="cd" * 16)
     out = _cli(tmp_path / "m.db", "wrap-status").stdout
     line = next(x for x in out.splitlines() if "complete:" in x)
-    assert "--session-id 'seat a'" in line and f"--prepare-id {'cd' * 16}" in line
+    assert f"--session-id {_shell_arg('seat a')}" in line and f"--prepare-id {'cd' * 16}" in line
 
 
 def test_a_stale_token_and_id_are_told_they_are_stale_before_the_gate_speaks(store):

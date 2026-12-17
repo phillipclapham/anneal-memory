@@ -28,6 +28,7 @@ from . import sessions
 from ._retention import retention_days_arg
 from .staleness import find_stale, format_report as format_stale_report
 from .continuity import (
+    _baton_claim_how,
     _db_arg,
     _shell_arg,
     format_wrap_package_text,
@@ -403,7 +404,7 @@ class Server:
         # The prospective (spore) store is a JSON sibling of the episodic db:
         # ``<stem>.spores.json``, mirroring the ``<stem>.continuity.md`` sibling.
         # Created on first write, so it need not pre-exist.
-        base = Path(store.path) if store.path is not None else Path("memory.db")
+        base = Path(store._path)  # the absolute spelling taken at open, like continuity_path
         self._spore_store = SporeStore(base.parent / f"{base.stem}.spores.json")
         # The ``intention_*`` tools run on the SAME file under the concept's new
         # name: a second view of it that mints ``intention-NNN`` ids. Both views
@@ -1572,15 +1573,18 @@ class Server:
         held = ("the baton file is unreadable" if not readable
                 else "no session holds the baton" if holder is None
                 else "another session holds the baton")
-        db = _db_arg(self._store)
         take = " --take" if (not readable or holder is not None) else ""
-        name = _shell_arg(self._session_id) if self._session_id else "NAME"
-        how = (
-            f"the operator runs: anneal-memory --db {db} baton claim {name}{take}"
-            if self._session_id
-            else "the operator starts this server with --session-id NAME and runs: "
-            f"anneal-memory --db {db} baton claim NAME{take}"
-        )
+        if str(self._store._path) == ":memory:":
+            how = ("the operator calls " + _baton_claim_how(
+                self._store, self._session_id or "NAME", take)
+                + ("" if self._session_id else
+                   " and starts this server with session_id NAME"))
+        elif self._session_id:
+            how = ("the operator runs: "
+                   + _baton_claim_how(self._store, _shell_arg(self._session_id), take))
+        else:
+            how = ("the operator starts this server with --session-id NAME and runs: "
+                   + _baton_claim_how(self._store, "NAME", take))
         return (
             f"Baton-protected store: {episodes_since_wrap} episode(s) since the last wrap; "
             f"prepare_wrap from this server downgrades ({held}). Show your human this; do "

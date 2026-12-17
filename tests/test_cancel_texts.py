@@ -416,3 +416,100 @@ def test_every_baton_claim_names_the_store_by_its_absolute_path(tmp_path, monkey
         assert argv[:3] == ["anneal-memory", "--db", str(here / "memory.db")], (where, cmd)
         assert argv[3:5] == ["baton", "claim"], (where, cmd)
         assert argv[5] in ("NAME", "desk a"), (where, cmd)
+
+
+def _claim_command(text: str) -> str:
+    [cmd] = re.findall(r"anneal-memory --db .*? baton claim \S+(?: --take)?", text)
+    return cmd
+
+
+def test_the_printed_claim_moves_the_baton_the_gate_reads_through_a_symlinked_db(tmp_path):
+    # alias.db -> real.db, each name with its own holder. The gate reads the baton beside
+    # the name the store was opened by; the printed claim must move that one.
+    (tmp_path / "real.db").touch()
+    (tmp_path / "alias.db").symlink_to(tmp_path / "real.db")
+    store = Store(tmp_path / "alias.db", consolidate_requires_baton_on_create=True)
+    try:
+        store.set_consolidate_requires_baton(True)
+        store.record("one thing", "observation")
+        assert store.continuity_path == tmp_path / "alias.continuity.md"
+        sessions.claim_baton(store.continuity_path, "alias holder")
+        sessions.claim_baton(tmp_path / "real.continuity.md", "real holder")
+        first = prepare_wrap(store, session_id="desk")
+        assert first["status"] == "downgraded", first
+        cmd = _claim_command(first["message"])
+        assert _split(cmd)[2] == str(tmp_path / "alias.db"), cmd
+        r = _run(cmd)
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert sessions.baton_holder(tmp_path / "alias.continuity.md") == "desk"
+        assert sessions.baton_holder(tmp_path / "real.continuity.md") == "real holder"
+        assert prepare_wrap(store, session_id="desk")["status"] == "ready"
+    finally:
+        store.close()
+
+
+def test_a_store_keeps_its_directory_when_the_caller_changes_directory(tmp_path, monkeypatch):
+    # Opened by a relative name in project a, used after a chdir to project b, whose own
+    # baton names this session: the gate and the printed claim stay with project a.
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    sessions.claim_baton(b / "memory.continuity.md", "desk")
+    monkeypatch.chdir(a)
+    store = Store("memory.db", consolidate_requires_baton_on_create=True)
+    try:
+        store.record("one thing", "observation")
+        monkeypatch.chdir(b)
+        assert store.continuity_path == a / "memory.continuity.md"
+        assert store.meta_path == a / "memory.continuity.meta.json"
+        first = prepare_wrap(store, session_id="desk")
+        assert first["status"] == "downgraded", first
+        cmd = _claim_command(first["message"])
+        assert _split(cmd)[2] == str(a / "memory.db"), cmd
+        r = _run(cmd)
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert sessions.baton_holder(a / "memory.continuity.md") == "desk"
+        assert prepare_wrap(store, session_id="desk")["status"] == "ready"
+        assert not (b / "memory.continuity.md").exists()
+    finally:
+        store.close()
+
+
+def test_an_in_memory_store_prints_the_librarys_claim_not_a_command(tmp_path, monkeypatch):
+    from anneal_memory.server import Server
+    monkeypatch.chdir(tmp_path)  # an in-memory store's audit sidecars land in the cwd
+    store = Store(":memory:", consolidate_requires_baton_on_create=True)
+    try:
+        store.record("one thing", "observation")
+        texts = [prepare_wrap(store, session_id="desk")["message"],
+                 prepare_wrap(store)["message"],
+                 Server(store, session_id="desk")._baton_status_line(1),
+                 Server(store)._baton_status_line(1)]
+    finally:
+        store.close()
+    for text in texts:
+        assert "--db" not in text and "anneal-memory " not in text, text
+        assert "sessions.claim_baton(store.continuity_path, " in text, text
+
+
+@pytest.mark.parametrize("form", ["relative", "absolute", "symlink"])
+def test_an_existing_store_keeps_finding_its_sidecars_by_their_old_names(tmp_path, monkeypatch, form):
+    # The anchor taken at open changes no file name: a store opened by a relative name,
+    # an absolute one, or through a symlinked file finds the sidecars it had before.
+    monkeypatch.chdir(tmp_path)
+    stem = "alias" if form == "symlink" else "memory"
+    if form == "symlink":
+        (tmp_path / "real.db").touch()
+        (tmp_path / "alias.db").symlink_to(tmp_path / "real.db")
+    arg = {"relative": "memory.db", "absolute": str(tmp_path / "memory.db"),
+           "symlink": "alias.db"}[form]
+    (tmp_path / f"{stem}.continuity.md").write_text("kept\n", encoding="utf-8")
+    sessions.claim_baton(tmp_path / f"{stem}.continuity.md", "desk")
+    with Store(arg) as store:
+        store.record("one thing", "observation")
+        assert store.continuity_path == tmp_path / f"{stem}.continuity.md"
+        assert store.meta_path == tmp_path / f"{stem}.continuity.meta.json"
+        assert store.load_continuity() == "kept\n"
+        assert sessions.baton_holder(store.continuity_path) == "desk"
+        assert str(store.path) == arg  # the public path is still the one given
+    assert (tmp_path / f"{stem}.audit.jsonl").exists()

@@ -3216,16 +3216,7 @@ def connect(
     if must_exist or read_only:
         if target == ":memory:":
             raise StorePathError("':memory:' is not an existing database file")
-        # Joined, never normalised: abspath collapses ``link/..`` by text, which
-        # can name a different file than the OS resolves (walopen L3 r17).
-        # Windows resolves a path by text (Win32 normalisation), so abspath
-        # matches it there, drive-relative forms included (L3 r18).
-        if os.name == "nt":
-            full = os.path.abspath(target)
-        elif os.path.isabs(target):
-            full = target
-        else:
-            full = os.path.join(os.getcwd(), target)
+        full = _absolute_path(target)
         try:
             os.fsencode(full).decode("utf-8")
         except UnicodeDecodeError:
@@ -3254,6 +3245,20 @@ def connect(
     # host writing with its own sqlite3 connection does not get it.
     conn.execute("PRAGMA secure_delete=ON")
     return conn
+
+
+def _absolute_path(target: str) -> str:
+    """``target`` made absolute against the current directory, naming the same file.
+
+    Joined, never normalised: abspath collapses ``link/..`` by text, which can name a
+    different file than the OS resolves (walopen L3 r17), and no symlink is resolved, so
+    the final name stays the one given. Windows resolves a path by text (Win32
+    normalisation), so abspath matches it there, drive-relative forms included (L3 r18)."""
+    if os.name == "nt":
+        return os.path.abspath(target)
+    if os.path.isabs(target):
+        return target
+    return os.path.join(os.getcwd(), target)
 
 
 def _existing_file_uri(abs_path: str, mode: str = "rw") -> str:
@@ -3383,7 +3388,14 @@ class Store:
         trust_ceiling: str = DEFAULT_TRUST,
         consolidate_requires_baton_on_create: bool = False,
     ) -> None:
-        self._path = Path(sqlite_path(path))
+        # ``path`` as given is what :attr:`path` returns. Everything else is anchored to
+        # its absolute spelling, taken now: a caller that changes directory afterwards
+        # still reaches this store's sidecars, and a printed ``--db`` names this file.
+        # No symlink is resolved, so a store opened through ``alias.db`` keeps the
+        # ``alias.*`` sidecars it has always had.
+        given = sqlite_path(path)
+        self._given_path = Path(given)
+        self._path = self._given_path if given == ":memory:" else Path(_absolute_path(given))
         # KL-19: the require-baton consolidate policy a store gets when THIS open
         # creates it, written in the transaction that creates the schema, so no
         # moment exists in which the new store is open to any session (rc1 L3
@@ -11135,8 +11147,8 @@ class Store:
 
     @property
     def path(self) -> Path:
-        """Path to the SQLite database."""
-        return self._path
+        """Path to the SQLite database, as it was given."""
+        return self._given_path
 
     @property
     def project_name(self) -> str:

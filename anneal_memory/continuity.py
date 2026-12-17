@@ -107,20 +107,25 @@ def _claim_recipe(store: Store, session_id: str | None, episode_count: int) -> s
         take = " --take" if holder is not None and holder != session_id else ""
     except (OSError, json.JSONDecodeError):
         take = " --take"
-    db = _db_arg(store)
     waiting = (
         f"{episode_count} episode(s) since the last wrap are waiting to be consolidated. "
         "Show your human this; do not run it yourself: "
     )
+    if str(store._path) == ":memory:":
+        return waiting + (
+            "to let a session consolidate, the operator calls "
+            + _baton_claim_how(store, "NAME" if session_id is None else session_id, take)
+            + (" and gives the wrap that session id" if session_id is None else "")
+        )
     if session_id is None:
         return waiting + (
             "to consolidate, the operator gives the wrap a session id (CLI: --session-id "
             "NAME; MCP: start the server with --session-id NAME) and claims the baton for "
-            f"it once: anneal-memory --db {db} baton claim NAME{take}"
+            f"it once: {_baton_claim_how(store, 'NAME', take)}"
         )
     return waiting + (
         "to let this session consolidate, the operator runs: "
-        f"anneal-memory --db {db} baton claim {_shell_arg(session_id)}{take}"
+        + _baton_claim_how(store, _shell_arg(session_id), take)
     )
 
 
@@ -724,11 +729,20 @@ def _warn_after_commit(message: str) -> None:
 
 
 def _db_arg(store: Store) -> str:
-    """The store's path for a printed ``--db``: absolute (as ``wrap-status`` prints it),
-    so a command run from another directory still names this store, not a relative
-    ``memory.db`` there."""
-    path = store.path
-    return _shell_arg(str(path if str(path) == ":memory:" else path.resolve()))
+    """The store's path for a printed ``--db``: the absolute spelling the store took when
+    it opened, so a command run from another directory, or after the caller changed
+    directory, still names this store. No symlink is resolved: the command opens the
+    store by the name its sidecars (the baton among them) are found by."""
+    return _shell_arg(str(store._path))
+
+
+def _baton_claim_how(store: Store, name: str, take: str) -> str:
+    """The operator's claim of the baton for ``name``: the command line, or for an
+    in-memory store, which no command can open, the library call."""
+    if str(store._path) == ":memory:":
+        return (f"the library's `sessions.claim_baton(store.continuity_path, {name!r}"
+                f"{', take=True' if take else ''})` on this store")
+    return f"anneal-memory --db {_db_arg(store)} baton claim {name}{take}"
 
 
 def _wrap_cancel_command(store: Store, token: str, prepare_id: str) -> str:

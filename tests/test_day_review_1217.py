@@ -1,4 +1,5 @@
-"""Day review 1217: each test is a failure reproduced on fa1ac08, the reviewed commit."""
+"""Day review 1217: each test is a failure reproduced on fa1ac08, the reviewed commit, or on
+the commit its comment names."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from anneal_memory import Store, prepare_wrap, sessions, validated_save_continui
 from anneal_memory.continuity import _baton_claim_how, _session_id_flag
 from anneal_memory.retrieval import search_episodes
 from anneal_memory.server import Server
+from anneal_memory.store import _usual_temp_dirs
 
 
 @pytest.mark.skipif(sys.platform == "win32",
@@ -52,6 +54,8 @@ def test_an_in_memory_store_never_puts_its_side_files_in_the_current_directory(
 
 
 def _no_temporary_directory_named(monkeypatch):
+    if not any(os.path.isdir(d) and os.access(d, os.W_OK) for d in _usual_temp_dirs()):
+        pytest.skip("no usual temporary directory is writable here")
     for name in ("TMPDIR", "TEMP", "TMP"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(tempfile, "tempdir", None)  # tempfile looks again
@@ -59,7 +63,8 @@ def _no_temporary_directory_named(monkeypatch):
 
 def test_an_in_memory_store_opened_from_the_system_temporary_directory_has_side_files(
         monkeypatch):
-    # cwd /tmp with TMPDIR unset was taken for tempfile's fallback to the current directory.
+    # On feae810, cwd /tmp with TMPDIR unset was taken for tempfile's fallback to the
+    # current directory.
     _no_temporary_directory_named(monkeypatch)
     usual = tempfile.gettempdir()
     monkeypatch.chdir(usual)
@@ -74,6 +79,7 @@ def test_an_in_memory_store_opened_from_the_system_temporary_directory_has_side_
                     reason="Windows does not remove a process's current directory")
 def test_an_in_memory_store_opened_from_a_removed_directory_has_side_files(
         tmp_path, monkeypatch):
+    # On feae810 the guard read the current directory first, and that failed.
     _no_temporary_directory_named(monkeypatch)
     gone = tmp_path / "gone"
     gone.mkdir()
@@ -81,6 +87,30 @@ def test_an_in_memory_store_opened_from_a_removed_directory_has_side_files(
     gone.rmdir()
     with Store(":memory:") as store:
         assert store.continuity_path.parent.is_dir()
+
+
+def test_a_named_temporary_directory_that_is_not_there_does_not_allow_the_current_one(
+        tmp_path, monkeypatch):
+    # On feae810 a TMPDIR left naming a missing directory let the fallback through.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "missing"))
+    for name in ("TEMP", "TMP"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    with Store(":memory:", audit=False) as store:
+        assert Path(os.devnull) in store.continuity_path.parents
+    assert os.listdir(tmp_path) == []
+
+
+def test_a_temporary_directory_the_program_sets_is_used_beside_a_named_one(
+        tmp_path, monkeypatch):
+    named = tmp_path / "named"
+    named.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TMPDIR", str(named))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    with Store(":memory:") as store:
+        assert store.continuity_path.parent.parent == tmp_path.resolve()
 
 
 def test_a_temporary_directory_the_operator_names_is_used_even_when_it_is_the_current_one(

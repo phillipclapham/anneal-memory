@@ -3336,8 +3336,10 @@ def _private_sidecar_base(owner: object) -> tuple[Path, Callable[[], object] | N
         base = tempfile.gettempdir()
         # Past its usual places tempfile falls back to the current directory; that is
         # not private, so it counts as none. A usual place that is also the current
-        # directory is no fallback, nor is anything where TMPDIR (TEMP, TMP) is set.
-        if (not any(os.environ.get(v) for v in ("TMPDIR", "TEMP", "TMP"))
+        # directory is no fallback, nor is anything where TMPDIR (TEMP, TMP) names a
+        # directory that can be written: tempfile had that one to use.
+        named = [os.environ.get(v) or "" for v in ("TMPDIR", "TEMP", "TMP")]
+        if (not any(os.path.isdir(d) and os.access(d, os.W_OK) for d in named)
                 and os.path.realpath(base) not in map(os.path.realpath, _usual_temp_dirs())
                 and os.path.realpath(base) == os.path.realpath(os.getcwd())):
             raise FileNotFoundError(base)

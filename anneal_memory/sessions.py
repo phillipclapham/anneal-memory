@@ -264,7 +264,8 @@ def _session_file(continuity_path: PathLike, session_id: str) -> Path:
 
 
 def _atomic_write_json(
-    path: Path, payload: dict[str, object], *, exclusive: bool = False
+    path: Path, payload: dict[str, object], *, exclusive: bool = False,
+    make_parent: bool = True,
 ) -> None:
     """Create-or-replace ``path`` with ``payload`` atomically (tmp in the same dir → fsync →
     ``os.replace``), so a concurrent reader never sees a half-written file and a crash leaves
@@ -276,7 +277,10 @@ def _atomic_write_json(
     filesystem without them ``os.link`` raises and the write fails closed, never falling back
     to an overwrite (an O_EXCL fallback was tried and withdrawn in L3, rounds 2-4: every
     version of its cleanup could delete a racer's baton or leave a wedged one)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if make_parent:
+        # Only the file's own folder (``<memory>.sessions``): a store's directory that is
+        # gone (an in-memory store's, after it closed) is not made again.
+        path.parent.mkdir(exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix="." + path.name + ".")
     try:
         fh = os.fdopen(fd, "w", encoding="utf-8")  # transfers fd ownership to fh
@@ -498,7 +502,6 @@ def _baton_lock(continuity_path: PathLike) -> Iterator[bool]:
         return
     cp = _anchor(continuity_path)
     lock_path = cp.with_name(cp.name + _BATON_LOCK_SUFFIX)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
@@ -573,13 +576,15 @@ def claim_baton(
     # A baton beside no store is read by nobody: the claim an in-memory store printed,
     # run after that store closed and its private folder went, would otherwise make the
     # folder again and report success.
-    if not path.parent.is_dir():
+    try:
+        os.stat(path.parent)
+    except FileNotFoundError:
         raise FileNotFoundError(
             errno.ENOENT,
             "claim_baton: the memory file's directory does not exist, so no store is there "
             "to claim the baton for (an in-memory store's folder is removed when it closes; "
             "a new one prints its own claim)",
-            str(path.parent))
+            str(path.parent)) from None
     with _baton_lock(continuity_path) as locked:
         for _attempt in range(3):
             try:
@@ -605,7 +610,8 @@ def claim_baton(
             try:
                 # An unheld baton without the lock: create-only, so a racing claimer loses
                 # loudly instead of being silently overwritten.
-                _atomic_write_json(path, payload, exclusive=not (locked or take))
+                _atomic_write_json(path, payload, exclusive=not (locked or take),
+                                   make_parent=False)
             except FileExistsError:
                 continue  # someone claimed it since our read: decide again against theirs
             return BatonClaim(

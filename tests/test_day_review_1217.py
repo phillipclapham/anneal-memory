@@ -127,3 +127,36 @@ def test_the_claim_an_in_memory_server_printed_refuses_once_its_store_is_gone():
     with pytest.raises(FileNotFoundError):
         sessions.claim_baton(path, "desk")
     assert not folder.exists()
+
+
+def test_no_baton_lock_or_write_makes_a_gone_stores_directory(tmp_path):
+    # Codex on 1ca0f0f: a store closed between the claim's check and its lock or write
+    # had its directory made again by either.
+    from anneal_memory.sessions import _atomic_write_json, _baton_lock
+    gone = tmp_path / "gone"
+    with pytest.raises(FileNotFoundError):
+        with _baton_lock(gone / "memory.continuity.md"):
+            pass
+    with pytest.raises(FileNotFoundError):
+        _atomic_write_json(gone / "memory.continuity.md.baton", {"session_id": "x"},
+                           make_parent=False)
+    assert not gone.exists()
+
+
+def test_a_late_heartbeat_does_not_bring_back_a_closed_in_memory_store(tmp_path):
+    with Store(":memory:") as store:
+        continuity = store.continuity_path
+    try:
+        sessions.heartbeat(continuity, "worker")
+    except OSError:
+        pass
+    assert not continuity.parent.exists()
+    with pytest.raises(FileNotFoundError):
+        sessions.claim_baton(continuity, "desk")
+    assert not continuity.parent.exists()
+
+
+def test_a_claim_under_a_file_keeps_its_own_error(tmp_path):
+    (tmp_path / "f").write_text("")
+    with pytest.raises(NotADirectoryError):
+        sessions.claim_baton(tmp_path / "f" / "memory.continuity.md", "desk")

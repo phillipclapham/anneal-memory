@@ -3281,6 +3281,17 @@ def _anchored_path(target: str) -> str:
     its path is not followed."""
     full = _absolute_path(target)
     head, name = os.path.split(full)
+    # A component that exists and is no directory (``notes.txt/../memory.db``) is kept as
+    # given, so the open fails as it would have: ``realpath`` would collapse the ``..``
+    # past it by text and open whatever store lies beyond.
+    probe = head
+    while not os.path.lexists(probe):
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            break
+        probe = parent
+    if os.path.lexists(probe) and not os.path.isdir(probe):
+        return full
     try:
         return os.path.join(os.path.realpath(head), name)
     except OSError:
@@ -3312,7 +3323,13 @@ def _private_sidecar_base(owner: object) -> tuple[Path, Callable[[], object] | N
     call can create: the store records and recalls, and a write of a side file fails
     rather than leave it in a place other users can read."""
     try:
-        made = tempfile.mkdtemp(prefix="anneal-memory-")
+        base = tempfile.gettempdir()
+        # Past its usual places tempfile falls back to the current directory; that is
+        # not private, so it counts as none unless TMPDIR (TEMP, TMP) names it.
+        if (not any(os.environ.get(v) for v in ("TMPDIR", "TEMP", "TMP"))
+                and os.path.realpath(base) == os.path.realpath(os.getcwd())):
+            raise FileNotFoundError(base)
+        made = tempfile.mkdtemp(prefix="anneal-memory-", dir=base)
     except OSError:
         return Path(os.devnull) / "no-temporary-directory" / "memory.db", None
     try:

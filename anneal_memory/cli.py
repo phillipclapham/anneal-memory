@@ -85,6 +85,7 @@ def _audit_file_names(audit_dir: Path, stem: str) -> frozenset[str] | None:
         return None
 from .continuity import (
     _db_arg,
+    _session_id_flag,
     _shell_arg,
     format_wrap_package_text,
     lease_refusal_text,
@@ -1586,8 +1587,8 @@ def cmd_wrap_status(args: argparse.Namespace) -> None:
         gated_by = status.gated_session
         if gated_by is not None:
             print(f"  prepared under the consolidate gate by session {gated_by!r}: only that")
-            print("  session can complete it (save-continuity --session-id "
-                  f"{_shell_arg(gated_by)})")
+            print("  session can complete it (save-continuity"
+                  f"{_session_id_flag(gated_by)})")
         bound = status.bound_token == snapshot["token"]
         if bound:
             print("  opened with a token its preparer holds: a cancel without that token")
@@ -1608,7 +1609,7 @@ def cmd_wrap_status(args: argparse.Namespace) -> None:
             # With the prepare id when the wrap has one, so the command refuses a wrap
             # prepared again under the same token.
             by_id = f" --prepare-id {pid}" if pid is not None else ""
-            own = f" --session-id {_shell_arg(gated_by)}" if gated_by is not None else ""
+            own = _session_id_flag(gated_by) if gated_by is not None else ""
             print(f"  complete: anneal-memory --db {db_arg} save-continuity "
                   f"--wrap-token {token}{by_id}{own} <file>")
             if pid is not None:

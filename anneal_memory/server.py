@@ -1580,13 +1580,14 @@ class Server:
                 else "no session holds the baton" if holder is None
                 else "another session holds the baton")
         take = " --take" if (not readable or holder is not None) else ""
-        if self._store._in_memory:
+        if self._store._in_memory and not self._session_id:
+            how = ("a server needs a session id from its start (--session-id NAME), and "
+                   "this one has none, so what it holds now cannot be consolidated: its "
+                   "memory is in memory only and ends with it, and a restart begins empty. "
+                   "A server started with a session id names the claim for its own store")
+        elif self._store._in_memory:
             how = "the operator calls " + _baton_claim_how(
-                self._store, self._session_id or "NAME", take)
-            if not self._session_id:
-                how = ("a server needs a session id from its start (--session-id NAME), and "
-                       "this one has none; its memory is in memory only and ends with it, "
-                       f"so a restart begins empty. Once a server has one, {how}")
+                self._store, self._session_id, take)
         elif self._session_id:
             how = ("the operator runs: "
                    + _baton_claim_how(self._store, _shell_arg(self._session_id), take))

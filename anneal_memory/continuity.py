@@ -757,7 +757,16 @@ def _baton_claim_how(store: Store, name: str, take: str) -> str:
     if store._in_memory:
         return (f"the library's `sessions.claim_baton({str(store.continuity_path)!r}, {name!r}"
                 f"{', take=True' if take else ''})` while this store is open")
+    if name.lstrip("'\"").startswith("-"):
+        return f"anneal-memory --db {_db_arg(store)} baton claim{take} -- {name}"
     return f"anneal-memory --db {_db_arg(store)} baton claim {name}{take}"
+
+
+def _session_id_flag(session_id: str) -> str:
+    """`` --session-id ID`` as a command line takes it: joined by ``=`` when the id
+    starts with a dash, which the parser would otherwise read as an option."""
+    joint = "=" if session_id.startswith("-") else " "
+    return f" --session-id{joint}{_shell_arg(session_id)}"
 
 
 def _wrap_cancel_command(store: Store, token: str, prepare_id: str) -> str:
@@ -1160,6 +1169,11 @@ def validated_save_continuity(
                 # A store that requires the baton fails closed; any other save goes on
                 # unlocked, as it does where the platform has no flock.
                 if store.consolidate_requires_baton():
+                    if idempotency_key is not None:
+                        replayed, stored = store._idempotency_replay(
+                            idempotency_key, idem_hash, "save_continuity")
+                        if replayed:
+                            return _save_replay(store, stored)
                     raise SaveAuthorityError(
                         f"Session {session_id!r} cannot be confirmed as the consolidate baton "
                         f"holder (the baton lock could not be taken: {exc}), so it may not "
@@ -1232,7 +1246,7 @@ def validated_save_continuity(
                     f"{_db_arg(store)} wrap-cancel --wrap-token {_shell_arg(wrap_token)}" + (
                         f" --prepare-id {open_prepare_id}" if open_prepare_id is not None else ""
                     ) + (
-                        f" --session-id {_shell_arg(gated_by)}" if gated_by is not None else ""
+                        _session_id_flag(gated_by) if gated_by is not None else ""
                     ) + "`; MCP: wrap_cancel with that wrap_token" + (
                         f" and prepare_id {open_prepare_id}" if open_prepare_id is not None
                         else "; this wrap was prepared by a version before 4.2 and has no "

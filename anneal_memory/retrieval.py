@@ -136,7 +136,15 @@ def _query_keywords(
     for found in _QUERY_TOKEN_RE.finditer(query):
         raw = found.group()
         tok = raw.lower()
-        if tok in _STOPWORDS or tok in out:
+        if tok in out:
+            # The same word spelled distinctively (``sql`` then ``SQL``) is no longer a
+            # whole word only: SQL matches inside PostgreSQL.
+            if words is not None and tok in words and len(tok) < MIN_KEYWORD_LEN and (
+                    (raw.isalpha() and raw.isupper())
+                    or any(c.isdigit() or c in "_-" for c in raw)):
+                words.discard(tok)
+            continue
+        if tok in _STOPWORDS:
             continue
         if tok.endswith("n") and _CONTRACTION_TAIL_RE.match(query, found.end()):
             continue

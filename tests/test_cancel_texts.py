@@ -548,6 +548,8 @@ def test_an_in_memory_store_prints_the_librarys_claim_not_a_command(tmp_path, mo
         store.close()
     for text in texts:
         assert "--db" not in text and "anneal-memory " not in text, text
+    # A server with no session id names no claim: its store ends with it.
+    for text in texts[:3]:
         assert f"sessions.claim_baton({path!r}, " in text, text
 
 

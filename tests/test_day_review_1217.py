@@ -1,0 +1,114 @@
+"""Day review 1217: each test is a failure reproduced on fa1ac08, the reviewed commit."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from anneal_memory import Store, prepare_wrap, sessions, validated_save_continuity
+from anneal_memory.continuity import _baton_claim_how, _session_id_flag
+from anneal_memory.retrieval import search_episodes
+from anneal_memory.server import Server
+
+
+def test_a_path_through_a_file_does_not_open_the_store_beyond_it(tmp_path):
+    # notes.txt/../memory.db was collapsed by realpath into tmp_path/memory.db, an
+    # existing store, where the open had failed before.
+    with Store(tmp_path / "memory.db") as other:
+        other.record("the other store's episode", "observation")
+    (tmp_path / "notes.txt").write_text("not a directory")
+    with pytest.raises(Exception):
+        with Store(str(tmp_path / "notes.txt" / ".." / "memory.db")) as wrong:
+            wrong.record("written to the wrong store", "observation")
+    with Store(tmp_path / "memory.db") as other:
+        assert [e.content for e in other.episodes_since_wrap()] == ["the other store's episode"]
+
+
+def test_a_missing_directory_is_still_made_through_a_directory_link(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "current").symlink_to("a")
+    with Store(tmp_path / "current" / "new" / "memory.db") as store:
+        assert store._path == tmp_path.resolve() / "a" / "new" / "memory.db"
+
+
+def test_an_in_memory_store_never_puts_its_side_files_in_the_current_directory(
+        tmp_path, monkeypatch):
+    # With no usual temporary directory, tempfile falls back to the current one.
+    monkeypatch.chdir(tmp_path)
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    with Store(":memory:") as store:
+        store.record("kept in memory", "observation")
+        assert Path(os.devnull) in store.continuity_path.parents
+    assert os.listdir(tmp_path) == []
+
+
+def test_a_temporary_directory_the_operator_names_is_used_even_when_it_is_the_current_one(
+        tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    with Store(":memory:") as store:
+        assert store.continuity_path.parent.parent == tmp_path.resolve()
+
+
+def test_a_keyed_retry_is_replayed_when_the_baton_lock_fails_after_its_first_call_committed(
+        tmp_path, monkeypatch):
+    import anneal_memory.continuity as continuity
+    with Store(tmp_path / "m.db", project_name="T",
+               consolidate_requires_baton_on_create=True) as store:
+        store.record("a note", "observation", timestamp="2026-03-01T12:00:00.000000Z")
+        sessions.claim_baton(store.continuity_path, "a")
+        first = prepare_wrap(store, tz="UTC", session_id="a")
+        kw = dict(wrap_token=first["wrap_token"], prepare_id=first["prepare_id"],
+                  idempotency_key="s", session_id="a")
+        real = continuity._check_save_authority
+
+        def no_lock(path):
+            raise OSError(24, "Too many open files")
+
+        def raced(*a):
+            monkeypatch.setattr(continuity, "_check_save_authority", real)
+            with Store(tmp_path / "m.db", project_name="T") as other:
+                validated_save_continuity(other, "memory", **kw)
+            monkeypatch.setattr(sessions, "_baton_lock", no_lock)
+            return real(*a)
+
+        monkeypatch.setattr(continuity, "_check_save_authority", raced)
+        assert validated_save_continuity(store, "memory", **kw)["replayed"] is True
+        assert len(store.get_wrap_history()) == 1
+
+
+def test_a_sessionless_in_memory_server_names_no_claim_a_restart_would_lose():
+    with Store(":memory:", consolidate_requires_baton_on_create=True) as store:
+        store.record("one thing", "observation")
+        line = Server(store)._baton_status_line(1)
+        assert "claim_baton" not in line
+        assert str(store.continuity_path) not in line
+        assert "a restart begins empty" in line
+
+
+def test_a_session_id_that_starts_with_a_dash_prints_as_a_value(tmp_path):
+    import shlex
+    from anneal_memory.cli import build_parser
+    with Store(tmp_path / "m.db") as store:
+        claim = _baton_claim_how(store, "-desk", " --take")
+    argv = shlex.split(claim)[1:]
+    args = build_parser().parse_args(argv)
+    assert args.name == "-desk" and args.take
+    flag = shlex.split(_session_id_flag("-desk"))
+    args = build_parser().parse_args(
+        ["--db", "m.db", "save-continuity", *flag, "--wrap-token", "ab" * 16, "f.md"])
+    assert args.session_id == "-desk"
+    assert _session_id_flag("desk") == " --session-id desk"
+
+
+def test_a_word_repeated_in_capitals_keeps_matching_inside_longer_words(tmp_path):
+    with Store(tmp_path / "m.db") as store:
+        store.record("We moved to PostgreSQL last spring", "observation")
+        for query in ("SQL sql", "sql SQL"):
+            assert search_episodes(store, query), query

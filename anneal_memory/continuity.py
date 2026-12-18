@@ -102,6 +102,10 @@ def _claim_recipe(store: Store, session_id: str | None, episode_count: int) -> s
     refused (held by another session, or unreadable)."""
     if episode_count == 0:
         return "Nothing is waiting to be consolidated yet."
+    nowhere = _no_baton_place(store)
+    if nowhere is not None:
+        return (f"{episode_count} episode(s) since the last wrap are waiting to be "
+                f"consolidated, but {nowhere}.")
     try:
         holder = sessions.baton_holder(store.continuity_path)
         take = " --take" if holder is not None and holder != session_id else ""
@@ -748,6 +752,18 @@ def _wrap_status_how(store: Store) -> str:
     if store._in_memory:
         return "the library's `store.wrap_status_snapshot()`"
     return f"`anneal-memory --db {_db_arg(store)} wrap-status`"
+
+
+def _no_baton_place(store: Store) -> str | None:
+    """For an in-memory store that opened with no temporary directory for its side files,
+    why no session can consolidate it; ``None`` for any other store. Its baton would be
+    a file below ``os.devnull``, which no claim can make, so no claim is printed."""
+    if not store._no_side_dir:
+        return None
+    return ("no session can consolidate it: this in-memory store opened with no "
+            "temporary directory for its side files, so it has no baton to claim, and "
+            "what it holds ends with it (a store opened where a temporary directory is "
+            "writable, see TMPDIR, can be consolidated)")
 
 
 def _baton_claim_how(store: Store, name: str, take: str) -> str:

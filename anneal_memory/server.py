@@ -30,6 +30,7 @@ from .staleness import find_stale, format_report as format_stale_report
 from .continuity import (
     _baton_claim_how,
     _db_arg,
+    _no_baton_place,
     _wrap_status_how,
     _shell_arg,
     format_wrap_package_text,
@@ -1564,6 +1565,10 @@ class Server:
         """KL-19's cadence signal: on a baton-protected store, whether THIS server may
         consolidate, and if not, the operator's one command (said to the agent, for
         its human: the server exposes no tool that claims the baton)."""
+        nowhere = _no_baton_place(self._store)
+        if nowhere is not None:
+            return (f"Baton-protected store: {episodes_since_wrap} episode(s) since the "
+                    f"last wrap; prepare_wrap from this server downgrades, and {nowhere}")
         try:
             holder = sessions.baton_holder(self._store.continuity_path)
             readable = True

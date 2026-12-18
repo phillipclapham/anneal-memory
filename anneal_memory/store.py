@@ -3505,6 +3505,9 @@ class Store:
             self._sidecar_base, self._remove_sidecars = _private_sidecar_base(self)
         else:
             self._path = self._sidecar_base = Path(_anchored_path(given))
+        # An in-memory store that got no private directory has its side files below
+        # os.devnull: nothing is there to read, and no baton can be claimed for it.
+        self._no_side_dir: bool = self._in_memory and self._remove_sidecars is None
         # KL-19: the require-baton consolidate policy a store gets when THIS open
         # creates it, written in the transaction that creates the schema, so no
         # moment exists in which the new store is open to any session (rc1 L3
@@ -11123,6 +11126,9 @@ class Store:
         except UnicodeDecodeError:
             return defaults
         except OSError as exc:
+            if self._no_side_dir:
+                # No private directory: no meta file can exist, newer or not.
+                return defaults
             # Present but unreadable (permissions, I/O error): not "absent". Reading
             # it as the defaults would let the wrap's save rename over a file this
             # process could not see (counters reset; a newer meta's fields lost).

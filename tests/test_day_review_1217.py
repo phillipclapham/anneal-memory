@@ -16,8 +16,8 @@ from anneal_memory.server import Server
 
 
 @pytest.mark.skipif(sys.platform == "win32",
-                    reason="Windows collapses .. by text for every program: notes.txt\\..\\memory.db "
-                    "is memory.db there")
+                    reason="a plain Win32 path collapses .. by text (abspath, CreateFile): "
+                    "notes.txt\\..\\memory.db is memory.db there")
 def test_a_path_through_a_file_does_not_open_the_store_beyond_it(tmp_path):
     # notes.txt/../memory.db was collapsed by realpath into tmp_path/memory.db, an
     # existing store, where the open had failed before.

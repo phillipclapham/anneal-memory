@@ -3310,6 +3310,16 @@ def _is_in_memory(path: str | Path) -> bool:
     return str(Path(path)) == ":memory:"
 
 
+def _usual_temp_dirs() -> list[str]:
+    """Where :mod:`tempfile` looks, in its documented order, when no environment variable
+    names a directory and before it falls back to the current one."""
+    if os.name == "nt":
+        return [os.path.expanduser(r"~\AppData\Local\Temp"),
+                os.path.expandvars(r"%SYSTEMROOT%\Temp"),
+                r"c:\temp", r"c:\tmp", r"\temp", r"\tmp"]
+    return ["/tmp", "/var/tmp", "/usr/tmp"]
+
+
 def _private_sidecar_base(owner: object) -> tuple[Path, Callable[[], object] | None]:
     """A path for an in-memory store's side files, in a directory of its own, and the
     call that removes that directory.
@@ -3325,8 +3335,10 @@ def _private_sidecar_base(owner: object) -> tuple[Path, Callable[[], object] | N
     try:
         base = tempfile.gettempdir()
         # Past its usual places tempfile falls back to the current directory; that is
-        # not private, so it counts as none unless TMPDIR (TEMP, TMP) names it.
+        # not private, so it counts as none. A usual place that is also the current
+        # directory is no fallback, nor is anything where TMPDIR (TEMP, TMP) is set.
         if (not any(os.environ.get(v) for v in ("TMPDIR", "TEMP", "TMP"))
+                and os.path.realpath(base) not in map(os.path.realpath, _usual_temp_dirs())
                 and os.path.realpath(base) == os.path.realpath(os.getcwd())):
             raise FileNotFoundError(base)
         made = tempfile.mkdtemp(prefix="anneal-memory-", dir=base)

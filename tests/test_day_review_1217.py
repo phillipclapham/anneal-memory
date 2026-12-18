@@ -51,6 +51,38 @@ def test_an_in_memory_store_never_puts_its_side_files_in_the_current_directory(
     assert os.listdir(tmp_path) == []
 
 
+def _no_temporary_directory_named(monkeypatch):
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(tempfile, "tempdir", None)  # tempfile looks again
+
+
+def test_an_in_memory_store_opened_from_the_system_temporary_directory_has_side_files(
+        monkeypatch):
+    # cwd /tmp with TMPDIR unset was taken for tempfile's fallback to the current directory.
+    _no_temporary_directory_named(monkeypatch)
+    usual = tempfile.gettempdir()
+    monkeypatch.chdir(usual)
+    with Store(":memory:") as store:
+        private = store.continuity_path.parent
+        assert private.parent == Path(usual).resolve() and private.is_dir()
+        sessions.claim_baton(store.continuity_path, "a")
+    assert not private.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="Windows does not remove a process's current directory")
+def test_an_in_memory_store_opened_from_a_removed_directory_has_side_files(
+        tmp_path, monkeypatch):
+    _no_temporary_directory_named(monkeypatch)
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    with Store(":memory:") as store:
+        assert store.continuity_path.parent.is_dir()
+
+
 def test_a_temporary_directory_the_operator_names_is_used_even_when_it_is_the_current_one(
         tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)

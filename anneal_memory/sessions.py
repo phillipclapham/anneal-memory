@@ -570,6 +570,16 @@ def claim_baton(
     if not isinstance(take, bool):  # take="false" is truthy: never infer an authority transfer
         raise TypeError(f"claim_baton: take must be a bool, got {type(take).__name__}")
     path = _baton_path(continuity_path)
+    # A baton beside no store is read by nobody: the claim an in-memory store printed,
+    # run after that store closed and its private folder went, would otherwise make the
+    # folder again and report success.
+    if not path.parent.is_dir():
+        raise FileNotFoundError(
+            errno.ENOENT,
+            "claim_baton: the memory file's directory does not exist, so no store is there "
+            "to claim the baton for (an in-memory store's folder is removed when it closes; "
+            "a new one prints its own claim)",
+            str(path.parent))
     with _baton_lock(continuity_path) as locked:
         for _attempt in range(3):
             try:

@@ -112,3 +112,18 @@ def test_a_word_repeated_in_capitals_keeps_matching_inside_longer_words(tmp_path
         store.record("We moved to PostgreSQL last spring", "observation")
         for query in ("SQL sql", "sql SQL"):
             assert search_episodes(store, query), query
+
+
+def test_the_claim_an_in_memory_server_printed_refuses_once_its_store_is_gone():
+    # Worker, ran it: run after the store closed, the printed claim made the deleted
+    # folder again, wrote a baton nobody reads, and returned as a success.
+    import re
+    with Store(":memory:", consolidate_requires_baton_on_create=True) as store:
+        store.record("one thing", "observation")
+        line = Server(store, session_id="desk")._baton_status_line(1)
+        folder = store.continuity_path.parent
+    [path] = re.findall(r"sessions\.claim_baton\('([^']+)'", line)
+    assert not folder.exists()
+    with pytest.raises(FileNotFoundError):
+        sessions.claim_baton(path, "desk")
+    assert not folder.exists()

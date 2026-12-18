@@ -1585,7 +1585,7 @@ class Server:
                    "this one has none, so what it holds now cannot be consolidated: its "
                    "memory is in memory only and ends with it, and a restart begins empty. "
                    "A server started with a session id names the claim for its own store")
-        elif self._store._in_memory:
+        elif self._store._in_memory and self._session_id:
             how = "the operator calls " + _baton_claim_how(
                 self._store, self._session_id, take)
         elif self._session_id:

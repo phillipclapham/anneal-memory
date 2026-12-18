@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -14,6 +15,9 @@ from anneal_memory.retrieval import search_episodes
 from anneal_memory.server import Server
 
 
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="Windows collapses .. by text for every program: notes.txt\\..\\memory.db "
+                    "is memory.db there")
 def test_a_path_through_a_file_does_not_open_the_store_beyond_it(tmp_path):
     # notes.txt/../memory.db was collapsed by realpath into tmp_path/memory.db, an
     # existing store, where the open had failed before.
@@ -134,9 +138,10 @@ def test_no_baton_lock_or_write_makes_a_gone_stores_directory(tmp_path):
     # had its directory made again by either.
     from anneal_memory.sessions import _atomic_write_json, _baton_lock
     gone = tmp_path / "gone"
-    with pytest.raises(FileNotFoundError):
-        with _baton_lock(gone / "memory.continuity.md"):
-            pass
+    if sys.platform != "win32":  # no fcntl on Windows: the lock is a no-op and opens nothing
+        with pytest.raises(FileNotFoundError):
+            with _baton_lock(gone / "memory.continuity.md"):
+                pass
     with pytest.raises(FileNotFoundError):
         _atomic_write_json(gone / "memory.continuity.md.baton", {"session_id": "x"},
                            make_parent=False)
@@ -157,6 +162,10 @@ def test_a_late_heartbeat_does_not_bring_back_a_closed_in_memory_store(tmp_path)
 
 
 def test_a_claim_under_a_file_keeps_its_own_error(tmp_path):
+    # Windows reports a path under a file as not found: the error is still the OS's own,
+    # not the claim's "no store is there".
     (tmp_path / "f").write_text("")
-    with pytest.raises(NotADirectoryError):
+    expected = FileNotFoundError if sys.platform == "win32" else NotADirectoryError
+    with pytest.raises(expected) as raised:
         sessions.claim_baton(tmp_path / "f" / "memory.continuity.md", "desk")
+    assert "no store is there" not in str(raised.value)

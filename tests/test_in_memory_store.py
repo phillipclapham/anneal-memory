@@ -141,24 +141,53 @@ def test_an_in_memory_store_opens_with_no_temporary_directory(tmp_path, monkeypa
         assert not store.continuity_path.parent.exists()
 
 
-def test_a_store_with_no_temporary_directory_says_no_baton_can_be_claimed(monkeypatch):
-    """With no private directory there is no place for a baton: the downgrade and the
-    MCP status say so, rather than raise on the meta or name a claim that cannot work."""
+@pytest.fixture
+def no_temporary_directory(monkeypatch):
     from anneal_memory import store as store_mod
 
     def none_usable(**kw):
         raise FileNotFoundError(2, "No usable temporary directory found")
 
     monkeypatch.setattr(store_mod.tempfile, "mkdtemp", none_usable)
+
+
+@pytest.mark.parametrize("session_id", ["desk", None])
+@pytest.mark.parametrize("episodes", [0, 1])
+def test_a_store_with_no_temporary_directory_says_no_baton_can_be_claimed(
+        no_temporary_directory, episodes, session_id):
+    """With no private directory there is no place for a baton: the downgrade and the
+    MCP status say so, rather than raise on the meta or name a claim that cannot work.
+    Where no session id was given, they say a new store needs one as well."""
     with Store(":memory:", audit=False, consolidate_requires_baton_on_create=True) as store:
+        for _ in range(episodes):
+            store.record("one thing", "observation")
+        prep = prepare_wrap(store, session_id=session_id)
+        assert prep["status"] == "downgraded", prep
+        line = Server(store, session_id=session_id)._baton_status_line(episodes)
+        for text in (prep["message"], line):
+            assert "no session can consolidate" in text, text
+            assert "no temporary directory" in text, text
+            assert ("--session-id NAME" in text) == (session_id is None), text
+            assert "claim_baton" not in text and os.devnull not in text, text
+
+
+@pytest.mark.filterwarnings("ignore:anneal-memory:UserWarning")
+def test_a_store_with_no_temporary_directory_is_wrapped_in_its_database(
+        no_temporary_directory):
+    """Without baton protection, a wrap that names no session needs no side file."""
+    text = ("# m \u2014 Memory (v1)\n\n## State\nx\n\n## Patterns\nnone\n\n"
+            "## Decisions\nnone\n\n## Context\nx\n")
+    with Store(":memory:", audit=False) as store:
+        assert store.load_continuity() is None
         store.record("one thing", "observation")
-        for session_id in ("desk", None):
-            prep = prepare_wrap(store, session_id=session_id)
-            assert prep["status"] == "downgraded", prep
-            line = Server(store, session_id=session_id)._baton_status_line(1)
-            for text in (prep["message"], line):
-                assert "no temporary directory" in text, text
-                assert "claim_baton" not in text and os.devnull not in text, text
+        refused = prepare_wrap(store, session_id="desk")
+        assert "no wrap that names a session can consolidate" in refused["message"]
+        prep = prepare_wrap(store)
+        assert prep["status"] == "ready", prep
+        validated_save_continuity(store, text, wrap_token=prep["wrap_token"])
+        assert store.load_continuity() == text.strip()
+        assert store.status().total_wraps == 1
+        assert store.status().episodes_since_wrap == 0
 
 
 def test_a_directory_that_cannot_be_removed_at_close_is_removed_later(monkeypatch):

@@ -10935,6 +10935,10 @@ class Store:
                 return f.read()
         except FileNotFoundError:
             return None
+        except OSError:
+            if self._no_side_dir:  # no private directory: no continuity file can exist
+                return None
+            raise
 
     def _reconcile_quietly(self) -> None:
         """:meth:`_reconcile_identity_files` for a read path: a failure (a full

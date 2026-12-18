@@ -100,9 +100,10 @@ def _claim_recipe(store: Store, session_id: str | None, episode_count: int) -> s
     command is addressed to the operator: an agent shows it, never runs it. The baton
     is read here so the command carries ``--take`` exactly when a plain claim would be
     refused (held by another session, or unreadable)."""
+    nowhere = _no_baton_place(store, session_id)
     if episode_count == 0:
-        return "Nothing is waiting to be consolidated yet."
-    nowhere = _no_baton_place(store)
+        return ("Nothing is waiting to be consolidated yet"
+                + ("." if nowhere is None else f", and {nowhere}."))
     if nowhere is not None:
         return (f"{episode_count} episode(s) since the last wrap are waiting to be "
                 f"consolidated, but {nowhere}.")
@@ -754,16 +755,22 @@ def _wrap_status_how(store: Store) -> str:
     return f"`anneal-memory --db {_db_arg(store)} wrap-status`"
 
 
-def _no_baton_place(store: Store) -> str | None:
+def _no_baton_place(store: Store, session_id: str | None) -> str | None:
     """For an in-memory store that opened with no temporary directory for its side files,
-    why no session can consolidate it; ``None`` for any other store. Its baton would be
-    a file below ``os.devnull``, which no claim can make, so no claim is printed."""
+    why no session can consolidate it, and what a new one needs; ``None`` for any other
+    store. Its baton would be a file below ``os.devnull``, which no claim can make, so no
+    claim is printed. Without the require-baton policy a wrap that names no session is
+    not gated, so there only a wrap that names one is refused."""
     if not store._no_side_dir:
         return None
-    return ("no session can consolidate it: this in-memory store opened with no "
-            "temporary directory for its side files, so it has no baton to claim, and "
-            "what it holds ends with it (a store opened where a temporary directory is "
-            "writable, see TMPDIR, can be consolidated)")
+    who = "no session" if store.consolidate_requires_baton() else "no wrap that names a session"
+    needs = "a temporary directory it can write (see TMPDIR)"
+    if not session_id:
+        needs += (" and a session id for the wrap (MCP: start the server with "
+                  "--session-id NAME)")
+    return (f"{who} can consolidate this in-memory store: it opened with no temporary "
+            "directory for its side files, so it has no baton to claim. What it holds ends "
+            f"with it; a new store begins empty, and needs {needs}")
 
 
 def _baton_claim_how(store: Store, name: str, take: str) -> str:

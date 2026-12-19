@@ -142,6 +142,49 @@ def test_a_named_temporary_directory_that_takes_no_file_does_not_allow_the_curre
     assert os.listdir(here) == os.listdir(named) == []
 
 
+@pytest.mark.parametrize("fails", ["close", "unlink"])
+def test_a_named_directory_that_fails_the_probe_late_leaves_the_next_one_in_use(
+        tmp_path, monkeypatch, fails):
+    # On 560d09b the probe's own cleanup error escaped, and the store lost its side files
+    # though TEMP was usable. A full disk may be reported only at close.
+    named, good = tmp_path / "named", tmp_path / "good"
+    named.mkdir()
+    good.mkdir()
+    for name, value in (("TMPDIR", named), ("TEMP", good), ("TMP", good)):
+        monkeypatch.setenv(name, str(value))
+    monkeypatch.setattr(tempfile, "tempdir", str(good))
+    real_open, real_close, real_unlink = os.open, os.close, os.unlink
+    probes = set()
+
+    def open_(path, *a, **kw):
+        fd = real_open(path, *a, **kw)
+        if os.path.dirname(os.fspath(path)) == str(named):
+            probes.add(fd)
+        return fd
+
+    def close(fd):
+        real_close(fd)
+        if fd in probes:
+            probes.discard(fd)
+            if fails == "close":
+                raise OSError(28, "No space left on device")
+
+    def unlink(path, *a, **kw):
+        if fails == "unlink" and os.path.dirname(os.fspath(path)) == str(named):
+            raise PermissionError(13, "Permission denied")
+        real_unlink(path, *a, **kw)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "open", open_)
+        m.setattr(os, "close", close)
+        m.setattr(os, "unlink", unlink)
+        store = Store(":memory:", audit=False)
+    with store:
+        assert store.continuity_path.parent.parent == good.resolve()
+    if fails == "close":
+        assert os.listdir(named) == []
+
+
 def test_a_temporary_directory_the_program_sets_is_used_beside_a_named_one(
         tmp_path, monkeypatch):
     # Keeps a behaviour in place: it passes on feae810 as well.

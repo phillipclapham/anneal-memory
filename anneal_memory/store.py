@@ -3327,15 +3327,15 @@ def _takes_a_file(directory: str) -> bool:
     path = os.path.join(directory, f"anneal-memory-{secrets.token_hex(8)}")
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            try:
+                os.write(fd, b"anneal")
+            finally:
+                os.close(fd)  # a full disk may be reported only here
+        finally:
+            os.unlink(path)
     except OSError:
         return False
-    try:
-        os.write(fd, b"anneal")
-    except OSError:
-        return False
-    finally:
-        os.close(fd)
-        os.unlink(path)
     return True
 
 

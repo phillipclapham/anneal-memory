@@ -757,20 +757,25 @@ def _wrap_status_how(store: Store) -> str:
 
 def _no_baton_place(store: Store, session_id: str | None) -> str | None:
     """For an in-memory store that opened with no temporary directory for its side files,
-    why no session can consolidate it, and what a new one needs; ``None`` for any other
+    why no session can consolidate it, and what to do instead; ``None`` for any other
     store. Its baton would be a file below ``os.devnull``, which no claim can make, so no
     claim is printed. Without the require-baton policy a wrap that names no session is
-    not gated, so there only a wrap that names one is refused."""
+    not gated, so there only a wrap that names one is refused, and the text says so;
+    with it, only a new store can be consolidated."""
     if not store._no_side_dir:
         return None
-    who = "no session" if store.consolidate_requires_baton() else "no wrap that names a session"
+    why = ("can consolidate this in-memory store: it opened with no temporary directory "
+           "for its side files, so it has no baton to claim")
+    if not store.consolidate_requires_baton():
+        return (f"no wrap that names a session {why}. A wrap that names none needs no "
+                "baton here: call prepare_wrap without a session_id. Its memory is kept in "
+                "this store's database, and ends when the store closes")
     needs = "a temporary directory it can write (see TMPDIR)"
     if not session_id:
         needs += (" and a session id for the wrap (MCP: start the server with "
                   "--session-id NAME)")
-    return (f"{who} can consolidate this in-memory store: it opened with no temporary "
-            "directory for its side files, so it has no baton to claim. What it holds ends "
-            f"with it; a new store begins empty, and needs {needs}")
+    return (f"no session {why}. What it holds ends with it; a new store begins empty, "
+            f"and needs {needs}")
 
 
 def _baton_claim_how(store: Store, name: str, take: str) -> str:

@@ -182,6 +182,9 @@ def test_a_store_with_no_temporary_directory_is_wrapped_in_its_database(
         store.record("one thing", "observation")
         refused = prepare_wrap(store, session_id="desk")
         assert "no wrap that names a session can consolidate" in refused["message"]
+        # Red on 2526fe8: it named only a new, empty store, not the call made next here.
+        assert "prepare_wrap without a session_id" in refused["message"]
+        assert "begins empty" not in refused["message"], refused["message"]
         prep = prepare_wrap(store)
         assert prep["status"] == "ready", prep
         validated_save_continuity(store, text, wrap_token=prep["wrap_token"])

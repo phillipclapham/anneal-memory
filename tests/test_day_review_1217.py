@@ -89,6 +89,22 @@ def test_an_in_memory_store_opened_from_a_removed_directory_has_side_files(
         assert store.continuity_path.parent.is_dir()
 
 
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="Windows does not remove a process's current directory")
+def test_a_named_temporary_directory_is_used_from_a_removed_directory(tmp_path, monkeypatch):
+    # Keeps a behaviour in place: the named directory is asked before the current one is read.
+    _no_temporary_directory_named(monkeypatch)
+    named, gone = tmp_path / "named", tmp_path / "gone"
+    named.mkdir()
+    gone.mkdir()
+    monkeypatch.setenv("TMPDIR", str(named))
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    with Store(":memory:") as store:
+        assert store.continuity_path.parent.parent == named.resolve()
+    assert os.listdir(named) == []
+
+
 def test_a_named_temporary_directory_that_is_not_there_does_not_allow_the_current_one(
         tmp_path, monkeypatch):
     # On feae810 a TMPDIR left naming a missing directory let the fallback through.
@@ -100,6 +116,30 @@ def test_a_named_temporary_directory_that_is_not_there_does_not_allow_the_curren
     with Store(":memory:", audit=False) as store:
         assert Path(os.devnull) in store.continuity_path.parents
     assert os.listdir(tmp_path) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 0)() == 0,
+                    reason="needs a directory mode that stops this user")
+def test_a_named_temporary_directory_that_takes_no_file_does_not_allow_the_current_one(
+        tmp_path, monkeypatch):
+    # On 2526fe8 os.access called this TMPDIR writable; tempfile, which tries a file
+    # there, had passed it over for the current directory.
+    named, here = tmp_path / "named", tmp_path / "here"
+    named.mkdir()
+    here.mkdir()
+    monkeypatch.chdir(here)
+    _no_temporary_directory_named(monkeypatch)
+    monkeypatch.setenv("TMPDIR", str(named))
+    monkeypatch.setattr(tempfile, "_candidate_tempdir_list", lambda: [str(named), str(here)])
+    named.chmod(0o200)  # writable, but not searchable
+    try:
+        assert os.access(named, os.W_OK)
+        assert tempfile.gettempdir() == str(here)
+        with Store(":memory:", audit=False) as store:
+            assert Path(os.devnull) in store.continuity_path.parents
+    finally:
+        named.chmod(0o700)
+    assert os.listdir(here) == os.listdir(named) == []
 
 
 def test_a_temporary_directory_the_program_sets_is_used_beside_a_named_one(

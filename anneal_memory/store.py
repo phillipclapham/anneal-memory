@@ -3320,6 +3320,25 @@ def _usual_temp_dirs() -> list[str]:
     return ["/tmp", "/var/tmp", "/usr/tmp"]
 
 
+def _takes_a_file(directory: str) -> bool:
+    """Whether a file can be made and written there, which is what :mod:`tempfile` asks
+    of a directory before it takes it. ``os.access`` answers less: it says yes for a
+    directory with no search permission, and for a full disk."""
+    path = os.path.join(directory, f"anneal-memory-{secrets.token_hex(8)}")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except OSError:
+        return False
+    try:
+        os.write(fd, b"anneal")
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+        os.unlink(path)
+    return True
+
+
 def _private_sidecar_base(owner: object) -> tuple[Path, Callable[[], object] | None]:
     """A path for an in-memory store's side files, in a directory of its own, and the
     call that removes that directory.
@@ -3337,10 +3356,10 @@ def _private_sidecar_base(owner: object) -> tuple[Path, Callable[[], object] | N
         # Past its usual places tempfile falls back to the current directory; that is
         # not private, so it counts as none. A usual place that is also the current
         # directory is no fallback, nor is anything where TMPDIR (TEMP, TMP) names a
-        # directory that can be written: tempfile had that one to use.
+        # directory that takes a file: tempfile had that one to use.
         named = [os.environ.get(v) or "" for v in ("TMPDIR", "TEMP", "TMP")]
-        if (not any(os.path.isdir(d) and os.access(d, os.W_OK) for d in named)
-                and os.path.realpath(base) not in map(os.path.realpath, _usual_temp_dirs())
+        if (os.path.realpath(base) not in map(os.path.realpath, _usual_temp_dirs())
+                and not any(d and _takes_a_file(d) for d in named)
                 and os.path.realpath(base) == os.path.realpath(os.getcwd())):
             raise FileNotFoundError(base)
         made = tempfile.mkdtemp(prefix="anneal-memory-", dir=base)

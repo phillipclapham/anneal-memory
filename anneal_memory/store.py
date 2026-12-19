@@ -10749,6 +10749,8 @@ class Store:
         writers that take the continuity lock (every anneal writer does). A
         write that ignores it, such as an editor saving between the read and
         the replace, can be lost; an advisory lock cannot fence it."""
+        if self._no_side_dir:
+            return  # its files would be below os.devnull: the database is the only copy
         if not locked:
             with continuity_lock(self.continuity_path):
                 self._project_identity(locked=True)
@@ -10831,7 +10833,7 @@ class Store:
         tmps whose content is a version (projection debris) are removed; the
         generation-2 orphan scan reports the rest."""
         if (self._read_only or self._defer_commit or self._conn.in_transaction
-                or not self._identity_table_present()):
+                or self._no_side_dir or not self._identity_table_present()):
             return
         if self._latest_identity() is None and not self.continuity_path.exists():
             return  # nothing to adopt or project; take no lock (no lock file either)

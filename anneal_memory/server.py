@@ -1208,7 +1208,12 @@ class Server:
                 is_error=True,
             )
 
-        lines = [f"Memory file saved ({result['chars']} chars) to {result['path']}"]
+        if self._store._no_side_dir:
+            lines = [f"Memory saved ({result['chars']} chars) in this in-memory store's "
+                     "database only: it opened with no temporary directory, so no memory "
+                     "file was written, and the memory ends when the store closes."]
+        else:
+            lines = [f"Memory file saved ({result['chars']} chars) to {result['path']}"]
         wrap_id = cast("dict[str, Any]", result).get("wrap_id")
         if wrap_id is None:
             wrap_id = cast("dict[str, Any]", result).get("wrap_result", {}).get("wrap_id")

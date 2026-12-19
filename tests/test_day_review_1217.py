@@ -1,5 +1,5 @@
 """Day review 1217: each test is a failure reproduced on fa1ac08, the reviewed commit, or on
-the commit its comment names."""
+the commit its comment names, except those marked as keeping a behaviour in place."""
 
 from __future__ import annotations
 
@@ -104,6 +104,7 @@ def test_a_named_temporary_directory_that_is_not_there_does_not_allow_the_curren
 
 def test_a_temporary_directory_the_program_sets_is_used_beside_a_named_one(
         tmp_path, monkeypatch):
+    # Keeps a behaviour in place: it passes on feae810 as well.
     named = tmp_path / "named"
     named.mkdir()
     monkeypatch.chdir(tmp_path)
@@ -115,6 +116,7 @@ def test_a_temporary_directory_the_program_sets_is_used_beside_a_named_one(
 
 def test_a_temporary_directory_the_operator_names_is_used_even_when_it_is_the_current_one(
         tmp_path, monkeypatch):
+    # Keeps a behaviour in place: it passes on feae810 as well.
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))

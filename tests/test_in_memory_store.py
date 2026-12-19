@@ -190,6 +190,32 @@ def test_a_store_with_no_temporary_directory_is_wrapped_in_its_database(
         assert store.status().episodes_since_wrap == 0
 
 
+def test_a_store_with_no_temporary_directory_names_no_file_it_saved(no_temporary_directory):
+    """Codex on feae810, ran it: the save warned its files would be re-projected at the
+    next open, and the MCP reply named a file below /dev/null. Red on da4ed88."""
+    import warnings
+    text = ("# m \u2014 Memory (v1)\n\n## State\nx\n\n## Patterns\nnone\n\n"
+            "## Decisions\nnone\n\n## Context\nx\n")
+    with Store(":memory:", audit=False) as store:
+        store.record("one thing", "observation")
+        prep = prepare_wrap(store)
+        # Recorded, not raised: a warning after a commit is logged when a filter
+        # would raise it.
+        with warnings.catch_warnings(record=True) as said:
+            warnings.simplefilter("always")
+            validated_save_continuity(store, text, wrap_token=prep["wrap_token"])
+            assert store.load_continuity() == text.strip()
+            store.record("another thing", "observation")
+            prep = prepare_wrap(store)
+            saved = Server(store)._tool_save_continuity(
+                {"text": text, "wrap_token": prep["wrap_token"],
+                 "prepare_id": prep["prepare_id"]})
+        assert [str(w.message) for w in said] == []
+        reply = saved["content"][0]["text"]
+        assert not saved.get("isError"), reply
+        assert os.devnull not in reply and "database only" in reply, reply
+
+
 def test_a_directory_that_cannot_be_removed_at_close_is_removed_later(monkeypatch):
     from anneal_memory import store as store_mod
     rmtree = store_mod.shutil.rmtree

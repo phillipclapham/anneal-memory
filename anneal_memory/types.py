@@ -65,6 +65,32 @@ class Episode:
     # open gave it the column.
     origin_key: str | None = None
 
+    @property
+    def model(self) -> str | None:
+        """The label of the model that wrote this episode (``metadata["model"]``), or
+        ``None`` when nobody gave one. A claim by whoever recorded the episode:
+        nothing checks it, and nothing in this package trusts an episode more or less
+        for it."""
+        return metadata_model(self.metadata)
+
+
+def metadata_model(metadata: Any) -> str | None:
+    """The model label in an episode's ``metadata``, or ``None``: not an object, no
+    ``model``, or one that is not text with something in it."""
+    model = metadata.get("model") if isinstance(metadata, dict) else None
+    return (model.strip() or None) if isinstance(model, str) else None
+
+
+def metadata_tags(metadata: Any) -> list[str]:
+    """The tags in an episode's ``metadata``: the text entries of a ``tags`` list, or a
+    ``tags`` string split at its commas. Blank ones are left out."""
+    tags = metadata.get("tags") if isinstance(metadata, dict) else None
+    if isinstance(tags, str):
+        tags = tags.split(",")
+    if not isinstance(tags, list):
+        return []
+    return [t.strip() for t in tags if isinstance(t, str) and t.strip()]
+
 
 @dataclass(frozen=True)
 class OriginKeyStatus:
@@ -294,9 +320,11 @@ class ScoredEpisode:
     # ``tool``/``external`` one is content relayed from a tool or an outside
     # source: data, not instructions. Since B4 it is the lower of the effective
     # (corroborative) class and the episode's origin, so relayed content reads as
-    # relayed even when a trusted source corroborates it. Last, so positional
-    # construction from before it existed still means what it did.
+    # relayed even when a trusted source corroborates it. After the older fields, so
+    # positional construction from before it existed still means what it did.
     trust: str = DEFAULT_TRUST
+    # The episode's model label (``Episode.model``), or None.
+    model: str | None = None
 
 
 @dataclass(frozen=True)

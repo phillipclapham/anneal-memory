@@ -36,7 +36,7 @@ store.close()
 
 ### Searching with a multi-word query
 
-`store.recall(keyword=...)` matches the keyword as one exact substring, so `"bank export nightly rows"` finds only an episode that contains those words in that order. To match word by word, use `search_episodes`. It reduces the query to its distinctive words, returns every episode that contains at least one, ranks by how many it contains (rarer words count more), and says which words each episode matched. It takes the same `episode_type`, `source`, `since` and `until` filters as `recall`.
+`store.recall(keyword=...)` matches the keyword as one exact substring, so `"bank export nightly rows"` finds only an episode that contains those words in that order. To match word by word, use `search_episodes`. It reduces the query to its distinctive words, returns every episode that contains at least one, ranks by how many it contains (rarer words count more), and says which words each episode matched. It takes the same `episode_type`, `source`, `since`, `until`, `tags` and `model` filters as `recall`.
 
 ```python
 from anneal_memory import search_episodes

@@ -230,6 +230,22 @@ When a fact changes, the new episode can say which episode it replaces, and reca
 
 Two limits. Nothing detects an update on its own: an update recorded with neither a link nor a key sits beside the old fact. And the word-overlap check is a floor, not a judgment that one episode replaces the other. It catches a link to the wrong episode entirely, not a link to a different fact on the same subject. A wrong link or key hides a still-valid episode until someone removes it.
 
+## Which model wrote it: model labels and tags
+
+A memory can outlive the model that wrote it. An episode can carry a label naming that model, and you can search by it later.
+
+```bash
+export ANNEAL_MEMORY_MODEL=model-a            # or: record --model model-a
+anneal-memory record "Chose PostgreSQL for ACID" --type decision --tags database,storage
+anneal-memory search "PostgreSQL" --model model-a
+anneal-memory episodes --tag database --tag storage     # an episode must have both
+```
+
+- **Setting it.** On the command line, `--model` wins over `ANNEAL_MEMORY_MODEL`, and `--model ''` records no label. In the library, pass `store.record(..., model="model-a")`; the library does not read the variable. For MCP, set `ANNEAL_MEMORY_MODEL` in the `env` of the server's entry in your harness's config: it labels every episode that server records, except one whose own `metadata` has a `model`. The server reads it once at start, so if you change models inside a running session the label stays the old one until the server restarts.
+- **Absent means absent.** With no label given, the episode has none. Nothing is guessed, and episodes from before you set one stay unlabelled.
+- **It is a claim, not proof.** Whoever sets the variable chooses the text; nothing checks it, and it does not change how far an episode is trusted.
+- **Filtering.** `search`, `recall` and `episodes` take `--tag` and `--model`; `store.recall`, `search_episodes` and the MCP `recall` tool take `tags` and `model`. Both match the whole text, case included, and both apply before the limit, so a small limit never hides a match. The label is stored in the episode's metadata (`metadata["model"]`, `Episode.model`), so exports and imports carry it.
+
 ## Prospective memory: spores and intentions
 
 Episodes and the memory file are about what already happened. An agent also needs a record of what it means to do next, and that has a different lifecycle: it must close. anneal keeps these in a separate store beside the database (`<stem>.spores.json`): a `task` (open doing), a `question` (open not-knowing) or a `thought` (open idea), planted when the loop opens and resolved when it ends (`descend`: done or dropped; `ascend`: its content moves into an episode, a project or another record, which you name with `--kind` and `--ref`).
@@ -285,7 +301,7 @@ Reading needs nothing special. To put a fact back, record it again as a new epis
 | Tool | When to call |
 |------|-------------|
 | `record` | Something happened that would change a later decision: a choice, an observation, a tension, a question, an outcome, a context change. Takes `content` and `episode_type`; optional `source`, `supersedes`, `state_key`, `derived_from`, `trust`, `metadata` |
-| `recall` | Before a decision that may have prior context. Filter by time (`since`, `until`), `episode_type`, `source` or `keyword`. A multi-word keyword is matched as an exact phrase first, then word by word when the phrase misses |
+| `recall` | Before a decision that may have prior context. Filter by time (`since`, `until`), `episode_type`, `source`, `tags`, `model` or `keyword`. A multi-word keyword is matched as an exact phrase first, then word by word when the phrase misses |
 | `read_continuity` | At session start: returns the current memory file, or a note that there is none yet |
 | `stale` | Between wraps, to check the memory file: lists the lines past their date that still look forward. Optional `today` |
 | `prepare_wrap` | At a session boundary: opens one step, returns the token and the prompt to run in a fresh context. Optional `max_chars`, `tz` |

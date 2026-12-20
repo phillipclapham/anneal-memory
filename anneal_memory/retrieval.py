@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from math import log
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from .store import Store, _keyword_found
@@ -362,8 +363,8 @@ def _fetch_episode_candidates(
     for every keyword instead of a count and a fetch per keyword, with the corpus size
     for corpus-IDF (:func:`_query_weights`) read in the same snapshot. ``doc_freq[kw]``
     is the EXACT, uncapped match count, as ``RecallResult.total_matching`` reports it.
-    ``filters`` (``since`` / ``episode_type`` / ``source`` / ``include_superseded``) go
-    straight to ``Store.recall`` so a filtered query narrows the candidates in SQL.
+    ``filters`` (``since`` / ``episode_type`` / ``source`` / ``include_superseded`` /
+    ``tags`` / ``model``) go straight to ``Store.recall`` so a filtered query narrows the candidates in SQL.
     ``uncapped`` (query mode) fetches up to :data:`QUERY_CANDIDATE_LIMIT` matches of each
     keyword instead of the newest :data:`CANDIDATE_LIMIT_PER_KEYWORD`: an explicit query
     should not lose an older episode that matches several words to a modest pile of newer
@@ -417,6 +418,7 @@ def _score_candidate_episodes(
                 source=ep.source or "",
                 content=content,
                 score=round(score, 2),
+                model=ep.model,
             )
         )
     # Best score first; recency then id break ties (a total order → deterministic
@@ -447,6 +449,8 @@ def search_episodes(
     until: str | None = None,
     limit: int = 10,
     include_superseded: bool = False,
+    tags: str | Sequence[str] | None = None,
+    model: str | None = None,
 ) -> list[EpisodeMatch]:
     """Rank episodes against a free-text query, word by word — the explicit-query
     counterpart of ``Store.recall(keyword=...)``'s whole-phrase substring match.
@@ -463,8 +467,8 @@ def search_episodes(
     Args:
         store: the episodic :class:`Store`.
         query: the text to search for; it need not appear verbatim anywhere.
-        episode_type / source / since / until / include_superseded: the same filters
-            ``Store.recall`` takes. The IDF weights are counted over the filtered
+        episode_type / source / since / until / include_superseded / tags / model: the
+            same filters ``Store.recall`` takes. The IDF weights are counted over the filtered
             episodes, so a narrow filter ranks by what is distinctive inside it.
         limit: maximum matches returned (``<= 0`` returns none).
 
@@ -479,6 +483,7 @@ def search_episodes(
     return _search_episodes(
         store, query, episode_type=episode_type, source=source, since=since,
         until=until, limit=limit, include_superseded=include_superseded,
+        tags=tags, model=model,
     )[0]
 
 
@@ -492,6 +497,8 @@ def search_episodes_counted(
     until: str | None = None,
     limit: int = 10,
     include_superseded: bool = False,
+    tags: str | Sequence[str] | None = None,
+    model: str | None = None,
 ) -> tuple[list[EpisodeMatch], bool]:
     """:func:`search_episodes` plus whether the read was cut short: ``(matches, truncated)``.
     ``truncated`` is true when some keyword has more matching episodes than
@@ -501,6 +508,7 @@ def search_episodes_counted(
     return _search_episodes(
         store, query, episode_type=episode_type, source=source, since=since,
         until=until, limit=limit, include_superseded=include_superseded,
+        tags=tags, model=model,
     )
 
 
@@ -514,6 +522,8 @@ def _search_episodes(
     until: str | None,
     limit: int,
     include_superseded: bool,
+    tags: str | Sequence[str] | None,
+    model: str | None,
 ) -> tuple[list[EpisodeMatch], bool]:
     if episode_type is not None:
         episode_type = EpisodeType(episode_type)
@@ -527,6 +537,8 @@ def _search_episodes(
         "episode_type": episode_type,
         "source": source,
         "include_superseded": include_superseded,
+        "tags": tags,
+        "model": model,
     }
     candidates, doc_freq, corpus_n = _fetch_episode_candidates(
         store, keywords, until=until, filters=filters, uncapped=True, words=words

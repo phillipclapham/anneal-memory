@@ -32,7 +32,7 @@ import uuid
 import warnings
 import weakref
 from collections import deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -238,6 +238,8 @@ _LOG = logging.getLogger("anneal-memory")
 from .types import (
     DEFAULT_TRUST,
     DeleteResult,
+    metadata_model,
+    metadata_tags,
     OriginKeyStatus,
     TRUST_LEVELS,
     Episode,
@@ -3013,6 +3015,36 @@ def _ascii_alnum(char: str) -> bool:
 # depends on that episode alone and a write that does not match cannot reorder the
 # matches between two pages (BM25's own reference is the collection mean).
 RECALL_ORDERS = ("newest", "relevance")
+
+# SQL functions behind recall's tag and model filters, registered by the one opener.
+_HAS_TAG_FUNCTION = "anneal_has_tag"
+_MODEL_FUNCTION = "anneal_model"
+
+
+def _metadata_or_none(raw: bytes | None) -> Any:
+    """An episode row's metadata, or None when there is none or it does not parse (the
+    row is then read without it, as :meth:`Store._row_to_episode` reads it)."""
+    try:
+        return json.loads(raw) if raw else None
+    except (ValueError, RecursionError):
+        return None
+
+
+def _model_label(model: object) -> str | None:
+    """``model`` trimmed, or None when it is None or blank."""
+    if model is None:
+        return None
+    if not isinstance(model, str):
+        raise ValueError(f"model must be a string, not {type(model).__name__}")
+    return model.strip() or None
+
+
+def _tag_filter(tags: object) -> list[str]:
+    """The tags a recall asks for: one tag or several, trimmed, blank ones left out."""
+    wanted = [tags] if isinstance(tags, str) else [] if tags is None else tags
+    if not isinstance(wanted, (list, tuple)) or not all(isinstance(t, str) for t in wanted):
+        raise ValueError("tags must be a string or a list of strings")
+    return list(dict.fromkeys(t.strip() for t in wanted if t.strip()))
 _RANK_K1 = 1.2
 _RANK_B = 0.3
 _RANK_REF_LEN = 1000
@@ -3243,6 +3275,14 @@ def connect(
     # Every connection, read-only included (harmless there): a write through
     # one that lacked it fails a migrated store's generation guards.
     register_writer_schema(conn)
+    # The tag and model filters read metadata in Python: SQLite's JSON functions may be
+    # missing from a build, and one row of bad JSON would fail the whole query.
+    conn.create_function(_HAS_TAG_FUNCTION, 2,
+                         lambda raw, tag: tag in metadata_tags(_metadata_or_none(raw)),
+                         deterministic=True)
+    conn.create_function(_MODEL_FUNCTION, 1,
+                         lambda raw: metadata_model(_metadata_or_none(raw)),
+                         deterministic=True)
     # Deleted content is overwritten with zeros, not left in freed space (W3
     # erasure, ruled "fix both" 10-13). Per connection, not stored in the file: a
     # host writing with its own sqlite3 connection does not get it.
@@ -4335,6 +4375,7 @@ class Store:
         derived_from: list[str] | tuple[str, ...] | None = None,
         origin_key: str | None = None,
         idempotency_key: str | None = None,
+        model: str | None = None,
     ) -> Episode:
         """Record a new episode.
 
@@ -4390,6 +4431,11 @@ class Store:
                 recorded and writes nothing; the same key with any other request
                 raises :class:`IdempotencyConflictError`. Checked before
                 ``origin_key``. Keys never expire in this generation.
+            model: The label of the model that wrote the episode, stored as
+                ``metadata["model"]`` and read back as :attr:`Episode.model`. The
+                caller's claim, never checked. Omitted or blank, the episode has no
+                label: the library guesses none and reads no environment variable
+                for it.
 
         Raises:
             SupersessionError: a ``supersedes`` link failed validation.
@@ -4400,6 +4446,8 @@ class Store:
             ValueError: ``origin_key`` is outside the grammar, or belonged to a
                 deleted episode (a key is never reused).
             ValueError: ``state_key`` is not a valid key.
+            ValueError: ``model`` is not text, or ``metadata`` is not a dict or
+                already names another ``model``.
             ValueError: ``trust`` is not a known trust class, or is above the
                 Store's ``trust_ceiling``, or a ``derived_from`` source does not
                 exist.
@@ -4424,6 +4472,15 @@ class Store:
             episode_type = EpisodeType(episode_type)
 
         ts = timestamp or _now_utc()
+        model = _model_label(model)
+        if model is not None:
+            if metadata is not None and not isinstance(metadata, dict):
+                raise ValueError("metadata must be an object to carry a model label")
+            if metadata and metadata.get("model", model) != model:
+                raise ValueError(
+                    f"model {model!r} and metadata['model'] {metadata['model']!r} differ; "
+                    "give one")
+            metadata = {**(metadata or {}), "model": model}
         meta_json = json.dumps(metadata) if metadata is not None else None
         old_ids = _normalize_supersedes(supersedes)
         key = normalize_state_key(state_key) if state_key is not None else None
@@ -7738,6 +7795,9 @@ class Store:
         offset: int = 0,
         include_superseded: bool = False,
         order: str = "newest",
+        *,
+        tags: str | Sequence[str] | None = None,
+        model: str | None = None,
     ) -> RecallResult:
         """Query episodes with filters.
 
@@ -7761,6 +7821,10 @@ class Store:
                 own episode, so a write that does not match moves no match (a new
                 match shifts later pages under either order). Without a keyword there is
                 nothing to rank by, and the order is newest first.
+            tags: Only episodes that carry this tag, or every one of these tags
+                (``metadata["tags"]``). Matched whole, case included.
+            model: Only episodes labelled with this model (:attr:`Episode.model`).
+                Matched whole, case included; an episode with no label never matches.
 
         Returns:
             RecallResult with matching episodes and total count.
@@ -7769,11 +7833,13 @@ class Store:
             raise ValueError(f"order must be one of {RECALL_ORDERS}, not {order!r}")
         if episode_type is not None and isinstance(episode_type, str):
             episode_type = EpisodeType(episode_type)
+        wanted_tags = _tag_filter(tags)
+        model = _model_label(model)
 
         with self._db_boundary("recall"), self._read_snapshot():
             conditions, params, has_links = self._recall_conditions(
                 since=since, until=until, episode_type=episode_type, source=source,
-                include_superseded=include_superseded,
+                include_superseded=include_superseded, tags=wanted_tags, model=model,
             )
             if keyword:
                 conditions.append(_KEYWORD_LIKE_SQL)
@@ -7827,6 +7893,8 @@ class Store:
                     "until": until,
                     "type": episode_type.value if isinstance(episode_type, EpisodeType) else episode_type,
                     "source": source,
+                    "tags": wanted_tags or None,
+                    "model": model,
                     "keyword": keyword,
                     "limit": limit,
                     "offset": offset,
@@ -7865,6 +7933,8 @@ class Store:
         episode_type: EpisodeType | None,
         source: str | None,
         include_superseded: bool,
+        tags: list[str],
+        model: str | None,
     ) -> tuple[list[str], list[Any], bool]:
         """The WHERE conditions (and params) :meth:`recall`'s filters select, plus
         whether the supersession table exists. Call inside ``_db_boundary``."""
@@ -7882,6 +7952,13 @@ class Store:
         if source:
             conditions.append("source = ?")
             params.append(source)
+        # As bytes: metadata that is not valid UTF-8 would fail the call itself.
+        for tag in tags:
+            conditions.append(f"{_HAS_TAG_FUNCTION}(CAST(metadata AS BLOB), ?)")
+            params.append(tag)
+        if model is not None:
+            conditions.append(f"{_MODEL_FUNCTION}(CAST(metadata AS BLOB)) = ?")
+            params.append(model)
         has_links = self._has_supersessions_table()
         if has_links and not include_superseded:
             hide_sql, hide_params = _hidden_by_supersession_sql(until)
@@ -7899,6 +7976,8 @@ class Store:
         episode_type: EpisodeType | str | None = None,
         source: str | None = None,
         include_superseded: bool = False,
+        tags: str | Sequence[str] | None = None,
+        model: str | None = None,
     ) -> tuple[dict[str, Episode], dict[str, int], int]:
         """Several :meth:`recall` keyword queries answered by one scan.
 
@@ -7917,7 +7996,7 @@ class Store:
         return self._keyword_scan(
             keywords, frozenset(), limit_per_keyword=limit_per_keyword, since=since,
             until=until, episode_type=episode_type, source=source,
-            include_superseded=include_superseded,
+            include_superseded=include_superseded, tags=tags, model=model,
         )
 
     def _keyword_scan(
@@ -7931,6 +8010,8 @@ class Store:
         episode_type: EpisodeType | str | None = None,
         source: str | None = None,
         include_superseded: bool = False,
+        tags: str | Sequence[str] | None = None,
+        model: str | None = None,
     ) -> tuple[dict[str, Episode], dict[str, int], int]:
         """:meth:`keyword_candidates`, with the keywords in ``words`` matched as whole
         words (:func:`_keyword_found`): an episode that holds such a keyword only inside
@@ -7944,7 +8025,8 @@ class Store:
         with self._db_boundary("keyword_candidates"), self._read_snapshot():
             conditions, params, has_links = self._recall_conditions(
                 since=since, until=until, episode_type=episode_type, source=source,
-                include_superseded=include_superseded,
+                include_superseded=include_superseded, tags=_tag_filter(tags),
+                model=_model_label(model),
             )
             base = " AND ".join(conditions) if conditions else "1=1"
             corpus_n = self._conn.execute(

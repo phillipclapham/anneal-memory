@@ -559,6 +559,20 @@
       "action": "_StoreAction",
       "choices": null,
       "const": null,
+      "default": null,
+      "dest": "model",
+      "flags": [
+       "--model"
+      ],
+      "metavar": null,
+      "nargs": null,
+      "required": false,
+      "type": null
+     },
+     {
+      "action": "_StoreAction",
+      "choices": null,
+      "const": null,
       "default": 0,
       "dest": "offset",
       "flags": [
@@ -593,6 +607,21 @@
        "--source"
       ],
       "metavar": null,
+      "nargs": null,
+      "required": false,
+      "type": null
+     },
+     {
+      "action": "_AppendAction",
+      "choices": null,
+      "const": null,
+      "default": null,
+      "dest": "tag",
+      "flags": [
+       "--tag",
+       "--tags"
+      ],
+      "metavar": "TAG",
       "nargs": null,
       "required": false,
       "type": null
@@ -1939,6 +1968,20 @@
      },
      {
       "action": "_StoreAction",
+      "choices": null,
+      "const": null,
+      "default": null,
+      "dest": "model",
+      "flags": [
+       "--model"
+      ],
+      "metavar": null,
+      "nargs": null,
+      "required": false,
+      "type": null
+     },
+     {
+      "action": "_StoreAction",
       "choices": [
        "relevance",
        "newest"
@@ -1978,6 +2021,21 @@
        "--source"
       ],
       "metavar": null,
+      "nargs": null,
+      "required": false,
+      "type": null
+     },
+     {
+      "action": "_AppendAction",
+      "choices": null,
+      "const": null,
+      "default": null,
+      "dest": "tag",
+      "flags": [
+       "--tag",
+       "--tags"
+      ],
+      "metavar": "TAG",
       "nargs": null,
       "required": false,
       "type": null
@@ -2050,6 +2108,20 @@
       ],
       "metavar": null,
       "nargs": 0,
+      "required": false,
+      "type": null
+     },
+     {
+      "action": "_StoreAction",
+      "choices": null,
+      "const": null,
+      "default": null,
+      "dest": "model",
+      "flags": [
+       "--model"
+      ],
+      "metavar": null,
+      "nargs": null,
       "required": false,
       "type": null
      },
@@ -2427,6 +2499,20 @@
      },
      {
       "action": "_StoreAction",
+      "choices": null,
+      "const": null,
+      "default": null,
+      "dest": "model",
+      "flags": [
+       "--model"
+      ],
+      "metavar": null,
+      "nargs": null,
+      "required": false,
+      "type": null
+     },
+     {
+      "action": "_StoreAction",
       "choices": [
        "relevance",
        "newest"
@@ -2466,6 +2552,21 @@
        "--source"
       ],
       "metavar": null,
+      "nargs": null,
+      "required": false,
+      "type": null
+     },
+     {
+      "action": "_AppendAction",
+      "choices": null,
+      "const": null,
+      "default": null,
+      "dest": "tag",
+      "flags": [
+       "--tag",
+       "--tags"
+      ],
+      "metavar": "TAG",
       "nargs": null,
       "required": false,
       "type": null
@@ -4131,6 +4232,10 @@
      "kind": "attribute",
      "value": null
     },
+    "model": {
+     "kind": "property",
+     "settable": false
+    },
     "origin_key": {
      "kind": "attribute",
      "value": null
@@ -4772,9 +4877,13 @@
   },
   "ScoredEpisode": {
    "bases": [],
-   "init": "(id: 'str', timestamp: 'str', type: 'str', source: 'str', content: 'str', score: 'float', replaces: \"tuple['ReplacedEpisode', ...]\" = (), trust: 'str' = 'agent') -> None",
+   "init": "(id: 'str', timestamp: 'str', type: 'str', source: 'str', content: 'str', score: 'float', replaces: \"tuple['ReplacedEpisode', ...]\" = (), trust: 'str' = 'agent', model: 'str | None' = None) -> None",
    "kind": "class",
    "members": {
+    "model": {
+     "kind": "attribute",
+     "value": null
+    },
     "replaces": {
      "kind": "attribute",
      "value": []
@@ -4788,7 +4897,7 @@
   },
   "Server": {
    "bases": [],
-   "init": "(store: 'Store', session_id: 'str | None' = None) -> 'None'",
+   "init": "(store: 'Store', session_id: 'str | None' = None, model: 'str | None' = None) -> 'None'",
    "kind": "class",
    "members": {
     "run": {
@@ -5043,7 +5152,7 @@
     },
     "keyword_candidates": {
      "kind": "method",
-     "signature": "(self, keywords: 'list[str]', *, limit_per_keyword: 'int', since: 'str | None' = None, until: 'str | None' = None, episode_type: 'EpisodeType | str | None' = None, source: 'str | None' = None, include_superseded: 'bool' = False) -> 'tuple[dict[str, Episode], dict[str, int], int]'"
+     "signature": "(self, keywords: 'list[str]', *, limit_per_keyword: 'int', since: 'str | None' = None, until: 'str | None' = None, episode_type: 'EpisodeType | str | None' = None, source: 'str | None' = None, include_superseded: 'bool' = False, tags: 'str | Sequence[str] | None' = None, model: 'str | None' = None) -> 'tuple[dict[str, Episode], dict[str, int], int]'"
     },
     "last_wrap_id": {
      "kind": "method",
@@ -5111,11 +5220,11 @@
     },
     "recall": {
      "kind": "method",
-     "signature": "(self, since: 'str | None' = None, until: 'str | None' = None, episode_type: 'EpisodeType | str | None' = None, source: 'str | None' = None, keyword: 'str | None' = None, limit: 'int' = 100, offset: 'int' = 0, include_superseded: 'bool' = False, order: 'str' = 'newest') -> 'RecallResult'"
+     "signature": "(self, since: 'str | None' = None, until: 'str | None' = None, episode_type: 'EpisodeType | str | None' = None, source: 'str | None' = None, keyword: 'str | None' = None, limit: 'int' = 100, offset: 'int' = 0, include_superseded: 'bool' = False, order: 'str' = 'newest', *, tags: 'str | Sequence[str] | None' = None, model: 'str | None' = None) -> 'RecallResult'"
     },
     "record": {
      "kind": "method",
-     "signature": "(self, content: 'str', episode_type: 'EpisodeType | str', source: 'str' = 'agent', metadata: 'dict[str, Any] | None' = None, timestamp: 'str | None' = None, supersedes: 'list[str] | tuple[str, ...] | None' = None, state_key: 'str | None' = None, trust: 'str' = 'agent', *, trust_via: 'str | None' = None, derived_from: 'list[str] | tuple[str, ...] | None' = None, origin_key: 'str | None' = None, idempotency_key: 'str | None' = None) -> 'Episode'"
+     "signature": "(self, content: 'str', episode_type: 'EpisodeType | str', source: 'str' = 'agent', metadata: 'dict[str, Any] | None' = None, timestamp: 'str | None' = None, supersedes: 'list[str] | tuple[str, ...] | None' = None, state_key: 'str | None' = None, trust: 'str' = 'agent', *, trust_via: 'str | None' = None, derived_from: 'list[str] | tuple[str, ...] | None' = None, origin_key: 'str | None' = None, idempotency_key: 'str | None' = None, model: 'str | None' = None) -> 'Episode'"
     },
     "redirectable_ids": {
      "kind": "method",
@@ -5373,7 +5482,7 @@
         "type": "string"
        },
        "metadata": {
-        "description": "Optional JSON metadata.",
+        "description": "Optional JSON metadata. recall filters on tags, a list of strings.",
         "type": "object"
        },
        "source": {
@@ -5440,6 +5549,10 @@
         "description": "Maximum episodes; 0 returns nothing. Omitted: up to 20 ranked by relevance (ranked word by word, the default is 10), 100 otherwise. With limit omitted, a ranked page also stops before an episode that would take its episode text past 24,000 characters; the first always shows.",
         "type": "integer"
        },
+       "model": {
+        "description": "Only episodes labelled with this model, matched whole.",
+        "type": "string"
+       },
        "offset": {
         "default": 0,
         "description": "Skip the first N matches.",
@@ -5460,6 +5573,13 @@
        "source": {
         "description": "Filter by source.",
         "type": "string"
+       },
+       "tags": {
+        "description": "Only episodes with every one of these tags (metadata.tags), matched whole.",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
        },
        "until": {
         "description": "ISO 8601: only episodes before this time.",
@@ -6332,7 +6452,7 @@
   "search_episodes": {
    "kind": "function",
    "module": "anneal_memory.retrieval",
-   "signature": "(store: 'Store', query: 'str', *, episode_type: 'EpisodeType | str | None' = None, source: 'str | None' = None, since: 'str | None' = None, until: 'str | None' = None, limit: 'int' = 10, include_superseded: 'bool' = False) -> 'list[EpisodeMatch]'"
+   "signature": "(store: 'Store', query: 'str', *, episode_type: 'EpisodeType | str | None' = None, source: 'str | None' = None, since: 'str | None' = None, until: 'str | None' = None, limit: 'int' = 10, include_superseded: 'bool' = False, tags: 'str | Sequence[str] | None' = None, model: 'str | None' = None) -> 'list[EpisodeMatch]'"
   },
   "sessions": {
    "kind": "module",
@@ -6755,6 +6875,10 @@
      "description": "Maximum episodes; 0 returns nothing. Omitted: up to 20 ranked by relevance (ranked word by word, the default is 10), 100 otherwise. With limit omitted, a ranked page also stops before an episode that would take its episode text past 24,000 characters; the first always shows.",
      "type": "integer"
     },
+    "model": {
+     "description": "Only episodes labelled with this model, matched whole.",
+     "type": "string"
+    },
     "offset": {
      "default": 0,
      "description": "Skip the first N matches.",
@@ -6775,6 +6899,13 @@
     "source": {
      "description": "Filter by source.",
      "type": "string"
+    },
+    "tags": {
+     "description": "Only episodes with every one of these tags (metadata.tags), matched whole.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
     },
     "until": {
      "description": "ISO 8601: only episodes before this time.",
@@ -6809,7 +6940,7 @@
      "type": "string"
     },
     "metadata": {
-     "description": "Optional JSON metadata.",
+     "description": "Optional JSON metadata. recall filters on tags, a list of strings.",
      "type": "object"
     },
     "source": {

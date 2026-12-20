@@ -664,6 +664,13 @@ def cmd_status(args: argparse.Namespace) -> None:
             print(f"Audit:      disabled")
 
 
+def _metadata_filters(args: argparse.Namespace) -> dict[str, Any]:
+    """The ``--tag`` and ``--model`` filters as recall's arguments. ``--tag`` repeats,
+    and each takes commas as ``record --tags`` does."""
+    tags = [t for given in getattr(args, "tag", None) or [] for t in given.split(",")]
+    return {"tags": tags, "model": getattr(args, "model", None)}
+
+
 def cmd_episodes(args: argparse.Namespace) -> None:
     """List and filter episodes."""
     with _open_store(args, read_only=True) as store:
@@ -680,6 +687,7 @@ def cmd_episodes(args: argparse.Namespace) -> None:
             limit=args.limit,
             offset=args.offset,
             include_superseded=getattr(args, "include_superseded", False),
+            **_metadata_filters(args),
         )
 
         if args.json:
@@ -703,6 +711,8 @@ def cmd_episodes(args: argparse.Namespace) -> None:
             print(f"           {content_preview}")
             if ep.source != "agent":
                 print(f"           source: {ep.source}")
+            if ep.model:
+                print(f"           model: {ep.model}")
             print()
 
 
@@ -817,6 +827,9 @@ def cmd_record(args: argparse.Namespace) -> None:
         metadata = None
         if args.tags:
             metadata = {"tags": [t.strip() for t in args.tags.split(",")]}
+        model = getattr(args, "model", None)
+        if model is None:
+            model = os.environ.get("ANNEAL_MEMORY_MODEL")
 
         try:
             episode = store.record(
@@ -829,6 +842,7 @@ def cmd_record(args: argparse.Namespace) -> None:
                 trust=trust,
                 trust_via=f"cli:operator-{via}" if via else None,
                 derived_from=getattr(args, "derived_from", None),
+                model=model,
             )
         except (SupersessionError, ValueError) as exc:
             print(f"Error: {exc}. Nothing was recorded.", file=sys.stderr)
@@ -844,6 +858,7 @@ def cmd_record(args: argparse.Namespace) -> None:
                 "type": episode.type.value,
                 "source": episode.source,
                 "trust": trust,
+                **({"model": episode.model} if episode.model else {}),
             })
             return
 
@@ -913,6 +928,7 @@ def _search_by_words(
         store, args.query, episode_type=args.type or None, source=args.source,
         since=since, limit=sys.maxsize,
         include_superseded=getattr(args, "include_superseded", False),
+        **_metadata_filters(args),
     )
     if getattr(args, "order", "relevance") == "newest":
         matches.sort(key=lambda m: (m.episode.timestamp, m.episode.id), reverse=True)
@@ -925,6 +941,8 @@ def _print_search_row(ep: Any, superseded_by: str | None, matched: str = "") -> 
     kind = getattr(ep.type, "value", ep.type)  # a word match carries the plain string
     print(f"  [{ep.id}] {kind:<12} {_format_timestamp(ep.timestamp)}{replaced}{matched}")
     print(f"           {_truncate(ep.content.replace(chr(10), ' '), 100)}")
+    if ep.model:
+        print(f"           model: {ep.model}")
     print()
 
 
@@ -947,6 +965,7 @@ def cmd_search(args: argparse.Namespace) -> None:
             limit=args.limit,
             include_superseded=getattr(args, "include_superseded", False),
             order=getattr(args, "order", "relevance"),
+            **_metadata_filters(args),
         )
 
         if args.json:
@@ -3872,6 +3891,15 @@ def _require_migrate_subcommand(args: argparse.Namespace) -> None:
     sys.exit(1)
 
 
+def _add_metadata_filters(sub: argparse.ArgumentParser) -> None:
+    """The ``--tag`` and ``--model`` filters of ``search`` and ``episodes``."""
+    sub.add_argument("--tag", "--tags", dest="tag", action="append", metavar="TAG", default=None,
+                     help="Only episodes with this tag, matched whole (repeatable, or "
+                          "comma-separated: an episode must have every one)")
+    sub.add_argument("--model", default=None,
+                     help="Only episodes labelled with this model, matched whole")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the CLI argument parser."""
     json_parent = _json_parent()
@@ -3932,6 +3960,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--until", help="Show episodes before duration (e.g. 1d = yesterday+)")
     sub.add_argument("--type", choices=[t.value for t in EpisodeType], help=_EPISODE_TYPE_HELP)
     sub.add_argument("--source", help="Filter by source")
+    _add_metadata_filters(sub)
     sub.add_argument("--keyword", help="Search content by keyword")
     sub.add_argument("--limit", type=int, default=50, help="Max episodes to return (default: 50)")
     sub.add_argument("--offset", type=int, default=0, help="Skip first N episodes")
@@ -3985,6 +4014,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Source attribution (default: cli, or ANNEAL_MEMORY_SOURCE env var)",
     )
     sub.add_argument("--tags", help="Comma-separated tags")
+    sub.add_argument(
+        "--model", default=None,
+        help="Label of the model writing this episode (default: the ANNEAL_MEMORY_MODEL "
+             "env var; with neither, no label). Your claim: nothing checks it. "
+             "--model '' records no label whatever the variable says.",
+    )
     sub.add_argument(
         "--supersedes", action="append", metavar="ID", default=None,
         help="Id of an older episode this one replaces (repeatable). Validated like "
@@ -4054,6 +4089,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--since", help="Filter results to after duration (e.g. 3d)")
     sub.add_argument("--type", choices=[t.value for t in EpisodeType], help="Filter by episode type")
     sub.add_argument("--source", help="Filter by source")
+    _add_metadata_filters(sub)
     sub.add_argument("--limit", type=int, default=20, help="Max results (default: 20)")
     sub.add_argument("--include-superseded", action="store_true",
                      help="Also show episodes a newer episode replaced (hidden by default)")

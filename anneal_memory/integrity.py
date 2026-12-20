@@ -73,7 +73,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "metadata": {
                     "type": "object",
-                    "description": "Optional JSON metadata.",
+                    "description": "Optional JSON metadata. recall filters on tags, a list of strings.",
                 },
                 "supersedes": {
                     "type": "array",
@@ -129,6 +129,15 @@ TOOLS: list[dict[str, Any]] = [
                 "source": {
                     "type": "string",
                     "description": "Filter by source.",
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Only episodes with every one of these tags (metadata.tags), matched whole.",
+                },
+                "model": {
+                    "type": "string",
+                    "description": "Only episodes labelled with this model, matched whole.",
                 },
                 "keyword": {
                     "type": "string",

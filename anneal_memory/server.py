@@ -55,6 +55,8 @@ from .retrieval import EpisodeMatch, extract_keywords, search_episodes_counted
 from .store import (
     RECALL_ORDERS,
     _RANK_LEAD_CHARS,
+    _model_label,
+    _tag_filter,
     StorePathError,
     Store,
     StoreDatabaseError,
@@ -368,11 +370,18 @@ _RELAYED_AFTER_NOTE = (" Episodes recorded from tools or outside readers are lis
                        " after the rest, under their own label.")
 
 
+def _source_info(ep: Any) -> str:
+    """Who wrote an episode, for a recall line: its source unless it is the default, and
+    its model label when it has one."""
+    return (f" [{ep.source}]" if ep.source != "agent" else "") + (
+        f" [model: {ep.model}]" if ep.model else "")
+
+
 def _word_match_line(match: EpisodeMatch, word_count: int) -> str:
     """One ``recall`` reply line for a word-by-word match, in the exact path's shape
     plus how many of the query's words the episode matched."""
     ep = match.episode
-    source_info = f" [{ep.source}]" if ep.source != "agent" else ""
+    source_info = _source_info(ep)
     replaced = f" (superseded by {match.superseded_by})" if match.superseded_by else ""
     return (
         f"- ({ep.id}) [{ep.type}] {ep.timestamp}{source_info}{replaced}"
@@ -392,17 +401,23 @@ class Server:
         session_id: The session this server wraps as (KL-19). It comes from the
             launch config the operator writes (``serve --session-id``), never
             from a tool argument, so an agent cannot choose who it wraps as.
+        model: The label put on every episode this server records (``Episode.model``),
+            from ``ANNEAL_MEMORY_MODEL`` in its environment; None or blank, no label.
     """
 
     # Class default: a stub or subclass that skips __init__ reads as a server
     # started without --session-id.
     _session_id: str | None = None
+    _model: str | None = None
 
-    def __init__(self, store: Store, session_id: str | None = None) -> None:
+    def __init__(
+        self, store: Store, session_id: str | None = None, model: str | None = None,
+    ) -> None:
         if session_id is not None and (not isinstance(session_id, str) or not session_id):
             raise ValueError("Server: session_id must be a non-empty string or None")
         self._store = store
         self._session_id = session_id
+        self._model = _model_label(model)
         # The prospective (spore) store is a JSON sibling of the episodic db:
         # ``<stem>.spores.json``, mirroring the ``<stem>.continuity.md`` sibling.
         # Created on first write, so it need not pre-exist.
@@ -644,6 +659,9 @@ class Server:
                 state_key=args.get("state_key"),
                 trust=trust,
                 derived_from=args.get("derived_from"),
+                # A ``model`` the call itself put in metadata stands.
+                model=(None if isinstance(metadata, dict) and "model" in metadata
+                       else self._model),
             )
         except ValueError as e:  # SupersessionError is a ValueError
             return _tool_result(f"Error: {e}", is_error=True)
@@ -691,20 +709,26 @@ class Server:
             return _tool_result(
                 f"Error: order must be one of: {', '.join(RECALL_ORDERS)}", is_error=True
             )
+        try:
+            args["tags"] = _tag_filter(args.get("tags"))
+            args["model"] = _model_label(args.get("model"))
+        except ValueError as exc:
+            return _tool_result(f"Error: {exc}", is_error=True)
         keyword = args.get("keyword")
         # One snapshot for the list and the replaced block (L3 r2 1009+22): read apart,
         # a link committed in between showed A live above and replaced below.
         with self._store._db_boundary("recall"), self._store._read_snapshot():
             result = self._recall_episodes(args)
             # The replaced block goes on a plain keyword recall's first page, and not
-            # on a call that filters episodes (since/until/source/episode_type) or
+            # on a call that filters episodes (since/until/source/episode_type/tags/model) or
             # one that asks for none (limit 0, which returns nothing at all).
             if (
                 result.get("isError")
                 or not isinstance(keyword, str)
                 or args.get("offset", 0) != 0
                 or args.get("limit", _recall_default_limit(args)) <= 0
-                or any(args.get(f) for f in ("since", "until", "source", "episode_type"))
+                or any(args.get(f) for f in (
+                    "since", "until", "source", "episode_type", "tags", "model"))
             ):
                 return result
             replaced = ("" if args.get("include_superseded") is True
@@ -834,7 +858,7 @@ class Server:
                     keyword=args.get("keyword"), limit=_NEWER_HINT_SCAN,
                     offset=page * _NEWER_HINT_SCAN,
                     include_superseded=args.get("include_superseded") is True,
-                    order="newest",
+                    order="newest", tags=args.get("tags"), model=args.get("model"),
                 ).episodes
                 if not got:
                     break
@@ -912,6 +936,8 @@ class Server:
             offset=max(0, args.get("offset", 0)),
             include_superseded=args.get("include_superseded") is True,
             order=_recall_order(args),
+            tags=args.get("tags"),
+            model=args.get("model"),
         )
 
         if not result.episodes:
@@ -933,7 +959,7 @@ class Server:
             lines.append(_ranked_page_note(offset, len(episodes), result.total_matching))
         rows: list[tuple[str, str]] = []
         for ep in episodes:
-            source_info = f" [{ep.source}]" if ep.source != "agent" else ""
+            source_info = _source_info(ep)
             replaced = f" (superseded by {ep.superseded_by})" if ep.superseded_by else ""
             why = f" ({_why_matched(ep.content, args['keyword'])})" if ranked else ""
             rows.append((ep.id, (
@@ -1000,6 +1026,8 @@ class Server:
             until=args.get("until"),
             limit=sys.maxsize,
             include_superseded=args.get("include_superseded") is True,
+            tags=args.get("tags"),
+            model=args.get("model"),
         )
 
     def _recall_word_fallback(
@@ -1997,7 +2025,8 @@ def start_server(
     if session_id is None:
         session_id = os.environ.get("ANNEAL_MEMORY_SESSION_ID") or None
     try:
-        server = Server(store, session_id=session_id)
+        server = Server(store, session_id=session_id,
+                        model=os.environ.get("ANNEAL_MEMORY_MODEL"))
         server.run()
     finally:
         store.close()

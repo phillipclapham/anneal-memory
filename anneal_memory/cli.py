@@ -139,6 +139,7 @@ from .types import (
     DEFAULT_TRUST,
     TRUST_LEVELS,
     EpisodeType,
+    metadata_model,
     trust_rank,
 )
 
@@ -665,9 +666,9 @@ def cmd_status(args: argparse.Namespace) -> None:
 
 
 def _metadata_filters(args: argparse.Namespace) -> dict[str, Any]:
-    """The ``--tag`` and ``--model`` filters as recall's arguments. ``--tag`` repeats,
-    and each takes commas as ``record --tags`` does."""
-    tags = [t for given in getattr(args, "tag", None) or [] for t in given.split(",")]
+    """The ``--tag``, ``--tags`` and ``--model`` filters as recall's arguments. Only
+    ``--tags`` splits at commas, as ``record --tags`` does."""
+    tags = [*(getattr(args, "tag", None) or []), *(getattr(args, "tags", None) or "").split(",")]
     return {"tags": tags, "model": getattr(args, "model", None)}
 
 
@@ -2384,6 +2385,9 @@ def cmd_export(args: argparse.Namespace) -> None:
                 lines.append(f"### [{ep['id']}] {ep['type']} — {ep['timestamp']}{replaced}")
                 if ep.get("source") and ep["source"] != "agent":
                     lines.append(f"Source: {ep['source']}")
+                model = metadata_model(ep["metadata"])
+                if model:
+                    lines.append(f"Model: {model}")
                 lines.append("")
                 lines.append(ep["content"])
                 lines.append("")
@@ -3892,10 +3896,12 @@ def _require_migrate_subcommand(args: argparse.Namespace) -> None:
 
 
 def _add_metadata_filters(sub: argparse.ArgumentParser) -> None:
-    """The ``--tag`` and ``--model`` filters of ``search`` and ``episodes``."""
-    sub.add_argument("--tag", "--tags", dest="tag", action="append", metavar="TAG", default=None,
-                     help="Only episodes with this tag, matched whole (repeatable, or "
-                          "comma-separated: an episode must have every one)")
+    """The tag and model filters of ``search`` and ``episodes``."""
+    sub.add_argument("--tag", action="append", metavar="TAG", default=None,
+                     help="Only episodes with this tag, matched whole (repeatable: an "
+                          "episode must have every one)")
+    sub.add_argument("--tags", default=None,
+                     help="The same for several, comma-separated")
     sub.add_argument("--model", default=None,
                      help="Only episodes labelled with this model, matched whole")
 

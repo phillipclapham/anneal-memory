@@ -8,6 +8,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+from collections import UserList
 from pathlib import Path
 
 import pytest
@@ -55,12 +56,22 @@ def _newer_noise(store, n=30, word="kettle"):
 
 # -- recording --
 
+def test_a_model_the_episode_is_about_is_not_its_writer(store):
+    camera = store.record("The camera arrived", "outcome", metadata={"model": "D750"})
+    assert camera.model is None and store.recall(model="D750").total_matching == 0
+    assert "[model:" not in _recall(store, keyword="camera")
+    Server(store, model="model-a")._tool_record(
+        {"content": "It works", "episode_type": "outcome", "metadata": {"model": "D750"}})
+    (ep,) = store.recall(model="model-a").episodes
+    assert ep.metadata == {"model": "D750", "writer_model": "model-a"}
+
+
 def test_the_library_stores_the_given_model_and_nothing_when_none_is_given(store, monkeypatch):
     monkeypatch.setenv("ANNEAL_MEMORY_MODEL", "from-the-environment")
     kept = {"tags": ["x"]}
     labelled = store.record("a", "decision", metadata=kept, model=" model-a ")
     assert labelled.model == "model-a" and store.get(labelled.id).model == "model-a"
-    assert store.get(labelled.id).metadata == {"tags": ["x"], "model": "model-a"}
+    assert store.get(labelled.id).metadata == {"tags": ["x"], "writer_model": "model-a"}
     assert kept == {"tags": ["x"]}                       # the caller's dict is not written to
     for silent in (None, "", "  "):
         ep = store.get(store.record(f"b {silent!r}", "decision", model=silent).id)
@@ -69,11 +80,13 @@ def test_the_library_stores_the_given_model_and_nothing_when_none_is_given(store
 
 def test_a_label_that_contradicts_the_metadata_is_refused(store):
     with pytest.raises(ValueError, match="differ"):
-        store.record("a", "decision", metadata={"model": "model-b"}, model="model-a")
+        store.record("a", "decision", metadata={"writer_model": "model-b"}, model="model-a")
     with pytest.raises(ValueError, match="object"):
         store.record("a", "decision", metadata=["x"], model="model-a")
     with pytest.raises(ValueError, match="string"):
         store.record("a", "decision", model=5)
+    with pytest.raises(ValueError, match="UTF-8"):
+        store.record("a", "decision", model="model \ud83d")
     assert store.recall().total_matching == 0
 
 
@@ -86,13 +99,14 @@ def test_the_cli_takes_the_flag_then_the_variable_then_nothing(db):
     _cli(db, "record", "cleared", "--model", "", model="model-b")
     with Store(db, read_only=True) as s:
         got = {ep.content: ep.metadata for ep in s.recall().episodes}
-    assert got == {"flag": {"model": "model-a"}, "variable": {"tags": ["x"], "model": "model-b"},
+    assert got == {"flag": {"writer_model": "model-a"},
+                   "variable": {"tags": ["x"], "writer_model": "model-b"},
                    "neither": None, "cleared": None}
 
 
 def test_the_mcp_server_labels_records_from_its_environment(db, monkeypatch):
     monkeypatch.setenv("ANNEAL_MEMORY_MODEL", "model-a")
-    calls = [{"content": "plain"}, {"content": "own", "metadata": {"model": "model-b"}},
+    calls = [{"content": "plain"}, {"content": "own", "metadata": {"writer_model": "model-b"}},
              {"content": "tagged", "metadata": {"tags": ["x"]}}]
     lines = [json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {
         "name": "record", "arguments": {"episode_type": "decision", **c}}})
@@ -122,13 +136,16 @@ def test_the_filters_apply_before_the_limit(store):
     assert store.recall(tags=[], model="").total_matching == 31      # blank is no filter
     hits = search_episodes(store, "kettle whistles", limit=1, tags="home", model="model-a")
     assert [m.episode.id for m in hits] == [old.id] and hits[0].episode.model == "model-a"
-    with pytest.raises(ValueError, match="tags"):
-        store.recall(tags={"home": 1})
+    assert store.recall(tags=UserList(["home", "red"])).total_matching == 1
+    for bad in ({"home": 1}, b"home", 3):
+        with pytest.raises(ValueError, match="tags"):
+            store.recall(tags=bad)
 
 
 def test_metadata_of_any_shape_is_read_past(store, db):
-    wanted = store.record("w", "decision", metadata={"tags": "home, red", "model": "model-a"})
-    for i, meta in enumerate(({"tags": 3, "model": 4}, {"tags": [None, {"a": 1}]}, ["home"],
+    wanted = store.record("w", "decision", metadata={"tags": "home, red", "writer_model": "model-a"})
+    for i, meta in enumerate(({"tags": 3, "writer_model": 4}, {"tags": [None, {"a": 1}]}, ["home"],
+                              {"tags": ["half \ud83d"], "writer_model": "half \ud83d"},
                               {"n": float("nan"), "tags": ["other"]})):
         store.record(f"e{i}", "decision", metadata=meta)
     broken = [store.record(f"broken {i}", "decision").id for i in range(3)]
@@ -153,10 +170,11 @@ def test_cli_search_recall_and_episodes_filter_before_the_limit_and_show_the_mod
                   ("--model", "model-a")):
             out = _cli(db, *verb, "--limit", "1", *f)
             assert old.id in out and "model: model-a" in out, (verb, f, out)
-        assert old.id not in _cli(db, *verb, "--tag", "home,absent")
+        assert old.id not in _cli(db, *verb, "--tags", "home,absent")
+        assert old.id not in _cli(db, *verb, "--tag", "home,red")     # --tag is one tag
     assert "model:" not in _cli(db, "episodes", "--keyword", "note 3")
     data = json.loads(_cli(db, "search", "kettle", "--model", "model-a", "--json"))
-    assert data["total_matching"] == 1 and data["episodes"][0]["metadata"]["model"] == "model-a"
+    assert data["total_matching"] == 1 and data["episodes"][0]["metadata"]["writer_model"] == "model-a"
     # The variable labels what is written; it never narrows a search.
     assert "Found 31 " in _cli(db, "search", "kettle", model="model-a")
 
@@ -187,6 +205,12 @@ def test_a_filtered_mcp_recall_lists_no_replacement_from_outside_the_filter(stor
     assert "Replaced since" not in _recall(store, keyword="kettle is", model="model-a")
 
 
+def test_a_replacement_names_its_model(store):
+    was = store.record("the kettle is blue", "decision")
+    store.record("the kettle is green", "decision", supersedes=[was.id], model="model-a")
+    assert "[model: model-a] replaces" in _recall(store, keyword="blue")
+
+
 # -- round trip --
 
 def test_export_then_import_keeps_the_label_and_adds_none(db, tmp_path):
@@ -195,8 +219,9 @@ def test_export_then_import_keeps_the_label_and_adds_none(db, tmp_path):
     _cli(db, "record", "unlabelled")
     out, other = tmp_path / "out.json", tmp_path / "other.db"
     _cli(db, "export", "--format", "json", "-o", str(out))
+    assert "Model: model-a" in _cli(db, "export", "--format", "markdown")
     _cli(other, "init")
     _cli(other, "import", str(out), model="model-b")      # the importer wrote none of these
     with Store(other, read_only=True) as s:
         assert {e.content: e.metadata for e in s.recall().episodes} == {
-            "labelled": {"tags": ["home"], "model": "model-a"}, "unlabelled": None}
+            "labelled": {"tags": ["home"], "writer_model": "model-a"}, "unlabelled": None}

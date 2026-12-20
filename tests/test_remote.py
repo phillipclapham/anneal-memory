@@ -227,7 +227,8 @@ def test_recall_lists_pending_captures_across_the_rotation(served_outbox):
     assert lines[1] == remote._RELAYED_LABEL and len(lines) == 4
     assert all(ln.startswith("- [pending] ") for ln in lines[2:])
     # Read as the store reads filters: empty is none, since/until include the bound.
-    for args, want in (({"keyword": "funnel", "source": "", "since": ""}, "(2, showing 2)"),
+    for args, want in (({"keyword": "funnel", "source": "", "since": "", "tags": [], "model": ""},
+                        "(2, showing 2)"),
                        ({"keyword": "starter", "since": first_at, "until": first_at},
                         "(1, showing 1)"),
                        ({"keyword": "funnel", "limit": 1}, "(2, showing 1)")):
@@ -237,7 +238,8 @@ def test_recall_lists_pending_captures_across_the_rotation(served_outbox):
                  {"keyword": "funnel", "offset": 1}, {"keyword": "funnel", "limit": 0},
                  {"keyword": "funnel", "since": "2999-01-01T00:00:00Z"},
                  {"keyword": "funnel", "since": "not a time"},
-                 {"keyword": "funnel", "source": "remote:other"}, {"keyword": "absent"}):
+                 {"keyword": "funnel", "source": "remote:other"}, {"keyword": "absent"},
+                 {"keyword": "funnel", "tags": ["x"]}, {"keyword": "funnel", "model": "model-a"}):
         _s, r = call(f"/mcp/{a}", _tool("recall", args))
         assert "Pending sync" not in _text(r), args
     _s, r = call(f"/mcp/{a}", _tool("recall", {"source": "remote:claude-ai"}))

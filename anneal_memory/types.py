@@ -44,6 +44,11 @@ def trust_rank(trust: str) -> int:
         ) from None
 
 
+# The metadata key of an episode's model label. Not ``model``, which a caller's own
+# metadata may already use for something the episode is about.
+MODEL_KEY = "writer_model"
+
+
 @dataclass(frozen=True)
 class Episode:
     """A single episodic memory entry."""
@@ -67,8 +72,8 @@ class Episode:
 
     @property
     def model(self) -> str | None:
-        """The label of the model that wrote this episode (``metadata["model"]``), or
-        ``None`` when nobody gave one. A claim by whoever recorded the episode:
+        """The label of the model that wrote this episode (``metadata["writer_model"]``),
+        or ``None`` when nobody gave one. A claim by whoever recorded the episode:
         nothing checks it, and nothing in this package trusts an episode more or less
         for it."""
         return metadata_model(self.metadata)
@@ -76,9 +81,21 @@ class Episode:
 
 def metadata_model(metadata: Any) -> str | None:
     """The model label in an episode's ``metadata``, or ``None``: not an object, no
-    ``model``, or one that is not text with something in it."""
-    model = metadata.get("model") if isinstance(metadata, dict) else None
-    return (model.strip() or None) if isinstance(model, str) else None
+    :data:`MODEL_KEY`, or one that is not text with something in it. Text that cannot be
+    UTF-8 (half a surrogate pair, which JSON can carry) counts as none: SQLite and a
+    terminal both refuse it."""
+    model = metadata.get(MODEL_KEY) if isinstance(metadata, dict) else None
+    if not isinstance(model, str) or not _is_utf8(model):
+        return None
+    return model.strip() or None
+
+
+def _is_utf8(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def metadata_tags(metadata: Any) -> list[str]:

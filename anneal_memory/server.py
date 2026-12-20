@@ -72,6 +72,7 @@ from .store import (
 )
 from .types import (
     DEFAULT_TRUST,
+    MODEL_KEY,
     EpisodeType,
     TRUST_LEVELS,
     trust_rank,
@@ -373,8 +374,11 @@ _RELAYED_AFTER_NOTE = (" Episodes recorded from tools or outside readers are lis
 def _source_info(ep: Any) -> str:
     """Who wrote an episode, for a recall line: its source unless it is the default, and
     its model label when it has one."""
-    return (f" [{ep.source}]" if ep.source != "agent" else "") + (
-        f" [model: {ep.model}]" if ep.model else "")
+    return (f" [{ep.source}]" if ep.source != "agent" else "") + _model_info(ep)
+
+
+def _model_info(ep: Any) -> str:
+    return f" [model: {ep.model}]" if ep.model else ""
 
 
 def _word_match_line(match: EpisodeMatch, word_count: int) -> str:
@@ -659,8 +663,8 @@ class Server:
                 state_key=args.get("state_key"),
                 trust=trust,
                 derived_from=args.get("derived_from"),
-                # A ``model`` the call itself put in metadata stands.
-                model=(None if isinstance(metadata, dict) and "model" in metadata
+                # A label the call itself put in metadata stands.
+                model=(None if isinstance(metadata, dict) and MODEL_KEY in metadata
                        else self._model),
             )
         except ValueError as e:  # SupersessionError is a ValueError
@@ -759,7 +763,7 @@ class Server:
             if head is None:
                 continue
             rows.append((head.id, (
-                f"- ({head.id}) [{head.type.value}] {head.timestamp} replaces "
+                f"- ({head.id}) [{head.type.value}] {head.timestamp}{_model_info(head)} replaces "
                 f"{', '.join('(' + o + ')' for o in olds)}: {_truncate(head.content, 300)}")))
         if not rows:
             return ""

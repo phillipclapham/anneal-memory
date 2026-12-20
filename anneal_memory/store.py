@@ -238,6 +238,8 @@ _LOG = logging.getLogger("anneal-memory")
 from .types import (
     DEFAULT_TRUST,
     DeleteResult,
+    MODEL_KEY,
+    _is_utf8,
     metadata_model,
     metadata_tags,
     OriginKeyStatus,
@@ -3036,13 +3038,15 @@ def _model_label(model: object) -> str | None:
         return None
     if not isinstance(model, str):
         raise ValueError(f"model must be a string, not {type(model).__name__}")
+    if not _is_utf8(model):
+        raise ValueError(f"model {model!r} is not valid UTF-8 text")
     return model.strip() or None
 
 
 def _tag_filter(tags: object) -> list[str]:
     """The tags a recall asks for: one tag or several, trimmed, blank ones left out."""
     wanted = [tags] if isinstance(tags, str) else [] if tags is None else tags
-    if not isinstance(wanted, (list, tuple)) or not all(isinstance(t, str) for t in wanted):
+    if not isinstance(wanted, Sequence) or not all(isinstance(t, str) for t in wanted):
         raise ValueError("tags must be a string or a list of strings")
     return list(dict.fromkeys(t.strip() for t in wanted if t.strip()))
 _RANK_K1 = 1.2
@@ -4432,7 +4436,7 @@ class Store:
                 raises :class:`IdempotencyConflictError`. Checked before
                 ``origin_key``. Keys never expire in this generation.
             model: The label of the model that wrote the episode, stored as
-                ``metadata["model"]`` and read back as :attr:`Episode.model`. The
+                ``metadata["writer_model"]`` and read back as :attr:`Episode.model`. The
                 caller's claim, never checked. Omitted or blank, the episode has no
                 label: the library guesses none and reads no environment variable
                 for it.
@@ -4447,7 +4451,7 @@ class Store:
                 deleted episode (a key is never reused).
             ValueError: ``state_key`` is not a valid key.
             ValueError: ``model`` is not text, or ``metadata`` is not a dict or
-                already names another ``model``.
+                already names another ``writer_model``.
             ValueError: ``trust`` is not a known trust class, or is above the
                 Store's ``trust_ceiling``, or a ``derived_from`` source does not
                 exist.
@@ -4476,11 +4480,11 @@ class Store:
         if model is not None:
             if metadata is not None and not isinstance(metadata, dict):
                 raise ValueError("metadata must be an object to carry a model label")
-            if metadata and metadata.get("model", model) != model:
+            if metadata and metadata.get(MODEL_KEY, model) != model:
                 raise ValueError(
-                    f"model {model!r} and metadata['model'] {metadata['model']!r} differ; "
+                    f"model {model!r} and metadata[{MODEL_KEY!r}] {metadata[MODEL_KEY]!r} differ; "
                     "give one")
-            metadata = {**(metadata or {}), "model": model}
+            metadata = {**(metadata or {}), MODEL_KEY: model}
         meta_json = json.dumps(metadata) if metadata is not None else None
         old_ids = _normalize_supersedes(supersedes)
         key = normalize_state_key(state_key) if state_key is not None else None

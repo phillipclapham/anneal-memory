@@ -105,7 +105,7 @@ from .origin import strip_hidden_controls
 from .server import _RELAYED_LABEL, Server, _tool_result
 from .remote_oauth import (MAX_FORM_BYTES, MAX_REGISTER_BYTES, MAX_WINDOW_S, PAGE_HEADERS,
                            UNAVAILABLE, OAuth, path_for_log)
-from .store import Store
+from .store import Store, _model_label, _tag_filter
 from .types import EpisodeType
 
 logger = logging.getLogger("anneal-memory.remote")
@@ -421,7 +421,10 @@ def _pending_matches(rec: dict[str, Any], args: dict[str, Any]) -> bool:
     them: an empty filter is no filter, and since/until compare the timestamp
     strings, bound included (``Store._recall_conditions``: ``timestamp >= ?``). A
     filter that is not a string excludes it. Keyword matching is an approximation
-    of the store's (the phrase, or every word of it), shown in its own block."""
+    of the store's (the phrase, or every word of it), shown in its own block. A
+    capture carries no tags and no model label, so either filter excludes it."""
+    if _tag_filter(args.get("tags")) or _model_label(args.get("model")):
+        return False
     etype = args.get("episode_type")
     if etype and rec["episode_type"] != etype:
         return False

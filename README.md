@@ -238,13 +238,13 @@ A memory can outlive the model that wrote it. An episode can carry a label namin
 export ANNEAL_MEMORY_MODEL=model-a            # or: record --model model-a
 anneal-memory record "Chose PostgreSQL for ACID" --type decision --tags database,storage
 anneal-memory search "PostgreSQL" --model model-a
-anneal-memory episodes --tag database --tag storage     # an episode must have both
+anneal-memory episodes --tag database --tag storage     # an episode must have both; or --tags database,storage
 ```
 
-- **Setting it.** On the command line, `--model` wins over `ANNEAL_MEMORY_MODEL`, and `--model ''` records no label. In the library, pass `store.record(..., model="model-a")`; the library does not read the variable. For MCP, set `ANNEAL_MEMORY_MODEL` in the `env` of the server's entry in your harness's config: it labels every episode that server records, except one whose own `metadata` has a `model`. The server reads it once at start, so if you change models inside a running session the label stays the old one until the server restarts.
+- **Setting it.** On the command line, `--model` wins over `ANNEAL_MEMORY_MODEL`, and `--model ''` records no label. In the library, pass `store.record(..., model="model-a")`; the library does not read the variable. For MCP, set `ANNEAL_MEMORY_MODEL` in the `env` of the server's entry in your harness's config: it labels every episode that server records, except one whose own `metadata` has a `writer_model`. The server reads it once at start, so if you change models inside a running session the label stays the old one until the server restarts.
 - **Absent means absent.** With no label given, the episode has none. Nothing is guessed, and episodes from before you set one stay unlabelled.
 - **It is a claim, not proof.** Whoever sets the variable chooses the text; nothing checks it, and it does not change how far an episode is trusted.
-- **Filtering.** `search`, `recall` and `episodes` take `--tag` and `--model`; `store.recall`, `search_episodes` and the MCP `recall` tool take `tags` and `model`. Both match the whole text, case included, and both apply before the limit, so a small limit never hides a match. The label is stored in the episode's metadata (`metadata["model"]`, `Episode.model`), so exports and imports carry it.
+- **Filtering.** `search`, `recall` and `episodes` take `--tag` (repeatable), `--tags` (comma-separated) and `--model`; `store.recall`, `search_episodes` and the MCP `recall` tool take `tags` and `model`. Both match the whole text, case included, and both apply before the limit, so a small limit never hides a match. The label is stored in the episode's metadata (`metadata["writer_model"]`, `Episode.model`), so exports and imports carry it.
 
 ## Prospective memory: spores and intentions
 

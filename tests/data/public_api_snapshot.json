@@ -618,10 +618,23 @@
       "default": null,
       "dest": "tag",
       "flags": [
-       "--tag",
-       "--tags"
+       "--tag"
       ],
       "metavar": "TAG",
+      "nargs": null,
+      "required": false,
+      "type": null
+     },
+     {
+      "action": "_StoreAction",
+      "choices": null,
+      "const": null,
+      "default": null,
+      "dest": "tags",
+      "flags": [
+       "--tags"
+      ],
+      "metavar": null,
       "nargs": null,
       "required": false,
       "type": null
@@ -2032,10 +2045,23 @@
       "default": null,
       "dest": "tag",
       "flags": [
-       "--tag",
-       "--tags"
+       "--tag"
       ],
       "metavar": "TAG",
+      "nargs": null,
+      "required": false,
+      "type": null
+     },
+     {
+      "action": "_StoreAction",
+      "choices": null,
+      "const": null,
+      "default": null,
+      "dest": "tags",
+      "flags": [
+       "--tags"
+      ],
+      "metavar": null,
       "nargs": null,
       "required": false,
       "type": null
@@ -2563,10 +2589,23 @@
       "default": null,
       "dest": "tag",
       "flags": [
-       "--tag",
-       "--tags"
+       "--tag"
       ],
       "metavar": "TAG",
+      "nargs": null,
+      "required": false,
+      "type": null
+     },
+     {
+      "action": "_StoreAction",
+      "choices": null,
+      "const": null,
+      "default": null,
+      "dest": "tags",
+      "flags": [
+       "--tags"
+      ],
+      "metavar": null,
       "nargs": null,
       "required": false,
       "type": null

@@ -104,6 +104,16 @@ def test_mcp_refuses_a_writer_model_that_is_not_utf8(store):
     assert store.recall().total_matching == 0
 
 
+@pytest.mark.parametrize("model", ["model-a", None])
+def test_mcp_takes_metadata_that_is_not_an_object_whatever_its_label(store, model):
+    """The server's label does not decide whether a write is taken."""
+    for meta in (["x"], "note"):
+        reply = Server(store, model=model)._tool_record(
+            {"content": "a", "episode_type": "decision", "metadata": meta})
+        assert not reply.get("isError"), reply
+    assert [e.model for e in store.recall().episodes] == [None, None]
+
+
 def test_the_cli_takes_the_flag_then_the_variable_then_nothing(db):
     _cli(db, "init")
     said = json.loads(_cli(db, "record", "flag", "--model", "model-a", "--json", model="model-b"))

@@ -665,9 +665,12 @@ class Server:
                 state_key=args.get("state_key"),
                 trust=trust,
                 derived_from=args.get("derived_from"),
-                # A label the call itself put in metadata stands.
-                model=(None if isinstance(metadata, dict) and MODEL_KEY in metadata
-                       else self._model),
+                # A label the call itself put in metadata stands; metadata that is
+                # not an object gets none, so the server's label never decides
+                # whether a write is taken.
+                model=(self._model if metadata is None
+                       or (isinstance(metadata, dict) and MODEL_KEY not in metadata)
+                       else None),
             )
         except ValueError as e:  # SupersessionError is a ValueError
             return _tool_result(f"Error: {e}", is_error=True)

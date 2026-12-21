@@ -118,6 +118,8 @@ from .store import (
     StorePathError,
     _anchored_path,
     _is_in_memory,
+    _model_label,
+    _tag_filter,
     connect as sqlite_connect,
     sqlite_path,
     Store,
@@ -671,7 +673,14 @@ def _metadata_filters(args: argparse.Namespace) -> dict[str, Any]:
     must have every tag named."""
     tags = [*(getattr(args, "tag", None) or []),
             *(t for group in (getattr(args, "tags", None) or []) for t in group.split(","))]
-    return {"tags": tags, "model": getattr(args, "model", None)}
+    model = getattr(args, "model", None)
+    try:  # a value the store refuses (not UTF-8) is a one-line refusal, not a traceback
+        _tag_filter(tags)
+        _model_label(model)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    return {"tags": tags, "model": model}
 
 
 def cmd_episodes(args: argparse.Namespace) -> None:

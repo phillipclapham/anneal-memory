@@ -205,6 +205,21 @@ def test_a_tag_that_is_not_utf8_is_refused(store):
     assert reply["isError"] and "UTF-8" in reply["content"][0]["text"], reply
 
 
+@pytest.mark.parametrize("cmd", [["episodes"], ["search", "x"]])
+@pytest.mark.parametrize("flag,what", [("--model", "model"), ("--tag", "tag")])
+def test_cli_filter_not_utf8_is_a_one_line_refusal(db, cmd, flag, what):
+    _cli(db, "init")
+    env = {k: v for k, v in os.environ.items() if k != "ANNEAL_MEMORY_MODEL"}
+    env["PYTHONPATH"] = str(_REPO)
+    done = subprocess.run(
+        [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), *cmd, flag, b"bad \xff"],
+        capture_output=True, timeout=120, env=env)
+    err = done.stderr.decode("utf-8", "backslashreplace")
+    assert done.returncode == 1 and done.stdout == b""
+    assert "Traceback" not in err
+    assert err.splitlines() == [f"Error: {what} 'bad \\udcff' is not valid UTF-8 text"], err
+
+
 def test_cli_search_recall_and_episodes_filter_before_the_limit_and_show_the_model(db):
     with Store(db) as s:
         old = s.record("kettle is blue", "decision", metadata={"tags": ["home", "red"]},

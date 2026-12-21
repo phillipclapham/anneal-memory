@@ -97,6 +97,15 @@ def test_a_label_that_contradicts_the_metadata_is_refused(store):
                         model=" model-a ").model == "model-a"
 
 
+def test_without_a_model_metadata_of_any_shape_is_stored_as_given(store):
+    """Store.record's Raises: non-dict metadata is refused only when a model is given."""
+    for meta in (["x"], "note", 5, {"writer_model": "said-by-caller"}):
+        assert store.record("a", "decision", metadata=meta).metadata == meta
+    with pytest.raises(ValueError, match="object"):
+        store.record("a", "decision", metadata=["x"], model="model-a")
+    assert store.recall().total_matching == 4
+
+
 def test_mcp_refuses_a_writer_model_that_is_not_utf8(store):
     reply = Server(store, model="model-a")._tool_record(
         {"content": "a", "episode_type": "decision", "metadata": {"writer_model": "bad \ud83d"}})

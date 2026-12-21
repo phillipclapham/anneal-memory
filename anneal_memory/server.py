@@ -654,6 +654,8 @@ class Server:
             return _tool_result("Error: episode_type is required", is_error=True)
 
         try:
+            if isinstance(metadata, dict) and MODEL_KEY in metadata:
+                _model_label(metadata[MODEL_KEY])  # refused as the model= argument is
             ep = self._store.record(
                 content=content,
                 episode_type=episode_type,

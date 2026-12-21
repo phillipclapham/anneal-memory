@@ -667,8 +667,10 @@ def cmd_status(args: argparse.Namespace) -> None:
 
 def _metadata_filters(args: argparse.Namespace) -> dict[str, Any]:
     """The ``--tag``, ``--tags`` and ``--model`` filters as recall's arguments. Only
-    ``--tags`` splits at commas, as ``record --tags`` does."""
-    tags = [*(getattr(args, "tag", None) or []), *(getattr(args, "tags", None) or "").split(",")]
+    ``--tags`` splits at commas, as ``record --tags`` does; both repeat, and an episode
+    must have every tag named."""
+    tags = [*(getattr(args, "tag", None) or []),
+            *(t for group in (getattr(args, "tags", None) or []) for t in group.split(","))]
     return {"tags": tags, "model": getattr(args, "model", None)}
 
 
@@ -3900,8 +3902,8 @@ def _add_metadata_filters(sub: argparse.ArgumentParser) -> None:
     sub.add_argument("--tag", action="append", metavar="TAG", default=None,
                      help="Only episodes with this tag, matched whole (repeatable: an "
                           "episode must have every one)")
-    sub.add_argument("--tags", default=None,
-                     help="The same for several, comma-separated")
+    sub.add_argument("--tags", action="append", default=None,
+                     help="The same for several, comma-separated (repeatable)")
     sub.add_argument("--model", default=None,
                      help="Only episodes labelled with this model, matched whole")
 

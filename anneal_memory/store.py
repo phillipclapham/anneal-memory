@@ -3023,12 +3023,17 @@ _HAS_TAG_FUNCTION = "anneal_has_tag"
 _MODEL_FUNCTION = "anneal_model"
 
 
-def _metadata_or_none(raw: bytes | None) -> Any:
-    """An episode row's metadata, or None when there is none or it does not parse (the
-    row is then read without it, as :meth:`Store._row_to_episode` reads it)."""
+def _metadata_or_none(raw: bytes | None, kind: str = "blob") -> Any:
+    """An episode row's metadata, or None when there is none or it does not parse, read
+    as :meth:`Store._row_to_episode` reads it: a TEXT value (``kind``, SQLite's
+    ``typeof``) as text, which must be UTF-8 and take no byte-order mark, a BLOB as
+    bytes. The SQL passes the value as bytes so text that is not UTF-8 cannot fail the
+    call."""
+    if not raw:
+        return None
     try:
-        return json.loads(raw) if raw else None
-    except (ValueError, RecursionError):
+        return json.loads(raw.decode("utf-8") if kind == "text" else raw)
+    except (ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
         return None
 
 
@@ -3048,6 +3053,9 @@ def _tag_filter(tags: object) -> list[str]:
     wanted = [tags] if isinstance(tags, str) else [] if tags is None else tags
     if not isinstance(wanted, Sequence) or not all(isinstance(t, str) for t in wanted):
         raise ValueError("tags must be a string or a list of strings")
+    bad = next((t for t in wanted if not _is_utf8(t)), None)
+    if bad is not None:
+        raise ValueError(f"tag {bad!r} is not valid UTF-8 text")
     return list(dict.fromkeys(t.strip() for t in wanted if t.strip()))
 _RANK_K1 = 1.2
 _RANK_B = 0.3
@@ -3281,11 +3289,11 @@ def connect(
     register_writer_schema(conn)
     # The tag and model filters read metadata in Python: SQLite's JSON functions may be
     # missing from a build, and one row of bad JSON would fail the whole query.
-    conn.create_function(_HAS_TAG_FUNCTION, 2,
-                         lambda raw, tag: tag in metadata_tags(_metadata_or_none(raw)),
+    conn.create_function(_HAS_TAG_FUNCTION, 3,
+                         lambda raw, kind, tag: tag in metadata_tags(_metadata_or_none(raw, kind)),
                          deterministic=True)
-    conn.create_function(_MODEL_FUNCTION, 1,
-                         lambda raw: metadata_model(_metadata_or_none(raw)),
+    conn.create_function(_MODEL_FUNCTION, 2,
+                         lambda raw, kind: metadata_model(_metadata_or_none(raw, kind)),
                          deterministic=True)
     # Deleted content is overwritten with zeros, not left in freed space (W3
     # erasure, ruled "fix both" 10-13). Per connection, not stored in the file: a
@@ -4480,9 +4488,10 @@ class Store:
         if model is not None:
             if metadata is not None and not isinstance(metadata, dict):
                 raise ValueError("metadata must be an object to carry a model label")
-            if metadata and metadata.get(MODEL_KEY, model) != model:
+            given = metadata.get(MODEL_KEY, model) if metadata else model
+            if (given.strip() if isinstance(given, str) else given) != model:
                 raise ValueError(
-                    f"model {model!r} and metadata[{MODEL_KEY!r}] {metadata[MODEL_KEY]!r} differ; "
+                    f"model {model!r} and metadata[{MODEL_KEY!r}] {given!r} differ; "
                     "give one")
             metadata = {**(metadata or {}), MODEL_KEY: model}
         meta_json = json.dumps(metadata) if metadata is not None else None
@@ -7958,10 +7967,10 @@ class Store:
             params.append(source)
         # As bytes: metadata that is not valid UTF-8 would fail the call itself.
         for tag in tags:
-            conditions.append(f"{_HAS_TAG_FUNCTION}(CAST(metadata AS BLOB), ?)")
+            conditions.append(f"{_HAS_TAG_FUNCTION}(CAST(metadata AS BLOB), typeof(metadata), ?)")
             params.append(tag)
         if model is not None:
-            conditions.append(f"{_MODEL_FUNCTION}(CAST(metadata AS BLOB)) = ?")
+            conditions.append(f"{_MODEL_FUNCTION}(CAST(metadata AS BLOB), typeof(metadata)) = ?")
             params.append(model)
         has_links = self._has_supersessions_table()
         if has_links and not include_superseded:

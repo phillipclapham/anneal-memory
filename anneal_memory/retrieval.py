@@ -359,12 +359,13 @@ def _fetch_episode_candidates(
     words: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, Episode], dict[str, int], int]:
     """Per-keyword episode candidates → (unioned candidate episodes, per-keyword document
-    frequency, corpus size). One :meth:`Store.keyword_candidates` call: a single scan
+    frequency, corpus size). One ``Store._keyword_scan`` call: a single scan
     for every keyword instead of a count and a fetch per keyword, with the corpus size
     for corpus-IDF (:func:`_query_weights`) read in the same snapshot. ``doc_freq[kw]``
     is the EXACT, uncapped match count, as ``RecallResult.total_matching`` reports it.
     ``filters`` (``since`` / ``episode_type`` / ``source`` / ``include_superseded`` /
-    ``tags`` / ``model``) go straight to ``Store.recall`` so a filtered query narrows the candidates in SQL.
+    ``tags`` / ``model``) go straight to that scan, whose WHERE is the one ``Store.recall``
+    builds, so a filtered query narrows the candidates in SQL.
     ``uncapped`` (query mode) fetches up to :data:`QUERY_CANDIDATE_LIMIT` matches of each
     keyword instead of the newest :data:`CANDIDATE_LIMIT_PER_KEYWORD`: an explicit query
     should not lose an older episode that matches several words to a modest pile of newer

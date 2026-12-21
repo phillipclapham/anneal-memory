@@ -44,8 +44,12 @@ def _cli(db, *argv, model=None):
     return done.stdout
 
 
+def _recall_reply(store, **args) -> dict:
+    return Server(store)._tool_recall(args)
+
+
 def _recall(store, **args) -> str:
-    return Server(store)._tool_recall(args)["content"][0]["text"]
+    return _recall_reply(store, **args)["content"][0]["text"]
 
 
 def _newer_noise(store, n=30, word="kettle"):
@@ -87,6 +91,16 @@ def test_a_label_that_contradicts_the_metadata_is_refused(store):
         store.record("a", "decision", model=5)
     with pytest.raises(ValueError, match="UTF-8"):
         store.record("a", "decision", model="model \ud83d")
+    assert store.recall().total_matching == 0
+    # The same label given both ways, spaced alike, is one label.
+    assert store.record("a", "decision", metadata={"writer_model": " model-a "},
+                        model=" model-a ").model == "model-a"
+
+
+def test_mcp_refuses_a_writer_model_that_is_not_utf8(store):
+    reply = Server(store, model="model-a")._tool_record(
+        {"content": "a", "episode_type": "decision", "metadata": {"writer_model": "bad \ud83d"}})
+    assert reply["isError"] and "UTF-8" in reply["content"][0]["text"], reply
     assert store.recall().total_matching == 0
 
 
@@ -159,6 +173,28 @@ def test_metadata_of_any_shape_is_read_past(store, db):
     assert [e.id for e in store.recall(model="model-a").episodes] == [wanted.id]
 
 
+def test_the_filters_match_only_metadata_the_episode_reads(store, db):
+    """Text with a byte-order mark does not parse as an episode's metadata, so no filter
+    matches it; the same JSON as a BLOB parses both ways."""
+    as_text, as_blob = (store.record(f"r{i}", "decision").id for i in range(2))
+    raw = '{"writer_model": "old", "tags": ["green"]}'
+    conn = sqlite3.connect(db)
+    register_writer_schema(conn)
+    conn.execute("UPDATE episodes SET metadata = ? WHERE id = ?", ("\ufeff" + raw, as_text))
+    conn.execute("UPDATE episodes SET metadata = ? WHERE id = ?", (raw.encode(), as_blob))
+    conn.commit()
+    conn.close()
+    for found in (store.recall(model="old"), store.recall(tags="green")):
+        assert [(e.id, e.model) for e in found.episodes] == [(as_blob, "old")]
+
+
+def test_a_tag_that_is_not_utf8_is_refused(store):
+    with pytest.raises(ValueError, match="UTF-8"):
+        store.recall(tags=["bad \ud83d"])
+    reply = _recall_reply(store, tags=["bad \ud83d"])
+    assert reply["isError"] and "UTF-8" in reply["content"][0]["text"], reply
+
+
 def test_cli_search_recall_and_episodes_filter_before_the_limit_and_show_the_model(db):
     with Store(db) as s:
         old = s.record("kettle is blue", "decision", metadata={"tags": ["home", "red"]},
@@ -171,6 +207,8 @@ def test_cli_search_recall_and_episodes_filter_before_the_limit_and_show_the_mod
             out = _cli(db, *verb, "--limit", "1", *f)
             assert old.id in out and "model: model-a" in out, (verb, f, out)
         assert old.id not in _cli(db, *verb, "--tags", "home,absent")
+        assert old.id not in _cli(db, *verb, "--tags", "absent", "--tags", "home")  # every one
+        assert old.id in _cli(db, *verb, "--tags", "home", "--tags", "red", "--tag", "home")
         assert old.id not in _cli(db, *verb, "--tag", "home,red")     # --tag is one tag
     assert "model:" not in _cli(db, "episodes", "--keyword", "note 3")
     data = json.loads(_cli(db, "search", "kettle", "--model", "model-a", "--json"))

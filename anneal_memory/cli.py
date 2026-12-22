@@ -834,13 +834,14 @@ def cmd_record(args: argparse.Namespace) -> None:
 
     with _open_store(args, trust_ceiling="operator" if via else DEFAULT_TRUST) as store:
         metadata = None
-        if args.tags:
-            metadata = {"tags": [t.strip() for t in args.tags.split(",")]}
         model = getattr(args, "model", None)
         if model is None:
             model = os.environ.get("ANNEAL_MEMORY_MODEL")
 
         try:
+            if args.tags:  # every --tags kept; a tag no filter could name is refused
+                tags = _tag_filter([t for group in args.tags for t in group.split(",")])
+                metadata = {"tags": tags} if tags else None
             episode = store.record(
                 content=content,
                 episode_type=args.type,
@@ -4027,7 +4028,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.environ.get("ANNEAL_MEMORY_SOURCE", "cli"),
         help="Source attribution (default: cli, or ANNEAL_MEMORY_SOURCE env var)",
     )
-    sub.add_argument("--tags", help="Comma-separated tags")
+    sub.add_argument("--tags", action="append", default=None,
+                     help="Comma-separated tags (repeatable)")
     sub.add_argument(
         "--model", default=None,
         help="Label of the model writing this episode (default: the ANNEAL_MEMORY_MODEL "

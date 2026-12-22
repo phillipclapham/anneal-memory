@@ -1,0 +1,51 @@
+"""Day review 1222: each test is a failure reproduced on 82c0486, the reviewed commit."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from anneal_memory import Store
+
+_REPO = Path(__file__).resolve().parent.parent
+
+
+def _cli(db, *argv):
+    env = {k: v for k, v in os.environ.items() if k != "ANNEAL_MEMORY_MODEL"}
+    env["PYTHONPATH"] = str(_REPO)
+    return subprocess.run(
+        [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), *argv],
+        capture_output=True, timeout=120, env=env)
+
+
+def _tags(db):
+    done = _cli(db, "episodes", "--json")
+    assert done.returncode == 0, done.stderr
+    return [e["metadata"].get("tags") if e["metadata"] else None
+            for e in json.loads(done.stdout)["episodes"]]
+
+
+def test_a_repeated_record_tags_keeps_every_tag(tmp_path):
+    db = tmp_path / "m.db"
+    assert _cli(db, "init").returncode == 0
+    done = _cli(db, "record", "kettle one", "--tags", "alpha", "--tags", "beta,gamma")
+    assert done.returncode == 0, done.stderr
+    assert _tags(db) == [["alpha", "beta", "gamma"]]
+    found = _cli(db, "search", "kettle", "--tag", "alpha")
+    assert b"kettle one" in found.stdout, found
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="arguments are text on Windows")
+def test_record_refuses_a_tag_that_is_not_utf8(tmp_path):
+    db = tmp_path / "m.db"
+    assert _cli(db, "init").returncode == 0
+    done = _cli(db, "record", "kettle two", "--type", "decision", "--tags", b"ok,caf\xe9")
+    assert done.returncode == 1 and done.stderr.startswith(b"Error: "), done
+    assert b"Nothing was recorded" in done.stderr
+    assert _tags(db) == []

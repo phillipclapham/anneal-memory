@@ -3397,6 +3397,15 @@ def _takes_a_file(directory: str) -> bool:
     return True
 
 
+def _current_directory() -> str | None:
+    """The current directory, or None when it cannot be read (it was removed): tempfile
+    cannot have fallen back to a directory that is not there."""
+    try:
+        return os.path.realpath(os.getcwd())
+    except OSError:
+        return None
+
+
 def _private_sidecar_base(owner: object) -> tuple[Path, Callable[[], object] | None]:
     """A path for an in-memory store's side files, in a directory of its own, and the
     call that removes that directory.
@@ -3418,7 +3427,7 @@ def _private_sidecar_base(owner: object) -> tuple[Path, Callable[[], object] | N
         named = [os.environ.get(v) or "" for v in ("TMPDIR", "TEMP", "TMP")]
         if (os.path.realpath(base) not in map(os.path.realpath, _usual_temp_dirs())
                 and not any(d and _takes_a_file(d) for d in named)
-                and os.path.realpath(base) == os.path.realpath(os.getcwd())):
+                and os.path.realpath(base) == _current_directory()):
             raise FileNotFoundError(base)
         made = tempfile.mkdtemp(prefix="anneal-memory-", dir=base)
     except OSError:

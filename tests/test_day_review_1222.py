@@ -65,3 +65,19 @@ def test_record_refuses_a_tag_that_is_not_utf8(tmp_path):
     assert done.returncode == 1 and done.stderr.startswith(b"Error: "), done
     assert b"Nothing was recorded" in done.stderr
     assert _tags(db) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="Windows does not remove a process's current directory")
+def test_a_tempdir_the_program_set_is_used_from_a_removed_directory(tmp_path, monkeypatch):
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.delenv(name, raising=False)
+    chosen, gone = tmp_path / "chosen", tmp_path / "gone"
+    chosen.mkdir()
+    gone.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(chosen))
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    with Store(":memory:") as store:
+        assert store.continuity_path.parent.parent == chosen.resolve()
+    assert os.listdir(chosen) == []

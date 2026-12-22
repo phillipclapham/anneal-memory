@@ -32,6 +32,7 @@ from .common import (HAIKU, OPUS_5_6, SONNET, SONNET_5_6, BudgetExceeded, Client
                      cluster_bootstrap, mean)
 
 MODELS = {"haiku": HAIKU, "sonnet": SONNET, "sonnet-5.6": SONNET_5_6, "opus-5.6": OPUS_5_6}
+REREADERS = " | ".join(m for m in MODELS if m != "haiku") + " | or:<OpenRouter model id>"
 
 
 def clients(args, ledger: Ledger, or_ledger: Ledger | None = None):
@@ -128,6 +129,8 @@ def cmd_gen(args) -> None:
 
 
 def cmd_reread(args, kind: str) -> None:
+    if not (args.reader in MODELS and args.reader != "haiku" or args.reader.startswith("or:")):
+        sys.exit(f"--reader {args.reader!r}: reread takes {REREADERS}")
     out = Path(args.out)
     (out / "units").mkdir(parents=True, exist_ok=True)
     data = Path(args.data)
@@ -135,7 +138,6 @@ def cmd_reread(args, kind: str) -> None:
     src = sorted((Path(args.from_run) / "units").glob("*.json"))[args.offset:args.offset + args.limit]
     ledger, or_ledger = Ledger(), orouter.ORLedger()
     main, judge, reader = clients(args, ledger, or_ledger)
-    assert reader is not None, "--reader sonnet or --reader or:<model> required"
     pending = [p for p in src if not (out / "units" / p.name).exists()]
     if args.est_unit_usd * len(pending) > args.budget:
         sys.exit(f"projected ${args.est_unit_usd * len(pending):.2f} for {len(pending)} pending units passes budget ${args.budget:.2f}; not started")
@@ -263,7 +265,7 @@ def main() -> None:
     pa.add_argument("--or-budget", type=float, required=True, help="OpenRouter budget per model, USD")
     for name in ("row-a", "row-b", "reread-a", "reread-b"):
         r = sub.add_parser(name)
-        readers = " | ".join(MODELS) + (" | or:<OpenRouter model id>" if name.startswith("reread") else "")
+        readers = REREADERS if name.startswith("reread") else " | ".join(MODELS)
         r.add_argument("--data", required=True)
         r.add_argument("--out", required=True)
         r.add_argument("--budget", type=float, required=True)

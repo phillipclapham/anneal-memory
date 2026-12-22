@@ -198,6 +198,39 @@ def test_the_filters_match_only_metadata_the_episode_reads(store, db):
         assert [(e.id, e.model) for e in found.episodes] == [(as_blob, "old")]
 
 
+@pytest.mark.parametrize("encoding", ["UTF-8", "UTF-16le", "UTF-16be"])
+def test_the_filters_read_metadata_in_the_databases_own_encoding(db, encoding):
+    conn = sqlite3.connect(db)
+    conn.execute(f"PRAGMA encoding = '{encoding}'")
+    conn.execute("CREATE TABLE t (x)")
+    conn.execute("DROP TABLE t")
+    conn.commit()
+    conn.close()
+    with Store(db) as s:
+        wanted, marked = (s.record("kettle", "decision", metadata={"tags": ["café"]},
+                                   model="model-a").id for _ in range(2))
+        conn = sqlite3.connect(db)
+        register_writer_schema(conn)
+        assert conn.execute("PRAGMA encoding").fetchone()[0] == encoding
+        conn.execute("UPDATE episodes SET metadata = char(65279) || metadata WHERE id = ?",
+                     (marked,))
+        conn.commit()
+        conn.close()
+        for found in (s.recall(tags="café"), s.recall(model="model-a")):
+            assert [e.id for e in found.episodes] == [wanted]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="arguments are text on Windows")
+@pytest.mark.parametrize("flag", [b"--tag", b"--tags", b"--model"])
+def test_the_cli_refuses_a_filter_that_is_not_utf8(db, flag):
+    _cli(db, "init")
+    for verb in ([b"search", b"kettle"], [b"recall", b"kettle"], [b"episodes"]):
+        done = subprocess.run(
+            [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), *verb, flag, b"caf\xe9"],
+            capture_output=True, env={**os.environ, "PYTHONPATH": str(_REPO)})
+        assert done.returncode == 1 and done.stderr.startswith(b"Error: "), done
+
+
 def test_a_tag_that_is_not_utf8_is_refused(store):
     with pytest.raises(ValueError, match="UTF-8"):
         store.recall(tags=["bad \ud83d"])

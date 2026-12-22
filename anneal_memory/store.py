@@ -3026,13 +3026,19 @@ _MODEL_FUNCTION = "anneal_model"
 def _metadata_or_none(raw: bytes | None, kind: str = "blob") -> Any:
     """An episode row's metadata, or None when there is none or it does not parse, read
     as :meth:`Store._row_to_episode` reads it: a TEXT value (``kind``, SQLite's
-    ``typeof``) as text, which must be UTF-8 and take no byte-order mark, a BLOB as
-    bytes. The SQL passes the value as bytes so text that is not UTF-8 cannot fail the
-    call."""
+    ``typeof``) as text, which takes no byte-order mark, a BLOB as bytes. The SQL
+    passes the value as bytes so text that does not decode cannot fail the call; the
+    bytes of a TEXT value are in the database's encoding, UTF-8 or UTF-16, which JSON
+    shows in its first four."""
     if not raw:
         return None
     try:
-        return json.loads(raw.decode("utf-8") if kind == "text" else raw)
+        if kind == "text":
+            encoding = json.detect_encoding(raw)
+            if encoding in ("utf-8-sig", "utf-16", "utf-32"):  # a byte-order mark
+                return None
+            return json.loads(raw.decode(encoding))
+        return json.loads(raw)
     except (ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
         return None
 

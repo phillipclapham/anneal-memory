@@ -114,6 +114,8 @@ from .spores import (
     germination_tier,
 )
 from .store import (
+    _model_label,
+    _tag_filter,
     AnnealMemoryError,
     StorePathError,
     _anchored_path,
@@ -671,7 +673,11 @@ def _metadata_filters(args: argparse.Namespace) -> dict[str, Any]:
     must have every tag named."""
     tags = [*(getattr(args, "tag", None) or []),
             *(t for group in (getattr(args, "tags", None) or []) for t in group.split(","))]
-    return {"tags": tags, "model": getattr(args, "model", None)}
+    try:  # an argument that is not UTF-8 is refused here, not as a traceback from recall
+        return {"tags": _tag_filter(tags), "model": _model_label(getattr(args, "model", None))}
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 
 def cmd_episodes(args: argparse.Namespace) -> None:

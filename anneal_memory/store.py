@@ -4473,8 +4473,8 @@ class Store:
             ValueError: ``origin_key`` is outside the grammar, or belonged to a
                 deleted episode (a key is never reused).
             ValueError: ``state_key`` is not a valid key.
-            ValueError: ``model`` is not text, or ``metadata`` is not a dict or
-                already names another ``writer_model``.
+            ValueError: ``model`` is not text, or, with a ``model``, ``metadata``
+                is not a dict or already names another ``writer_model``.
             ValueError: ``trust`` is not a known trust class, or is above the
                 Store's ``trust_ceiling``, or a ``derived_from`` source does not
                 exist.

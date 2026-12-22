@@ -42,6 +42,22 @@ def test_a_repeated_record_tags_keeps_every_tag(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="arguments are text on Windows")
+@pytest.mark.parametrize("argv", [
+    [b"search", b"caf\xe9"],
+    [b"recall", b"caf\xe9"],
+    [b"search", b"kettle", b"--source", b"caf\xe9"],
+    [b"episodes", b"--keyword", b"caf\xe9"],
+    [b"episodes", b"--source", b"caf\xe9"],
+])
+def test_search_and_episodes_refuse_text_that_is_not_utf8(tmp_path, argv):
+    db = tmp_path / "m.db"
+    assert _cli(db, "init").returncode == 0
+    done = _cli(db, *argv)
+    assert done.returncode == 1 and done.stderr.startswith(b"Error: "), done
+    assert b"Traceback" not in done.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="arguments are text on Windows")
 def test_record_refuses_a_tag_that_is_not_utf8(tmp_path):
     db = tmp_path / "m.db"
     assert _cli(db, "init").returncode == 0

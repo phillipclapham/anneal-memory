@@ -141,6 +141,7 @@ from .types import (
     DEFAULT_TRUST,
     TRUST_LEVELS,
     EpisodeType,
+    _is_utf8,
     metadata_model,
     trust_rank,
 )
@@ -680,8 +681,18 @@ def _metadata_filters(args: argparse.Namespace) -> dict[str, Any]:
         sys.exit(1)
 
 
+def _text_args_or_exit(args: argparse.Namespace, *names: str) -> None:
+    """Refuse, as the filters above do, a text argument that is not UTF-8."""
+    for name in names:
+        value = getattr(args, name, None)
+        if isinstance(value, str) and not _is_utf8(value):
+            print(f"Error: {name} {value!r} is not valid UTF-8 text", file=sys.stderr)
+            sys.exit(1)
+
+
 def cmd_episodes(args: argparse.Namespace) -> None:
     """List and filter episodes."""
+    _text_args_or_exit(args, "keyword", "source")
     with _open_store(args, read_only=True) as store:
         since = _duration_or_exit(args.since) if args.since else None
         until = _duration_or_exit(args.until) if args.until else None
@@ -960,6 +971,7 @@ def cmd_search(args: argparse.Namespace) -> None:
     """Search episodes by keyword: the exact phrase, and in the text output, when no
     episode holds a phrase of two or more words, its single words (said in the output).
     ``--json`` reports the exact phrase only: its ``total_matching`` counts that."""
+    _text_args_or_exit(args, "query", "source")
     # One read snapshot: an episode recorded between the phrase search and the word search
     # could hold the phrase that the output says no episode holds.
     with _open_store(args, read_only=True) as store, \

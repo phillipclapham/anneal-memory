@@ -20,6 +20,8 @@ from .ant import BudgetExceeded, Client, Ledger  # noqa: F401
 PROJECT_NAME = "Assistant"
 HAIKU = "claude-haiku-5-5"
 SONNET = "claude-sonnet-5-5"
+SONNET_5_6 = "claude-sonnet-5-6"
+OPUS_5_6 = "claude-opus-5-6"
 WRAP_MAX = 32768
 ANSWER_MAX = 4096
 JUDGE_MAX = 1024

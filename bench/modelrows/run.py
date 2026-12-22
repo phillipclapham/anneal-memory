@@ -28,9 +28,10 @@ import traceback
 from pathlib import Path
 
 from . import gen, orouter, rows
-from .common import HAIKU, SONNET, BudgetExceeded, Client, Ledger, answer, cluster_bootstrap, mean
+from .common import (HAIKU, OPUS_5_6, SONNET, SONNET_5_6, BudgetExceeded, Client, Ledger, answer,
+                     cluster_bootstrap, mean)
 
-MODELS = {"haiku": HAIKU, "sonnet": SONNET}
+MODELS = {"haiku": HAIKU, "sonnet": SONNET, "sonnet-5.6": SONNET_5_6, "opus-5.6": OPUS_5_6}
 
 
 def clients(args, ledger: Ledger, or_ledger: Ledger | None = None):
@@ -262,7 +263,7 @@ def main() -> None:
     pa.add_argument("--or-budget", type=float, required=True, help="OpenRouter budget per model, USD")
     for name in ("row-a", "row-b", "reread-a", "reread-b"):
         r = sub.add_parser(name)
-        readers = "haiku | sonnet | or:<OpenRouter model id>" if name.startswith("reread") else "haiku | sonnet"
+        readers = " | ".join(MODELS) + (" | or:<OpenRouter model id>" if name.startswith("reread") else "")
         r.add_argument("--data", required=True)
         r.add_argument("--out", required=True)
         r.add_argument("--budget", type=float, required=True)
@@ -273,7 +274,7 @@ def main() -> None:
         r.add_argument("--variants", default="light,heavy")
         r.add_argument("--seed", type=int, default=0)
         r.add_argument("--reader", default="haiku", help=readers,
-                       **({} if name.startswith("reread") else {"choices": ("haiku", "sonnet")}))
+                       **({} if name.startswith("reread") else {"choices": tuple(MODELS)}))
         r.add_argument("--or-budget", type=float, default=0.0, help="OpenRouter budget, USD (an or: reader needs it)")
         r.add_argument("--from-run")
     rp = sub.add_parser("report")

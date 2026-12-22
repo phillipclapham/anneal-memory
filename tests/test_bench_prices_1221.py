@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import pytest
 
-from bench.modelrows.ant import Client, Ledger
+pytest.importorskip("bench", reason="the source distribution ships without bench/")
+from bench.modelrows import run  # noqa: E402
+from bench.modelrows.ant import Client, Ledger  # noqa: E402
 
 
 # USD per 1M tokens: input, 5-minute cache write, cache read, output
@@ -20,6 +22,18 @@ def test_ledger_charges_the_published_price(monkeypatch, model, published):
     charged = []
     for kind in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"):
         ledger = Ledger()
-        ledger.add("answer", model, {kind: 1_000_000})
-        charged.append(ledger.total_usd())
+        ledger.add("answer", model, {kind: 100_000})
+        charged.append(ledger.total_usd() * 10)
     assert charged == pytest.approx(published)
+
+
+@pytest.mark.parametrize("reader, model", [
+    ("sonnet", "claude-sonnet-5-5"), ("sonnet-5.6", "claude-sonnet-5-6"), ("opus-5.6", "claude-opus-5-6")])
+def test_a_row_run_takes_the_reader(monkeypatch, reader, model):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    seen = []
+    monkeypatch.setattr(run, "run_units", lambda args, kind: seen.append(args))
+    monkeypatch.setattr("sys.argv", ["run", "row-a", "--data", "d", "--out", "o", "--budget", "1",
+                                     "--est-unit-usd", "0.1", "--reader", reader])
+    run.main()
+    assert run.clients(seen[0], Ledger())[2].model == model

@@ -81,3 +81,22 @@ def test_a_tempdir_the_program_set_is_used_from_a_removed_directory(tmp_path, mo
     with Store(":memory:") as store:
         assert store.continuity_path.parent.parent == chosen.resolve()
     assert os.listdir(chosen) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="tempfile's fallback to the current directory is tested on POSIX")
+def test_a_current_directory_whose_name_cannot_be_read_is_still_refused(tmp_path, monkeypatch):
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.delenv(name, raising=False)
+    here = tmp_path / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    monkeypatch.setattr(tempfile, "tempdir", str(here))
+
+    def unreadable():
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(os, "getcwd", unreadable)
+    with Store(":memory:") as store:
+        assert here.resolve() not in store.continuity_path.resolve().parents
+    assert os.listdir(here) == []

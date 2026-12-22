@@ -3398,11 +3398,12 @@ def _takes_a_file(directory: str) -> bool:
 
 
 def _current_directory() -> str | None:
-    """The current directory, or None when it cannot be read (it was removed): tempfile
-    cannot have fallen back to a directory that is not there."""
+    """The current directory, or None when it was removed: tempfile cannot have fallen
+    back to a directory that is not there. Any other failure to read it (a parent that
+    may not be read) is raised, since tempfile may have fallen back to it."""
     try:
         return os.path.realpath(os.getcwd())
-    except OSError:
+    except FileNotFoundError:
         return None
 
 

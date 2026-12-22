@@ -17,11 +17,13 @@ import urllib.error
 import urllib.request
 
 API_URL = "https://api.anthropic.com/v1/messages"
-# USD per 1M tokens, claude-haiku-5-5, prompts up to 100K tokens (Anthropic model table,
-# read 2026-10-11 via the claude-api skill). Cache reads priced at 0.1x input (documented ratio).
+# USD per 1M tokens (PRICES_SOURCE). Haiku 5.5 is the row for prompts up to 100K tokens. The
+# cache-read ratio is per model, not a flat 0.1x of input: copy the published number.
 PRICES = {"claude-haiku-5-5": {"input": 0.10, "cached_input": 0.01, "cache_write": 0.125, "output": 0.50},
-          "claude-sonnet-5-5": {"input": 2.00, "cached_input": 0.20, "cache_write": 2.50, "output": 10.00}}
-PRICES_SOURCE = "claude-api skill model table cached 2026-10-06: Haiku 5.5 (<=100K prompt) and Sonnet 5.5 rows; cache write priced at the documented 1.25x"
+          "claude-sonnet-5-5": {"input": 2.00, "cached_input": 0.10, "cache_write": 2.50, "output": 10.00},
+          "claude-sonnet-5-6": {"input": 2.00, "cached_input": 0.10, "cache_write": 2.50, "output": 10.00},
+          "claude-opus-5-6": {"input": 4.00, "cached_input": 0.20, "cache_write": 5.00, "output": 20.00}}
+PRICES_SOURCE = "platform.claude.com/docs/en/about-claude/pricing, read 2026-12-21; cache write is the 5-minute price"
 EFFORT = {"wrap": "medium", "probe-update": "medium", "answer": "low", "judge": "low", "gen": "medium"}
 
 

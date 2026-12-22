@@ -170,6 +170,8 @@ def cmd_reread(args, kind: str) -> None:
 def cmd_pilot_a(args) -> None:
     """The ``none`` arm only, per reader model: no memory, 6 probes per scenario, judged by the
     Haiku 5.5 judge of the main runs. Prices each reader and shows which, if any, clears the pick rule."""
+    if not all(m.strip() for m in args.models.split(",")):
+        sys.exit(f"--models {args.models!r}: every comma-separated entry must be an OpenRouter model id; one is empty")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     scs = json.loads((Path(args.data) / "scenarios_a.json").read_text())[args.offset:args.offset + args.n]

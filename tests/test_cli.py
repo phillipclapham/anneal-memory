@@ -449,7 +449,7 @@ class TestCmdRecord:
         base_args.content = "Tagged observation"
         base_args.type = "observation"
         base_args.source = "cli"
-        base_args.tags = "test,experiment"
+        base_args.tags = ["test,experiment"]  # the parser appends each --tags
         cmd_record(base_args)
         captured = capsys.readouterr()
         assert "Recorded episode" in captured.out

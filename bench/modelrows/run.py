@@ -129,7 +129,7 @@ def cmd_gen(args) -> None:
 
 
 def cmd_reread(args, kind: str) -> None:
-    if not (args.reader in MODELS and args.reader != "haiku" or args.reader.startswith("or:")):
+    if not (args.reader in MODELS and args.reader != "haiku" or args.reader.startswith("or:") and args.reader[3:].strip()):
         sys.exit(f"--reader {args.reader!r}: reread takes {REREADERS}")
     out = Path(args.out)
     (out / "units").mkdir(parents=True, exist_ok=True)

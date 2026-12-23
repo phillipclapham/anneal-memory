@@ -1,4 +1,5 @@
-"""Day review 1222: each test is a failure reproduced on 82c0486, the reviewed commit."""
+"""Day review 1222: each test is a failure reproduced on 82c0486, the reviewed commit,
+but the last, which covers one that bf1f4d5 brought in."""
 
 from __future__ import annotations
 

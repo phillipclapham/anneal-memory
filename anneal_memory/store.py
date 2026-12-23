@@ -3023,21 +3023,20 @@ _HAS_TAG_FUNCTION = "anneal_has_tag"
 _MODEL_FUNCTION = "anneal_model"
 
 
-def _metadata_or_none(raw: bytes | None, kind: str = "blob") -> Any:
+def _metadata_or_none(raw: bytes | None, kind: str = "blob", brace: bytes = b"{") -> Any:
     """An episode row's metadata, or None when there is none or it does not parse, read
     as :meth:`Store._row_to_episode` reads it: a TEXT value (``kind``, SQLite's
     ``typeof``) as text, which takes no byte-order mark, a BLOB as bytes. The SQL
     passes the value as bytes so text that does not decode cannot fail the call; the
-    bytes of a TEXT value are in the database's encoding, UTF-8 or UTF-16, which JSON
-    shows in its first four."""
+    bytes of a TEXT value are in the database's encoding, which ``brace`` (a ``{``
+    cast to bytes by the same statement) shows. The value's own bytes are not asked:
+    a row can hold UTF-16 in a UTF-8 database, which the episode reader cannot read."""
     if not raw:
         return None
     try:
         if kind == "text":
-            encoding = json.detect_encoding(raw)
-            if encoding in ("utf-8-sig", "utf-16", "utf-32"):  # a byte-order mark
-                return None
-            return json.loads(raw.decode(encoding))
+            encoding = {b"{\0": "utf-16-le", b"\0{": "utf-16-be"}.get(brace, "utf-8")
+            return json.loads(raw.decode(encoding))  # a byte-order mark fails here
         return json.loads(raw)
     except (ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
         return None
@@ -3295,11 +3294,11 @@ def connect(
     register_writer_schema(conn)
     # The tag and model filters read metadata in Python: SQLite's JSON functions may be
     # missing from a build, and one row of bad JSON would fail the whole query.
-    conn.create_function(_HAS_TAG_FUNCTION, 3,
-                         lambda raw, kind, tag: tag in metadata_tags(_metadata_or_none(raw, kind)),
+    conn.create_function(_HAS_TAG_FUNCTION, 4,
+                         lambda raw, kind, brace, tag: tag in metadata_tags(_metadata_or_none(raw, kind, brace)),
                          deterministic=True)
-    conn.create_function(_MODEL_FUNCTION, 2,
-                         lambda raw, kind: metadata_model(_metadata_or_none(raw, kind)),
+    conn.create_function(_MODEL_FUNCTION, 3,
+                         lambda raw, kind, brace: metadata_model(_metadata_or_none(raw, kind, brace)),
                          deterministic=True)
     # Deleted content is overwritten with zeros, not left in freed space (W3
     # erasure, ruled "fix both" 10-13). Per connection, not stored in the file: a
@@ -7983,10 +7982,10 @@ class Store:
             params.append(source)
         # As bytes: metadata that is not valid UTF-8 would fail the call itself.
         for tag in tags:
-            conditions.append(f"{_HAS_TAG_FUNCTION}(CAST(metadata AS BLOB), typeof(metadata), ?)")
+            conditions.append(f"{_HAS_TAG_FUNCTION}(CAST(metadata AS BLOB), typeof(metadata), CAST('{{' AS BLOB), ?)")
             params.append(tag)
         if model is not None:
-            conditions.append(f"{_MODEL_FUNCTION}(CAST(metadata AS BLOB), typeof(metadata)) = ?")
+            conditions.append(f"{_MODEL_FUNCTION}(CAST(metadata AS BLOB), typeof(metadata), CAST('{{' AS BLOB)) = ?")
             params.append(model)
         has_links = self._has_supersessions_table()
         if has_links and not include_superseded:

@@ -407,8 +407,8 @@ class Server:
             from a tool argument, so an agent cannot choose who it wraps as.
         model: The label put on every episode this server records (``Episode.model``),
             from ``ANNEAL_MEMORY_MODEL`` in its environment; None or blank, no label.
-            An episode whose own metadata has a ``writer_model``, or is not an object,
-            does not get it.
+            An episode whose own metadata has a ``writer_model``, or is something other than
+            an object (null counts as no metadata), does not get it.
     """
 
     # Class default: a stub or subclass that skips __init__ reads as a server

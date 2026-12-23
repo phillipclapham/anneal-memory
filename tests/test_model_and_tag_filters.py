@@ -220,6 +220,20 @@ def test_the_filters_read_metadata_in_the_databases_own_encoding(db, encoding):
             assert [e.id for e in found.episodes] == [wanted]
 
 
+@pytest.mark.parametrize("tag", ["red", "café"])
+def test_utf16_bytes_stored_as_text_in_a_utf8_database_match_nothing(db, tag):
+    with Store(db) as s:
+        eid = s.record("kettle", "decision").id
+        conn = sqlite3.connect(db)
+        register_writer_schema(conn)
+        conn.execute("UPDATE episodes SET metadata = CAST(? AS TEXT) WHERE id = ?",
+                     (json.dumps({"tags": [tag]}, ensure_ascii=False).encode("utf-16-le"), eid))
+        conn.commit()
+        conn.close()
+        found = s.recall(tags=tag)
+        assert (found.episodes, found.total_matching) == ([], 0)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="arguments are text on Windows")
 @pytest.mark.parametrize("flag", [b"--tag", b"--tags", b"--model"])
 def test_the_cli_refuses_a_filter_that_is_not_utf8(db, flag):

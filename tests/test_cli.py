@@ -7,12 +7,14 @@ with parsed args, or invokes via subprocess for integration tests.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import warnings
 from argparse import Namespace
 from datetime import date, datetime, timedelta, timezone
 from io import StringIO
@@ -24,6 +26,7 @@ import pytest
 from anneal_memory import Store, __version__
 from anneal_memory.cli import (
     _json_text,
+    _library_reports_as_lines,
     _open_store,
     build_parser,
     cmd_audit,
@@ -266,6 +269,18 @@ def test_audit_write_failure_after_record_is_a_warning_line_not_a_traceback(tmp_
     lines = run.stderr.strip().splitlines()
     assert lines and all(line.startswith("Warning: ") for line in lines), run.stderr[-500:]
     assert "audit" in run.stderr and ".py:" not in run.stderr, run.stderr[-500:]
+
+
+@pytest.mark.parametrize("name", ["anneal-memory.audit", "anneal_memory.continuity"])
+def test_a_command_shows_each_library_logger_as_a_line_and_survives_no_stderr(name, capsys, monkeypatch):
+    with _library_reports_as_lines():
+        logging.getLogger(name).warning("half done")
+        assert capsys.readouterr() == ("", "Warning: half done\n")
+        monkeypatch.setattr(sys, "stderr", None)
+        logging.getLogger(name).warning("nowhere to say it")
+        warnings.showwarning("nor this", UserWarning, "x.py", 1)
+        monkeypatch.undo()
+        assert capsys.readouterr().out == ""
 
 
 # -- cmd_init tests --

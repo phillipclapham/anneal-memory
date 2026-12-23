@@ -76,13 +76,14 @@ def _sdist_distribution_paths() -> set[str]:
 # The declared publishable surface, graded one entry at a time against the
 # property recorded in pyproject.toml: an sdist carries what a consumer needs to
 # build, install, test and legally redistribute this package from source, plus
-# whatever the shipped README's relative links require.
+# what the shipped README links to.
 #
 # ⚠ THIS IS DEFAULT-DENY AND THE FAILURE IS THE FEATURE. Add a top-level entry
 # to the repo and this test goes red until someone states whether it ships. That
 # is the whole difference between this and an exclusion aimed at one directory
 # name: a denylist only ever catches the leak you already found, and
 # ``project_memory/`` was not predictable before it existed.
+_GITHUB_MAIN = "https://github.com/phillipclapham/anneal-memory/blob/main/"
 EXPECTED_SDIST_TOP_LEVEL = {
     # the package, and the tests that prove it
     "anneal_memory",
@@ -99,7 +100,7 @@ EXPECTED_SDIST_TOP_LEVEL = {
     "LICENSE",
     # asserted on by tests/test_integrity.py
     "server.json",
-    # README.md:4 embeds it by relative path
+    # the README's logo
     "logo-400.png",
     # the repo-root copy; the package's own copy lives under anneal_memory/
     "tool-integrity.json",
@@ -136,19 +137,34 @@ class TestSdistShipsOnlyThePublishableSurface:
         )
 
     def test_every_top_level_markdown_file_the_readme_and_changelog_link_ships(self):
-        """A relative link to a root-level .md file is dead on PyPI and in the sdist
-        unless the file ships (MIGRATING_TO_4.md was linked and left out once)."""
+        """A root-level .md file the README or CHANGELOG links ships in the sdist
+        (MIGRATING_TO_4.md was linked and left out once)."""
         _requires_source_tree()
         published = {p.replace("\\", "/") for p in _sdist_distribution_paths()}
         linked: set[str] = set()
         for doc in ("README.md", "CHANGELOG.md"):
             text = (REPO_ROOT / doc).read_text(encoding="utf-8")
             for target in re.findall(r"\]\(([^)#\s]+\.md)(?:#[^)]*)?\)", text):
+                target = target.removeprefix(_GITHUB_MAIN)
                 if "://" not in target and "/" not in target:
                     linked.add(target)
         assert "MIGRATING_TO_4.md" in linked  # the pattern still finds the link it exists for
         missing = sorted(linked - published)
         assert not missing, f"linked from the README or CHANGELOG but not in the sdist: {missing}"
+
+    def test_every_readme_link_works_from_the_package_page(self):
+        """The README is the PyPI description, where a relative link or image goes
+        nowhere. An absolute link into the repository names a path that is here."""
+        _requires_source_tree()
+        text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        targets = re.findall(r"\]\(([^)\s]+)\)|(?:src|href)=\"([^\"]+)\"", text)
+        targets = [a or b for a, b in targets]
+        assert [t for t in targets if not t.startswith(("https://", "#", "mailto:"))] == []
+        roots = (_GITHUB_MAIN, _GITHUB_MAIN.replace("/blob/", "/tree/"),
+                 "https://raw.githubusercontent.com/phillipclapham/anneal-memory/main/")
+        inside = [t.removeprefix(r).split("#")[0] for t in targets for r in roots if t.startswith(r)]
+        assert "docs/library-quickstart.md" in inside and "logo-400.png" in inside
+        assert [p for p in inside if not (REPO_ROOT / p).exists()] == []
 
     def test_no_internal_project_tracking_is_published(self):
         """The reported site, checked as a consequence rather than a premise.

@@ -1,7 +1,7 @@
 <!-- mcp-name: io.github.phillipclapham/anneal-memory -->
 
 <p align="center">
-  <img src="logo-400.png" alt="anneal-memory logo" width="200">
+  <img src="https://raw.githubusercontent.com/phillipclapham/anneal-memory/main/logo-400.png" alt="anneal-memory logo" width="200">
 </p>
 
 # anneal-memory
@@ -12,7 +12,7 @@ An agent records episodes as it works (decisions, observations, open questions, 
 
 anneal-memory calls no model itself. It builds the prompt, you run it on whatever model you like, and it keeps the reply.
 
-> **Upgrading from 3.x?** 4.0 is a breaking release. It removed graduation, patterns, crystals and the section schema, and replaced the wrap with the single method below. Old stores open unchanged. After a store has been used by 4.0, do not point a 3.x install back at it; keep the backup you made before upgrading if you need to go back (a 3.x store is not copied on open, so the upgrade leaves no `.bak`; a store from an older generation (1.x or 2.x) is, to `<db>.gen<N>-<UTC>.bak`; 3.x reads the aging stamps of the tables 4.0 no longer uses differently). See [MIGRATING_TO_4.md](MIGRATING_TO_4.md).
+> **Upgrading from 3.x?** 4.0 is a breaking release. It removed graduation, patterns, crystals and the section schema, and replaced the wrap with the single method below. Old stores open unchanged. After a store has been used by 4.0, do not point a 3.x install back at it; keep the backup you made before upgrading if you need to go back (a 3.x store is not copied on open, so the upgrade leaves no `.bak`; a store from an older generation (1.x or 2.x) is, to `<db>.gen<N>-<UTC>.bak`; 3.x reads the aging stamps of the tables 4.0 no longer uses differently). See [MIGRATING_TO_4.md](https://github.com/phillipclapham/anneal-memory/blob/main/MIGRATING_TO_4.md).
 
 ## How the wrap works
 
@@ -64,7 +64,7 @@ while True:
 store.close()
 ```
 
-`run_model` is yours to write; anneal-memory has no model client. The [library quickstart](docs/library-quickstart.md) has one for the Anthropic SDK. A store made by `anneal-memory init` requires the baton (below), and a library caller on such a store gets `"downgraded"` unless it passes `session_id=` to both calls; a store opened with `Store(...)` directly has no such requirement.
+`run_model` is yours to write; anneal-memory has no model client. The [library quickstart](https://github.com/phillipclapham/anneal-memory/blob/main/docs/library-quickstart.md) has one for the Anthropic SDK. A store made by `anneal-memory init` requires the baton (below), and a library caller on such a store gets `"downgraded"` unless it passes `session_id=` to both calls; a store opened with `Store(...)` directly has no such requirement.
 
 ### CLI
 
@@ -188,22 +188,22 @@ A recall reads one committed state, as of its start. An episode deleted before t
 
 ## Framework integrations
 
-Each guide shows where the library calls go in a framework's lifecycle. They show how each framework's API looked when they were written; the wrap code uses the 4.0 calls above and was not re-run against every framework. On a store that requires the baton, pass `session_id=` to both wrap calls (see the [library quickstart](docs/library-quickstart.md#the-baton)).
+Each guide shows where the library calls go in a framework's lifecycle. They show how each framework's API looked when they were written; the wrap code uses the 4.0 calls above and was not re-run against every framework. On a store that requires the baton, pass `session_id=` to both wrap calls (see the [library quickstart](https://github.com/phillipclapham/anneal-memory/blob/main/docs/library-quickstart.md#the-baton)).
 
 | Framework | Integration point | Guide |
 |-----------|------------------|-------|
-| **LangGraph / LangChain** | `AgentMiddleware` | [langgraph.md](docs/integrations/langgraph.md) |
-| **CrewAI** | `BaseEventListener` | [crewai.md](docs/integrations/crewai.md) |
-| **OpenAI Agents SDK** | `RunHooks` | [openai-agents.md](docs/integrations/openai-agents.md) |
-| **Anthropic Agents SDK** | instructions snippet + `Stop` hook | [anthropic-agents.md](docs/integrations/anthropic-agents.md) |
-| **Google ADK** | callbacks + custom `MemoryService` | [google-adk.md](docs/integrations/google-adk.md) |
-| **Pydantic AI** | `AbstractCapability` with `Hooks` | [pydantic-ai.md](docs/integrations/pydantic-ai.md) |
-| **smolagents** | `step_callbacks` | [smolagents.md](docs/integrations/smolagents.md) |
-| **LlamaIndex** | instrumentation `BaseEventHandler` | [llamaindex.md](docs/integrations/llamaindex.md) |
-| **Haystack** | custom `Tracer` | [haystack.md](docs/integrations/haystack.md) |
-| **CAMEL-AI** | `WorkforceCallback` | [camel-ai.md](docs/integrations/camel-ai.md) |
-| **AutoGen / AG2** | `register_hook()` | [autogen.md](docs/integrations/autogen.md) |
-| **DSPy** | `BaseCallback` | [dspy.md](docs/integrations/dspy.md) |
+| **LangGraph / LangChain** | `AgentMiddleware` | [langgraph.md](https://github.com/phillipclapham/anneal-memory/blob/main/docs/integrations/langgraph.md) |
+| **CrewAI** | `BaseEventListener` | [crewai.md](https://github.com/phillipclapham/anneal-memory/blob/main/docs/integrations/crewai.md) |
+| **OpenAI Agents SDK** | `RunHooks` | [openai-agents.md](https://github.com/phillipclapham/anneal-memory/blob/main/docs/integrations/openai-agents.md) |
+| **Anthropic Agents SDK** | instructions snippet + `Stop` hook | [anthropic-agents.md](https://github.com/phillipclapham/anneal-memory/blob/main/docs/integrations/anthropic-agents.md) |
+| **Google ADK** | callbacks + custom `MemoryService` | [google-adk.md](https://github.com/phillipclapham/anneal-memory/blob/main/docs/integrations/google-adk.md) |
+| **Pydantic AI** | `AbstractCapability` with `Hooks` | [pydantic-ai.md](https://github.com/phillipclapham/anneal-memory/blob/main/docs/integrations/pydantic-ai.md) |
+| **smolagents** | `step_callbacks` | [smolagents.md](https://github.com/phillipclapham/anneal-memory/blob/main/docs/integrations/smolagents.md) |
+| **LlamaIndex** | instrumentation `BaseEventHandler` | [llamaindex.md](https://github.com/phillipclapham/anneal-memory/blob/main/docs/integrations/llamaindex.md) |
+| **Haystack** | custom `Tracer` | [haystack.md](https://github.com/phillipclapham/anneal-memory/blob/main/docs/integrations/haystack.md) |
+| **CAMEL-AI** | `WorkforceCallback` | [camel-ai.md](https://github.com/phillipclapham/anneal-memory/blob/main/docs/integrations/camel-ai.md) |
+| **AutoGen / AG2** | `register_hook()` | [autogen.md](https://github.com/phillipclapham/anneal-memory/blob/main/docs/integrations/autogen.md) |
+| **DSPy** | `BaseCallback` | [dspy.md](https://github.com/phillipclapham/anneal-memory/blob/main/docs/integrations/dspy.md) |
 
 Not listed? The pattern is the same everywhere: open a `Store`, `record()` at meaningful moments, `recall()` before decisions, run the wrap at a session boundary.
 
@@ -211,9 +211,9 @@ Not listed? The pattern is the same everywhere: open a `Store`, `record()` at me
 
 For Claude Code, Codex or Gemini CLI rather than a Python framework. These are repository files; they are **not** in the pip wheel, so clone the repo or download them from GitHub.
 
-- **Lean snippet, always loaded.** [`examples/agent-instructions.lean.example`](examples/agent-instructions.lean.example) (MCP) or [`.lean.cli.example`](examples/agent-instructions.lean.cli.example) (CLI), pasted into `CLAUDE.md` / `AGENTS.md` / `GEMINI.md`. About 50 lines: load the memory file at start, record, recall before decisions, run the wrap.
-- **The skill, loaded on demand.** Copy [`skill/anneal-memory/`](skill/anneal-memory) into `.claude/skills/` or `~/.claude/skills/`. A model-invoked skill does not reliably fire at a bare session start, so keep the lean snippet in place as well.
-- **Full reference.** [`.full.example`](examples/agent-instructions.full.example) and [`.full.cli.example`](examples/agent-instructions.full.cli.example) hold the same material inline, for adopters who would rather not install a skill.
+- **Lean snippet, always loaded.** [`examples/agent-instructions.lean.example`](https://github.com/phillipclapham/anneal-memory/blob/main/examples/agent-instructions.lean.example) (MCP) or [`.lean.cli.example`](https://github.com/phillipclapham/anneal-memory/blob/main/examples/agent-instructions.lean.cli.example) (CLI), pasted into `CLAUDE.md` / `AGENTS.md` / `GEMINI.md`. About 50 lines: load the memory file at start, record, recall before decisions, run the wrap.
+- **The skill, loaded on demand.** Copy [`skill/anneal-memory/`](https://github.com/phillipclapham/anneal-memory/tree/main/skill/anneal-memory) into `.claude/skills/` or `~/.claude/skills/`. A model-invoked skill does not reliably fire at a bare session start, so keep the lean snippet in place as well.
+- **Full reference.** [`.full.example`](https://github.com/phillipclapham/anneal-memory/blob/main/examples/agent-instructions.full.example) and [`.full.cli.example`](https://github.com/phillipclapham/anneal-memory/blob/main/examples/agent-instructions.full.cli.example) hold the same material inline, for adopters who would rather not install a skill.
 
 After upgrading the package, run `anneal-memory migrate check`. It proposes edits to your instructions so they do not drift from the package (it never edits your files). Then `anneal-memory migrate ack`.
 
@@ -360,7 +360,7 @@ anneal-memory serve --skip-integrity       # bypass for development
 
 ## Lineage
 
-anneal-memory grew out of [FlowScript](https://github.com/phillipclapham/flowscript), a typed reasoning notation. Versions up to 3.x checked the memory file against a set of rules about its layout and contents. 4.0 removed those and kept the one thing left to do: rewrite one file from one day at a time. [docs/architecture.md](docs/architecture.md) has the longer history and the design reasoning.
+anneal-memory grew out of [FlowScript](https://github.com/phillipclapham/flowscript), a typed reasoning notation. Versions up to 3.x checked the memory file against a set of rules about its layout and contents. 4.0 removed those and kept the one thing left to do: rewrite one file from one day at a time. [docs/architecture.md](https://github.com/phillipclapham/anneal-memory/blob/main/docs/architecture.md) has the longer history and the design reasoning.
 
 ## License
 

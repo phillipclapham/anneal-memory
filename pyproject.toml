@@ -69,9 +69,9 @@ packages = ["anneal_memory"]
 #
 # The property each entry below was graded against: AN SDIST CARRIES WHAT A
 # CONSUMER NEEDS TO BUILD, INSTALL, TEST AND LEGALLY REDISTRIBUTE THIS PACKAGE
-# FROM SOURCE — plus whatever the shipped README's own relative links require,
-# since ``readme =`` makes README.md the package description and a dangling
-# link in it is a defect in the distribution. It does NOT carry the project's
+# FROM SOURCE — plus what the shipped README links to (by absolute GitHub URL,
+# since ``readme =`` makes README.md the package description, where a relative
+# link goes nowhere). It does NOT carry the project's
 # internal development record: how work was tracked, what was reviewed, or what
 # is still broken.
 #
@@ -87,7 +87,7 @@ packages = ["anneal_memory"]
 #   CHANGELOG.md   the release record, and test_integrity.py reads it
 #   LICENSE        legal redistribution
 #   server.json    MCP registry manifest; test_integrity.py asserts on its versions
-#   logo-400.png   README.md:4 embeds it by relative path
+#   logo-400.png   the README's logo
 #   /tool-integrity.json  the repo-root copy. Nothing reads it — the package
 #                  copy (verified at server startup, asserted by the suite) ships
 #                  under ``/anneal_memory`` and needs no entry of its own. The

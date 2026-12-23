@@ -4629,7 +4629,10 @@ class _OneLine(logging.Handler):
     """``Warning: <message>`` on the stderr of the moment: the record's words, no traceback."""
 
     def emit(self, record: logging.LogRecord) -> None:
-        print(f"Warning: {record.getMessage()}", file=sys.stderr)
+        try:  # raising here would fail the library call that had already committed
+            sys.stderr.write(f"Warning: {record.getMessage()}\n")
+        except Exception:
+            self.handleError(record)
 
 
 _ONE_LINE = _OneLine(logging.WARNING)
@@ -4637,7 +4640,10 @@ _ONE_LINE = _OneLine(logging.WARNING)
 
 def _show_warning(message: Warning | str, category: type[Warning], filename: str,
                   lineno: int, file: Any = None, line: str | None = None) -> None:
-    print(f"Warning: {message}", file=sys.stderr)
+    try:  # as warnings' own showwarning: a stderr that cannot be written loses the line
+        sys.stderr.write(f"Warning: {message}\n")
+    except (AttributeError, OSError, ValueError):  # no stderr, a broken or closed one
+        pass
 
 
 @contextlib.contextmanager
@@ -4648,15 +4654,18 @@ def _library_reports_as_lines() -> Iterator[None]:
     full disk refused) through its logger, with the traceback, and through ``warnings``.
     With no handler set up, Python printed both raw: a 25-line traceback and a
     UserWarning quoting a line of this file, after a command that had succeeded."""
-    library = logging.getLogger("anneal-memory")
-    library.addHandler(_ONE_LINE)
+    # two trees: most modules name "anneal-memory", continuity and sessions their __name__
+    loggers = [logging.getLogger(name) for name in ("anneal-memory", "anneal_memory")]
+    for library in loggers:
+        library.addHandler(_ONE_LINE)
     shown = warnings.showwarning
     warnings.showwarning = _show_warning
     try:
         yield
     finally:
         warnings.showwarning = shown
-        library.removeHandler(_ONE_LINE)
+        for library in loggers:
+            library.removeHandler(_ONE_LINE)
 
 
 def _print_contention(db: object) -> None:

@@ -240,6 +240,34 @@ def test_bad_duration_flag_is_one_line_not_a_traceback(tmp_path, command, words)
     assert len(run.stderr.strip().splitlines()) == 1 and len(run.stderr) < 200, run.stderr[-300:]
 
 
+@pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                    reason="needs POSIX permissions that bind the caller")
+def test_audit_write_failure_after_record_is_a_warning_line_not_a_traceback(tmp_path):
+    """Found by a stranger run 12-23 on a nearly full disk: `record` committed the episode and
+    exited 0, but printed 25 lines on stderr, a Python traceback through audit.py and store.py
+    (the library's log record, shown by Python's last-resort handler) and a UserWarning quoting
+    a source line of cli.py. On the command line each is now one `Warning:` line, with no
+    traceback and no source line. An audit log the caller cannot append to stands in for the
+    full disk."""
+    db = tmp_path / "m.db"
+    with Store(db) as store:
+        store.record("first, while the log can grow", "observation")
+    audit = tmp_path / "m.audit.jsonl"
+    assert audit.exists()
+    audit.chmod(0o400)
+    run = subprocess.run(
+        [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), "record", "kept anyway"],
+        capture_output=True, text=True, timeout=60, check=False, stdin=subprocess.DEVNULL,
+        cwd=Path(__file__).resolve().parent.parent,
+    )
+    assert run.returncode == 0, run.stderr[-500:]
+    assert "Recorded episode" in run.stdout
+    assert "Traceback" not in run.stderr, run.stderr[-500:]
+    lines = run.stderr.strip().splitlines()
+    assert lines and all(line.startswith("Warning: ") for line in lines), run.stderr[-500:]
+    assert "audit" in run.stderr and ".py:" not in run.stderr, run.stderr[-500:]
+
+
 # -- cmd_init tests --
 
 class TestCmdInit:

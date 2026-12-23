@@ -39,6 +39,7 @@ import contextlib
 import difflib
 import errno
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -46,7 +47,9 @@ import stat
 import time
 import unicodedata
 import uuid
+import warnings
 import sys
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NoReturn, cast
@@ -4586,6 +4589,14 @@ def _main() -> None:
     if args.func is not cmd_serve and not (
             args.func is cmd_spore_migrate_key and args.file):
         _refuse_in_memory_db(args.db)
+    with contextlib.ExitStack() as stack:
+        if args.func is not cmd_serve:  # the server sets up its own logging
+            stack.enter_context(_library_reports_as_lines())
+        _run_command(args)
+
+
+def _run_command(args: argparse.Namespace) -> None:
+    """Run the parsed subcommand, each library refusal one ``Error:`` line."""
     try:
         args.func(args)
     except StorePathError as exc:
@@ -4612,6 +4623,40 @@ def _main() -> None:
         # its message says what happened; a traceback adds nothing for the operator.
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
+
+
+class _OneLine(logging.Handler):
+    """``Warning: <message>`` on the stderr of the moment: the record's words, no traceback."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        print(f"Warning: {record.getMessage()}", file=sys.stderr)
+
+
+_ONE_LINE = _OneLine(logging.WARNING)
+
+
+def _show_warning(message: Warning | str, category: type[Warning], filename: str,
+                  lineno: int, file: Any = None, line: str | None = None) -> None:
+    print(f"Warning: {message}", file=sys.stderr)
+
+
+@contextlib.contextmanager
+def _library_reports_as_lines() -> Iterator[None]:
+    """While a command runs, show the library's warnings as one ``Warning:`` line each.
+
+    The library reports a failure that came after a committed write (an audit event a
+    full disk refused) through its logger, with the traceback, and through ``warnings``.
+    With no handler set up, Python printed both raw: a 25-line traceback and a
+    UserWarning quoting a line of this file, after a command that had succeeded."""
+    library = logging.getLogger("anneal-memory")
+    library.addHandler(_ONE_LINE)
+    shown = warnings.showwarning
+    warnings.showwarning = _show_warning
+    try:
+        yield
+    finally:
+        warnings.showwarning = shown
+        library.removeHandler(_ONE_LINE)
 
 
 def _print_contention(db: object) -> None:

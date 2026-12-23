@@ -43,6 +43,8 @@ def main() -> None:
     ap.add_argument("--judge", default="sonnet", help="sonnet | or:<OpenRouter model id>")
     ap.add_argument("--or-budget", type=float, default=0.0)
     args = ap.parse_args()
+    if not (args.judge == "sonnet" or args.judge.startswith("or:") and args.judge[3:].strip()):
+        sys.exit(f"--judge {args.judge!r}: takes sonnet or or:<OpenRouter model id>")
 
     data = Path(args.data)
     scs = {s["id"]: s for s in json.loads((data / f"scenarios_{args.kind}.json").read_text())}

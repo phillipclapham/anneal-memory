@@ -4626,11 +4626,16 @@ def _run_command(args: argparse.Namespace) -> None:
 
 
 class _OneLine(logging.Handler):
-    """``Warning: <message>`` on the stderr of the moment: the record's words, no traceback."""
+    """``Warning: <message>`` on the stderr of the moment: the record's words and the
+    exception's own line (it names the file), no traceback."""
 
     def emit(self, record: logging.LogRecord) -> None:
         try:  # raising here would fail the library call that had already committed
-            sys.stderr.write(f"Warning: {record.getMessage()}\n")
+            text = record.getMessage()
+            if record.exc_info and record.exc_info[1] is not None:
+                error = record.exc_info[1]
+                text += f" ({type(error).__name__}: {' '.join(str(error).split())})"
+            sys.stderr.write(f"Warning: {text}\n")
         except Exception:
             self.handleError(record)
 

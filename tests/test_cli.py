@@ -262,9 +262,15 @@ def test_audit_write_failure_after_record_is_a_warning_line_not_a_traceback(tmp_
         [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), "record", "kept anyway"],
         capture_output=True, text=True, timeout=60, check=False, stdin=subprocess.DEVNULL,
         cwd=Path(__file__).resolve().parent.parent,
+        env={k: v for k, v in os.environ.items() if k != "PYTHONWARNINGS"},
     )
     assert run.returncode == 0, run.stderr[-500:]
     assert "Recorded episode" in run.stdout
+    with Store(db) as store:
+        assert store.recall(keyword="kept anyway").total_matching == 1
+    # both channels: the logger's line, with the file, and the library's UserWarning
+    assert "audit write failed after the episode committed" in run.stderr, run.stderr[-500:]
+    assert "record: the episode COMMITTED" in run.stderr and audit.name in run.stderr, run.stderr[-500:]
     assert "Traceback" not in run.stderr, run.stderr[-500:]
     lines = run.stderr.strip().splitlines()
     assert lines and all(line.startswith("Warning: ") for line in lines), run.stderr[-500:]

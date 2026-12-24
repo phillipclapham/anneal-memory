@@ -219,6 +219,48 @@ def test_a_store_with_no_temporary_directory_names_no_file_it_saved(no_temporary
         assert os.devnull not in reply and "database only" in reply, reply
 
 
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError],
+                         ids=["missing", "unwritable"])
+def test_a_session_store_with_no_writable_temporary_directory_prints_no_claim_line(
+        monkeypatch, error):
+    """anneal-memory#65 (1224-13): an in-memory store with a session id, opened where no
+    temporary directory can be written, prints no ``sessions.claim_baton(...)`` line on
+    any surface. That line names a path below os.devnull, and running it raised
+    NotADirectoryError, not the refusal its text promised. Each surface runs in every
+    combination, on a fresh store, and each one that prints a claim is named."""
+    from anneal_memory import store as store_mod
+
+    def unusable(**kw):
+        raise error(2, "no writable temporary directory")
+
+    monkeypatch.setattr(store_mod.tempfile, "mkdtemp", unusable)
+
+    def text_of(surface, policy, session_id, episodes):
+        with Store(":memory:", audit=False,
+                   consolidate_requires_baton_on_create=policy) as store:
+            for _ in range(episodes):
+                store.record("one thing", "observation")
+            server = Server(store, session_id=session_id)
+            if surface == "prepare_wrap":
+                return prepare_wrap(store, session_id=session_id)["message"]
+            if surface == "status_line":
+                return server._baton_status_line(episodes)
+            if surface == "tool_status":
+                return server._tool_status({})["content"][0]["text"]
+            return server._tool_prepare_wrap({})["content"][0]["text"]
+
+    found = []
+    for surface in ("prepare_wrap", "status_line", "tool_status", "tool_prepare_wrap"):
+        for policy in (True, False):
+            for session_id in ("desk", None):
+                for episodes in (0, 1):
+                    text = text_of(surface, policy, session_id, episodes)
+                    if any(s in text for s in ("claim_baton(", "baton claim", os.devnull)):
+                        found.append(f"{surface} policy={policy} session={session_id!r} "
+                                     f"episodes={episodes}: {text}")
+    assert not found, "\n\n".join(found)
+
+
 def test_a_directory_that_cannot_be_removed_at_close_is_removed_later(monkeypatch):
     from anneal_memory import store as store_mod
     rmtree = store_mod.shutil.rmtree

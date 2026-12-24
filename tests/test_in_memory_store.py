@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import gc
 import os
 import re
@@ -219,21 +220,29 @@ def test_a_store_with_no_temporary_directory_names_no_file_it_saved(no_temporary
         assert os.devnull not in reply and "database only" in reply, reply
 
 
-@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError],
+@pytest.mark.parametrize("error, number", [(FileNotFoundError, errno.ENOENT),
+                                           (PermissionError, errno.EACCES)],
                          ids=["missing", "unwritable"])
 def test_a_session_store_with_no_writable_temporary_directory_prints_no_claim_line(
-        monkeypatch, error):
+        monkeypatch, error, number):
     """anneal-memory#65 (1224-13): an in-memory store with a session id, opened where no
     temporary directory can be written, prints no ``sessions.claim_baton(...)`` line on
     any surface. That line names a path below os.devnull, and running it raised
     NotADirectoryError, not the refusal its text promised. Each surface runs in every
-    combination, on a fresh store, and each one that prints a claim is named."""
+    combination, on a fresh store, and each one that prints a claim is named.
+
+    Regression coverage: the gate that stops the line is ee68071 (on main since 12-18).
+    Removing that gate from the status line turns this test red on the status surfaces."""
     from anneal_memory import store as store_mod
 
     def unusable(**kw):
-        raise error(2, "no writable temporary directory")
+        raise error(number, "no writable temporary directory")
 
     monkeypatch.setattr(store_mod.tempfile, "mkdtemp", unusable)
+
+    def reply_text(result):
+        assert not result.get("isError"), result
+        return result["content"][0]["text"]
 
     def text_of(surface, policy, session_id, episodes):
         with Store(":memory:", audit=False,
@@ -246,8 +255,8 @@ def test_a_session_store_with_no_writable_temporary_directory_prints_no_claim_li
             if surface == "status_line":
                 return server._baton_status_line(episodes)
             if surface == "tool_status":
-                return server._tool_status({})["content"][0]["text"]
-            return server._tool_prepare_wrap({})["content"][0]["text"]
+                return reply_text(server._tool_status({}))
+            return reply_text(server._tool_prepare_wrap({}))
 
     found = []
     for surface in ("prepare_wrap", "status_line", "tool_status", "tool_prepare_wrap"):

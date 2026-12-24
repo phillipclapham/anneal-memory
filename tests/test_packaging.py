@@ -164,6 +164,8 @@ class TestSdistShipsOnlyThePublishableSurface:
                  "https://raw.githubusercontent.com/phillipclapham/anneal-memory/main/")
         inside = [t.removeprefix(r).split("#")[0] for t in targets for r in roots if t.startswith(r)]
         assert "docs/library-quickstart.md" in inside and "logo-400.png" in inside
+        ours = "github.com/phillipclapham/anneal-memory/"  # a mistyped branch or form
+        assert [t for t in targets if ours in t and not t.startswith(roots)] == []
         assert [p for p in inside if not (REPO_ROOT / p).exists()] == []
 
     def test_no_internal_project_tracking_is_published(self):

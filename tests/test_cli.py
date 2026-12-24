@@ -277,6 +277,29 @@ def test_audit_write_failure_after_record_is_a_warning_line_not_a_traceback(tmp_
     assert "audit" in run.stderr and ".py:" not in run.stderr, run.stderr[-500:]
 
 
+@pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                    reason="needs POSIX permissions that bind the caller")
+def test_a_committed_record_exits_0_when_nothing_reads_stderr(tmp_path):
+    """The warning lines could not be written, stayed buffered, and Python's exit-time flush
+    turned the exit code into 120: a caller that retries records the episode twice."""
+    db = tmp_path / "m.db"
+    with Store(db) as store:
+        store.record("first, while the log can grow", "observation")
+    (tmp_path / "m.audit.jsonl").chmod(0o400)
+    read, write = os.pipe()
+    os.close(read)
+    try:
+        run = subprocess.run(
+            [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), "record", "kept anyway"],
+            stdout=subprocess.PIPE, stderr=write, text=True, timeout=60, check=False,
+            stdin=subprocess.DEVNULL, cwd=Path(__file__).resolve().parent.parent,
+        )
+    finally:
+        os.close(write)
+    assert run.returncode == 0
+    assert "Recorded episode" in run.stdout
+
+
 @pytest.mark.parametrize("name", ["anneal-memory.audit", "anneal_memory.continuity"])
 def test_a_command_shows_each_library_logger_as_a_line_and_survives_no_stderr(name, capsys, monkeypatch):
     with _library_reports_as_lines():

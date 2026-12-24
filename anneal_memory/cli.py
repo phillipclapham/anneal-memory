@@ -4490,6 +4490,27 @@ def main() -> None:
     """CLI entry point for anneal-memory: :func:`_main`, ending quietly when the reader
     of its output has gone (``continuity | head``). A command that had chosen its exit
     code keeps it; one cut short exits 1."""
+    try:
+        _main_to_stdout()
+    finally:
+        _drain_stderr()
+
+
+def _drain_stderr() -> None:
+    """Flush stderr; if it cannot be written (its reader gone, a full disk), drop what is
+    left, so the exit-time flush cannot turn the exit code of a command that committed
+    into 120."""
+    try:
+        if sys.stderr is not None and not sys.stderr.closed:
+            sys.stderr.flush()
+    except OSError:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stderr.fileno())
+        os.close(devnull)
+
+
+def _main_to_stdout() -> None:
+    """:func:`_main`, with a gone reader of stdout handled."""
     leaving: SystemExit | None = None
     try:
         try:
@@ -4627,7 +4648,7 @@ def _run_command(args: argparse.Namespace) -> None:
 
 class _OneLine(logging.Handler):
     """``Warning: <message>`` on the stderr of the moment: the record's words and the
-    exception's own line (it names the file), no traceback."""
+    exception's own line (which names the file when the error has one), no traceback."""
 
     def emit(self, record: logging.LogRecord) -> None:
         try:  # raising here would fail the library call that had already committed

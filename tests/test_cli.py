@@ -334,7 +334,7 @@ def test_a_confirmation_question_that_cannot_be_written_raises_and_a_note_does_n
         def flush(self):
             raise BrokenPipeError
 
-    monkeypatch.setattr(sys, "stderr", cli._LossyStderr(Broken()))
+    monkeypatch.setattr(sys, "stderr", cli._LossyStream(Broken()))
     print("a note", file=sys.stderr, flush=True)
     with pytest.raises(BrokenPipeError):
         print("Sure? [y/N] ", end="", file=cli._prompt_stream(), flush=True)
@@ -352,6 +352,120 @@ def test_a_command_started_with_no_stderr_keeps_notes_out_of_stdout(tmp_path):
         stdin=subprocess.DEVNULL, cwd=Path(__file__).resolve().parent.parent,
     )
     assert (run.returncode, run.stdout) == (1, "")
+
+
+def _run_with_dead_stdout(sink, db, *argv):
+    """The CLI with a stdout that cannot be written: ``pipe`` (its reader gone) or ``full``
+    (``/dev/full``, a full disk)."""
+    if sink == "pipe":
+        if os.name == "nt":
+            pytest.skip("a closed pipe reads as BrokenPipeError on POSIX")
+        read, write = os.pipe()
+        os.close(read)
+    else:
+        if not os.path.exists("/dev/full"):
+            pytest.skip("needs /dev/full")
+        write = os.open("/dev/full", os.O_WRONLY)
+    try:
+        return subprocess.run(
+            [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), *argv],
+            stdout=write, stderr=subprocess.PIPE, text=True, timeout=60, check=False,
+            stdin=subprocess.DEVNULL, cwd=Path(__file__).resolve().parent.parent,
+            env={**os.environ, "ANNEAL_OPERATOR": "1"},
+        )
+    finally:
+        os.close(write)
+
+
+@pytest.mark.parametrize("sink", ["pipe", "full"])
+def test_a_committed_write_exits_0_when_stdout_cannot_be_written(sink, tmp_path):
+    """The write committed, its report raised, and the command exited 1 (or 120 at the
+    exit-time flush): a caller that retries records the episode twice. One run of each
+    command that writes."""
+    db = tmp_path / "m.db"
+
+    def done(*argv, db=db):
+        run = _run_with_dead_stdout(sink, db, *argv)
+        assert (run.returncode, "Traceback" in run.stderr) == (0, False), (argv, run.stderr[-500:])
+
+    done("init", db=tmp_path / "new.db")
+    Store(db).close()
+    done("record", "said once")
+    done("record", "x" * 100_000, "--json")
+    with Store(db) as store:
+        assert store.recall(keyword="said once").total_matching == 1
+        old = store.record("the deploy runs from the old server", "observation").id
+        new = store.record("the deploy runs from the new server", "observation").id
+    done("trust", new, "operator")
+    done("supersede", "--old", old, "--new", new)
+    done("unsupersede", "--old", old, "--new", new)
+    done("state", "a-key", "--set", new)
+    done("state", "--unset", new)
+    done("delete", old, "--force")
+    done("prune", "--older-than", "3650")
+    done("baton", "claim", "me")
+    done("baton", "release", "me")
+    # more than one buffer, so the write fails mid-print and not only at the final flush
+    done("spore", "add", "--type", "task", "--text", "y" * 100_000, "--json")
+    spore = json.loads((tmp_path / "m.spores.json").read_text())
+    sid = spore["intentions"][0]["id"]
+    done("spore", "touch", sid)
+    done("spore", "update", sid, "--tier", "hot")
+    done("spore", "ascend", sid, "--kind", "project", "--ref", "here")
+    done("spore", "add", "--type", "task", "--text", "second")
+    done("spore", "descend", json.loads((tmp_path / "m.spores.json").read_text())
+         ["intentions"][0]["id"], "--kind", "composted")
+    done("migrate", "ack")
+
+    export = tmp_path / "export.json"
+    export.write_text(json.dumps({"anneal_memory_export": True, "episodes": [
+        {"id": "abcdef12", "content": "from a file", "type": "observation"}]}))
+    done("import", str(export))
+    with Store(db) as store:
+        assert store.get("abcdef12") is not None
+
+
+@pytest.mark.parametrize("sink", ["pipe", "full"])
+def test_a_saved_wrap_and_a_cancelled_one_exit_0_when_stdout_cannot_be_written(sink, tmp_path):
+    db = tmp_path / "m.db"
+    with Store(db) as store:
+        store.record("one thing", "observation")
+    cli_args = [sys.executable, "-m", "anneal_memory.cli", "--db", str(db)]
+
+    def prepare():
+        run = subprocess.run([*cli_args, "prepare-wrap", "--json"], capture_output=True,
+                             text=True, timeout=60, check=True, stdin=subprocess.DEVNULL,
+                             cwd=Path(__file__).resolve().parent.parent)
+        return json.loads(run.stdout)["wrap_token"]
+
+    with Store(db) as store:
+        store.set_consolidate_requires_baton(False)
+    run = _run_with_dead_stdout(sink, db, "wrap-cancel", "--wrap-token", prepare())
+    assert (run.returncode, "Traceback" in run.stderr) == (0, False), run.stderr[-500:]
+    memory = tmp_path / "memory.md"
+    memory.write_text("## State\n\nOne thing happened.\n")
+    subprocess.run([*cli_args, "save-continuity", str(memory), "--wrap-token", prepare()],
+                   capture_output=True, timeout=60, check=True, stdin=subprocess.DEVNULL,
+                   cwd=Path(__file__).resolve().parent.parent)  # revert needs an earlier text
+    with Store(db) as store:
+        store.record("another thing", "observation")
+    run = _run_with_dead_stdout(
+        sink, db, "save-continuity", str(memory), "--wrap-token", prepare())
+    assert (run.returncode, "Traceback" in run.stderr) == (0, False), run.stderr[-500:]
+    run = _run_with_dead_stdout(sink, db, "revert-wrap", "2", "--reason", "test")
+    assert (run.returncode, "Traceback" in run.stderr) == (0, False), run.stderr[-500:]
+
+
+@pytest.mark.parametrize("sink", ["pipe", "full"])
+@pytest.mark.parametrize("command", [
+    ["get", "ID"], ["export", "--format", "json"], ["prune", "--older-than", "1", "--dry-run"],
+    ["prepare-wrap"]])
+def test_output_that_was_asked_for_and_lost_still_fails(sink, command, tmp_path):
+    db = tmp_path / "m.db"
+    with Store(db) as store:
+        ep = store.record("one thing", "observation").id
+    run = _run_with_dead_stdout(sink, db, *[ep if a == "ID" else a for a in command])
+    assert run.returncode != 0
 
 
 @pytest.mark.parametrize("name", ["anneal-memory.audit", "anneal_memory.continuity"])

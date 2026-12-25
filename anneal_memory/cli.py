@@ -538,6 +538,7 @@ def cmd_init(args: argparse.Namespace) -> None:
     if not created:
         print(f"Store already exists: {db_path}", file=sys.stderr)
         sys.exit(1)
+    _committed()
 
     if args.json:
         _print_json({
@@ -874,6 +875,7 @@ def cmd_record(args: argparse.Namespace) -> None:
         except ValueError as exc:  # a derived_from source that does not exist
             print(f"Error: {exc}", file=sys.stderr)
             sys.exit(1)
+        _committed()
 
         if args.json:
             _print_json({
@@ -935,6 +937,7 @@ def cmd_trust(args: argparse.Namespace) -> None:
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             sys.exit(1)
+        _committed()
         if args.json:
             _print_json({"id": args.episode_id, "from": old, "to": args.level})
         else:
@@ -1089,6 +1092,7 @@ def cmd_supersede(args: argparse.Namespace) -> None:
         except SupersessionError as exc:
             print(f"Error: {exc}. Nothing was recorded.", file=sys.stderr)
             sys.exit(1)
+        _committed()
     if args.json:
         _print_json({"old_id": args.old, "new_id": args.new, "recorded": added})
     else:
@@ -1105,6 +1109,7 @@ def cmd_unsupersede(args: argparse.Namespace) -> None:
         except SupersessionError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             sys.exit(1)
+        _committed()
     if args.json:
         _print_json({"old_id": args.old, "new_id": args.new, "removed": removed})
     else:
@@ -1125,6 +1130,7 @@ def cmd_state(args: argparse.Namespace) -> None:
             except (SupersessionError, ValueError) as exc:
                 print(f"Error: {exc}", file=sys.stderr)
                 sys.exit(1)
+            _committed()
             if args.json:
                 _print_json({"episode_id": args.unset, "key": out["key"],
                              "removed": [{"old_id": o, "new_id": n} for o, n in out["removed"]],
@@ -1152,6 +1158,7 @@ def cmd_state(args: argparse.Namespace) -> None:
             except (SupersessionError, ValueError) as exc:
                 print(f"Error: {exc}. Nothing was recorded.", file=sys.stderr)
                 sys.exit(1)
+            _committed()
             canonical = normalize_state_key(args.key)
             if args.json:
                 _print_json({"episode_id": args.set, "key": canonical,
@@ -1212,6 +1219,7 @@ def cmd_delete(args: argparse.Namespace) -> None:
         # the operator's own say: a yes on a terminal, or ANNEAL_TEAM_OVERRIDE=1.
         operator = confirmed or os.environ.get("ANNEAL_TEAM_OVERRIDE") == "1"
         store.delete(args.episode_id, team_operator=operator)
+        _committed()
         if episode.source.startswith("team:") and not operator:
             print("Note: this team entry comes back at the next v3 team import while the "
                   "ledger enforces it. To make it final, delete it without --force and "
@@ -1238,6 +1246,7 @@ def cmd_prune(args: argparse.Namespace) -> None:
             return
 
         pruned = store.prune(older_than_days=args.older_than)
+        _committed()
 
         if args.json:
             _print_json({"pruned": pruned, "older_than_days": args.older_than})
@@ -1311,6 +1320,8 @@ def cmd_audit_repair(args: argparse.Namespace) -> None:
     result = AuditTrail.repair_manifest(
         db_path, set_aside_unreadable=getattr(args, "set_aside_unreadable", False)
     )
+    if result.repaired:
+        _committed()
 
     if args.json:
         _print_json({
@@ -1512,6 +1523,7 @@ def cmd_save_continuity(args: argparse.Namespace) -> None:
             )
             sys.exit(1)
 
+        _committed()
         # The result is a fresh save or, on a keyed retry, the replay of a saved step; a
         # replay has the wrap id at the top level. Both carry pending_count, a replay's
         # counted at the retry (an unknown value is never read as 0).
@@ -1879,6 +1891,7 @@ def cmd_wrap_cancel(args: argparse.Namespace) -> None:
                         file=sys.stderr,
                     )
             sys.exit(1)
+        _committed()
 
         if args.json:
             _print_json({
@@ -1927,6 +1940,7 @@ def cmd_revert_wrap(args: argparse.Namespace) -> None:
             refuse("lease_fenced", str(exc))
         except ValueError as exc:
             refuse("bad_argument", str(exc))
+    _committed()
     if args.json:
         _print_json({"status": "already_reverted" if receipt.already_reverted else "reverted",
                      **receipt._asdict()})
@@ -2594,6 +2608,8 @@ def cmd_import(args: argparse.Namespace) -> None:
                 if not args.json:
                     print(f"  Error importing episode {ep_data.get('id', '?') if isinstance(ep_data, dict) else '?'}: {e}", file=sys.stderr)
 
+        if imported or lowered:  # a run that wrote nothing still fails on a lost report
+            _committed()
         if args.json:
             _print_json({"imported": imported, "skipped": skipped, "errors": errors,
                          "trust_lowered": lowered, "trust_capped": capped})
@@ -2649,6 +2665,8 @@ def cmd_team_import(args: argparse.Namespace) -> None:
     with _open_store(args) as store:
         report = import_ledger(store, lines, dry_run=args.dry_run, link_authority=authority,
                                call_owners=owners)
+    if not args.dry_run:
+        _committed()
     data = report.to_dict()
     if args.json:
         _print_json(data)
@@ -2730,6 +2748,7 @@ def cmd_team_forget_key(args: argparse.Namespace) -> None:
     """Release a team snapshot key."""
     with _open_store(args) as store:
         n = store.team_forget_key(args.key)
+        _committed()
     if args.json:
         _print_json({"key": args.key, "released": n})
     else:
@@ -3400,6 +3419,7 @@ def cmd_baton(args: argparse.Namespace) -> None:
                 sys.exit(1)
             except OSError as exc:
                 _baton_io_error(args, "claim", exc)
+            _committed()
             if args.json:
                 _print_json(dict(claim))
                 return
@@ -3419,6 +3439,8 @@ def cmd_baton(args: argparse.Namespace) -> None:
                 released = sessions.release_baton(path, args.name)
             except OSError as exc:
                 _baton_io_error(args, "release", exc)
+            if released:
+                _committed()
             if args.json:
                 _print_json({"released": released, "session_id": args.name})
             elif released:
@@ -3545,6 +3567,7 @@ def cmd_spore_add(args: argparse.Namespace) -> None:
     except (SporeError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
+    _committed()
     if args.json:
         _print_json(item)
         return
@@ -3620,6 +3643,8 @@ def cmd_spore_migrate_key(args: argparse.Namespace) -> None:
     except SporeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
+    if not args.dry_run:
+        _committed()
     if args.json:
         _print_json(result)
         return
@@ -3637,6 +3662,7 @@ def cmd_spore_touch(args: argparse.Namespace) -> None:
     except SporeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
+    _committed()
     if args.json:
         _print_json(item)
         return
@@ -3674,6 +3700,7 @@ def cmd_spore_update(args: argparse.Namespace) -> None:
     except (SporeError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
+    _committed()
     if args.json:
         _print_json(item)
         return
@@ -3688,6 +3715,7 @@ def cmd_spore_descend(args: argparse.Namespace) -> None:
     except (SporeError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
+    _committed()
     if args.json:
         _print_json(item)
         return
@@ -3702,6 +3730,7 @@ def cmd_spore_ascend(args: argparse.Namespace) -> None:
     except (SporeError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
+    _committed()
     if args.json:
         _print_json(item)
         return
@@ -3906,6 +3935,7 @@ def cmd_migrate_ack(args: argparse.Namespace) -> None:
     except OSError as exc:
         print(f"Error: could not write marker {marker}: {exc}", file=sys.stderr)
         sys.exit(1)
+    _committed()
     if args.json:
         _print_json({"acknowledged_version": version, "marker": str(marker)})
         return
@@ -4490,17 +4520,29 @@ def main() -> None:
     """CLI entry point for anneal-memory: :func:`_main`, ending quietly when the reader
     of its output has gone (``continuity | head``). A command that had chosen its exit
     code keeps it; one cut short exits 1. A stderr that cannot be written loses its lines
-    and changes nothing else."""
-    stderr = sys.stderr
+    and changes nothing else; so does stdout once a command has written (:func:`_committed`)."""
+    stdout, stderr = sys.stdout, sys.stderr
     # None (fd 2 closed): print(file=None) writes to stdout, into a --json result.
     # devnull, not a buffer: with no command this is the MCP server, which runs for days.
-    sys.stderr = _LossyStderr(
+    sys.stderr = _LossyStream(
         stderr if stderr is not None else open(os.devnull, "w", encoding="utf-8"))
     try:
         _main_to_stdout()
     finally:
+        if sys.stdout is not stdout:  # _committed wrapped it
+            sys.stdout = stdout
+            _drain(stdout)
         sys.stderr = stderr
-        _drain_stderr()
+        _drain(stderr)
+
+
+def _committed() -> None:
+    """Called once a command's write is done. From here a stdout that cannot be written
+    (its reader gone, a full disk) loses its lines and changes nothing else: exit 1 would
+    say the write failed, and a caller that retries would write it twice. A command that
+    has written nothing, or whose output is what was asked for, never calls this."""
+    if sys.stdout is not None:  # None: started with fd 1 closed, print() does nothing
+        sys.stdout = _LossyStream(sys.stdout)
 
 
 def _prompt_stream() -> Any:
@@ -4509,10 +4551,10 @@ def _prompt_stream() -> Any:
     return getattr(sys.stderr, "_stream", sys.stderr)
 
 
-class _LossyStderr:
-    """``stream``, except that a failed write is dropped. A note printed after a commit
-    raised (its reader gone, a full disk): the command exited 1 without its result, and
-    ``_reader_gone`` took the broken pipe for stdout's."""
+class _LossyStream:
+    """``stream``, except that a failed write is dropped. A line printed after a commit
+    raised (its reader gone, a full disk) and the command exited 1; on stderr
+    ``_reader_gone`` also took the broken pipe for stdout's."""
 
     def __init__(self, stream: Any) -> None:
         self._stream = stream
@@ -4533,16 +4575,16 @@ class _LossyStderr:
         return getattr(self._stream, name)
 
 
-def _drain_stderr() -> None:
-    """Flush stderr; if it cannot be written (its reader gone, a full disk), drop what is
-    left, so the exit-time flush cannot turn the exit code of a command that committed
+def _drain(stream: Any) -> None:
+    """Flush ``stream``; if it cannot be written (its reader gone, a full disk), drop what
+    is left, so the exit-time flush cannot turn the exit code of a command that committed
     into 120."""
     try:
-        if sys.stderr is not None and not sys.stderr.closed:
-            sys.stderr.flush()
+        if stream is not None and not stream.closed:
+            stream.flush()
     except OSError:
         devnull = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(devnull, sys.stderr.fileno())
+        os.dup2(devnull, stream.fileno())
         os.close(devnull)
 
 

@@ -300,6 +300,60 @@ def test_a_committed_record_exits_0_when_nothing_reads_stderr(tmp_path):
     assert "Recorded episode" in run.stdout
 
 
+@pytest.mark.skipif(os.name == "nt", reason="a closed pipe reads as BrokenPipeError on POSIX")
+def test_a_note_printed_after_the_write_does_not_fail_the_command_when_nothing_reads_stderr(
+        tmp_path):
+    """``export --output`` wrote its file, then its "Exported ..." line raised on stderr and
+    the command exited 1."""
+    db = tmp_path / "m.db"
+    with Store(db) as store:
+        store.record("one thing", "observation")
+    out = tmp_path / "out.json"
+    read, write = os.pipe()
+    os.close(read)
+    try:
+        run = subprocess.run(
+            [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), "export",
+             "--format", "json", "--output", str(out)],
+            stdout=subprocess.PIPE, stderr=write, text=True, timeout=60, check=False,
+            stdin=subprocess.DEVNULL, cwd=Path(__file__).resolve().parent.parent,
+        )
+    finally:
+        os.close(write)
+    assert run.returncode == 0
+    assert out.exists()
+
+
+def test_a_confirmation_question_that_cannot_be_written_raises_and_a_note_does_not(monkeypatch):
+    from anneal_memory import cli
+
+    class Broken:
+        def write(self, text):
+            raise BrokenPipeError
+
+        def flush(self):
+            raise BrokenPipeError
+
+    monkeypatch.setattr(sys, "stderr", cli._LossyStderr(Broken()))
+    print("a note", file=sys.stderr, flush=True)
+    with pytest.raises(BrokenPipeError):
+        print("Sure? [y/N] ", end="", file=cli._prompt_stream(), flush=True)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="closes fd 2 before exec")
+def test_a_command_started_with_no_stderr_keeps_notes_out_of_stdout(tmp_path):
+    db = tmp_path / "m.db"
+    with Store(db) as store:
+        store.record("one thing", "observation")
+    run = subprocess.run(
+        [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), "get", "deadbeef"],
+        stdout=subprocess.PIPE, text=True, timeout=60, check=False,
+        preexec_fn=lambda: os.close(2),
+        stdin=subprocess.DEVNULL, cwd=Path(__file__).resolve().parent.parent,
+    )
+    assert (run.returncode, run.stdout) == (1, "")
+
+
 @pytest.mark.parametrize("name", ["anneal-memory.audit", "anneal_memory.continuity"])
 def test_a_command_shows_each_library_logger_as_a_line_and_survives_no_stderr(name, capsys, monkeypatch):
     with _library_reports_as_lines():

@@ -1043,7 +1043,7 @@ def _operator_ok(question: str) -> str | None:
     if os.environ.get("ANNEAL_OPERATOR") == "1":
         return "env"
     if sys.stdin.isatty() and sys.stderr.isatty():
-        print(f"{question} [y/N] ", end="", file=sys.stderr, flush=True)
+        print(f"{question} [y/N] ", end="", file=_prompt_stream(), flush=True)
         try:
             answer = sys.stdin.readline().strip().lower()
         except (EOFError, OSError):
@@ -1066,7 +1066,7 @@ def _team_override_ok(store: Any, args: argparse.Namespace) -> bool:
         return True
     if sys.stdin.isatty() and sys.stderr.isatty():
         print("This link mirrors the team ledger; change it in your store only? [y/N] ",
-              end="", file=sys.stderr, flush=True)
+              end="", file=_prompt_stream(), flush=True)
         try:
             answer = sys.stdin.readline().strip().lower()
         except (EOFError, OSError):
@@ -4489,11 +4489,48 @@ def _reader_gone(exc: OSError) -> bool:
 def main() -> None:
     """CLI entry point for anneal-memory: :func:`_main`, ending quietly when the reader
     of its output has gone (``continuity | head``). A command that had chosen its exit
-    code keeps it; one cut short exits 1."""
+    code keeps it; one cut short exits 1. A stderr that cannot be written loses its lines
+    and changes nothing else."""
+    stderr = sys.stderr
+    # None (fd 2 closed): print(file=None) writes to stdout, into a --json result.
+    # devnull, not a buffer: with no command this is the MCP server, which runs for days.
+    sys.stderr = _LossyStderr(
+        stderr if stderr is not None else open(os.devnull, "w", encoding="utf-8"))
     try:
         _main_to_stdout()
     finally:
+        sys.stderr = stderr
         _drain_stderr()
+
+
+def _prompt_stream() -> Any:
+    """stderr for a confirmation question, where a failed write must raise: an answer to a
+    question nobody saw confirms nothing."""
+    return getattr(sys.stderr, "_stream", sys.stderr)
+
+
+class _LossyStderr:
+    """``stream``, except that a failed write is dropped. A note printed after a commit
+    raised (its reader gone, a full disk): the command exited 1 without its result, and
+    ``_reader_gone`` took the broken pipe for stdout's."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+
+    def write(self, text: str) -> int:
+        try:
+            return self._stream.write(text)
+        except OSError:
+            return len(text)
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()
+        except OSError:
+            pass
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
 
 
 def _drain_stderr() -> None:

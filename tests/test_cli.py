@@ -354,7 +354,7 @@ def test_a_command_started_with_no_stderr_keeps_notes_out_of_stdout(tmp_path):
     assert (run.returncode, run.stdout) == (1, "")
 
 
-def _run_with_dead_stdout(sink, db, *argv):
+def _run_with_dead_stdout(sink, db, *argv, answer=""):
     """The CLI with a stdout that cannot be written: ``pipe`` (its reader gone) or ``full``
     (``/dev/full``, a full disk)."""
     if sink == "pipe":
@@ -370,7 +370,7 @@ def _run_with_dead_stdout(sink, db, *argv):
         return subprocess.run(
             [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), *argv],
             stdout=write, stderr=subprocess.PIPE, text=True, timeout=60, check=False,
-            stdin=subprocess.DEVNULL, cwd=Path(__file__).resolve().parent.parent,
+            input=answer, cwd=Path(__file__).resolve().parent.parent,
             env={**os.environ, "ANNEAL_OPERATOR": "1"},
         )
     finally:
@@ -405,6 +405,8 @@ def test_a_committed_write_exits_0_when_stdout_cannot_be_written(sink, tmp_path)
     done("prune", "--older-than", "3650")
     done("baton", "claim", "me")
     done("baton", "release", "me")
+    done("team-import", "-")
+    done("team-forget-key", "no-such-key")
     # more than one buffer, so the write fails mid-print and not only at the final flush
     done("spore", "add", "--type", "task", "--text", "y" * 100_000, "--json")
     spore = json.loads((tmp_path / "m.spores.json").read_text())
@@ -454,6 +456,29 @@ def test_a_saved_wrap_and_a_cancelled_one_exit_0_when_stdout_cannot_be_written(s
     assert (run.returncode, "Traceback" in run.stderr) == (0, False), run.stderr[-500:]
     run = _run_with_dead_stdout(sink, db, "revert-wrap", "2", "--reason", "test")
     assert (run.returncode, "Traceback" in run.stderr) == (0, False), run.stderr[-500:]
+
+
+@pytest.mark.parametrize("sink", ["pipe", "full"])
+def test_a_delete_whose_question_cannot_be_written_deletes_nothing(sink, tmp_path):
+    db = tmp_path / "m.db"
+    with Store(db) as store:
+        ep = store.record("one thing", "observation").id
+    run = _run_with_dead_stdout(sink, db, "delete", ep, answer="y\n")
+    assert run.returncode != 0
+    with Store(db) as store:
+        assert store.get(ep) is not None
+
+
+@pytest.mark.parametrize("sink", ["pipe", "full"])
+def test_a_partial_json_import_whose_report_is_lost_fails(sink, tmp_path):
+    db = tmp_path / "m.db"
+    Store(db).close()
+    export = tmp_path / "export.json"
+    export.write_text(json.dumps({"anneal_memory_export": True, "episodes": [
+        {"id": "abcdef12", "content": "good", "type": "observation"},
+        {"id": "abcdef13", "content": "no type"}]}))
+    run = _run_with_dead_stdout(sink, db, "import", str(export), "--json")
+    assert run.returncode != 0
 
 
 @pytest.mark.parametrize("sink", ["pipe", "full"])

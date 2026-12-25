@@ -1202,7 +1202,10 @@ def cmd_delete(args: argparse.Namespace) -> None:
             print(f"  {_truncate(episode.content.replace(chr(10), ' '), 100)}")
             print()
             try:
-                confirm = input("Delete this episode? [y/N] ").strip().lower()
+                # input() ignores a prompt it could not flush and still reads the answer;
+                # this raises, so a question nobody saw deletes nothing.
+                print("Delete this episode? [y/N] ", end="", flush=True)
+                confirm = input().strip().lower()
             # No terminal (an agent's shell, a script): no answer came. RuntimeError is
             # input()'s for a process started with no stdin at all.
             except (EOFError, RuntimeError):
@@ -2608,7 +2611,9 @@ def cmd_import(args: argparse.Namespace) -> None:
                 if not args.json:
                     print(f"  Error importing episode {ep_data.get('id', '?') if isinstance(ep_data, dict) else '?'}: {e}", file=sys.stderr)
 
-        if imported or lowered:  # a run that wrote nothing still fails on a lost report
+        # A run that wrote nothing still fails on a lost report, and so does a partial
+        # one under --json, where the report is the only place its errors are named.
+        if (imported or lowered) and not (errors and args.json):
             _committed()
         if args.json:
             _print_json({"imported": imported, "skipped": skipped, "errors": errors,
@@ -4537,10 +4542,11 @@ def main() -> None:
 
 
 def _committed() -> None:
-    """Called once a command's write is done. From here a stdout that cannot be written
-    (its reader gone, a full disk) loses its lines and changes nothing else: exit 1 would
-    say the write failed, and a caller that retries would write it twice. A command that
-    has written nothing, or whose output is what was asked for, never calls this."""
+    """Called once a command has done its write (or found it already done). From here a
+    stdout that cannot be written (its reader gone, a full disk) loses its lines and
+    changes nothing else: exit 1 would say the write failed, and a caller that retries
+    would write it twice. A refusal, a dry run, or a command whose output is what was
+    asked for never calls this."""
     if sys.stdout is not None:  # None: started with fd 1 closed, print() does nothing
         sys.stdout = _LossyStream(sys.stdout)
 

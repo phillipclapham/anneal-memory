@@ -378,6 +378,16 @@ def _run_with_dead_stdout(sink, db, *argv, answer=""):
 
 
 @pytest.mark.parametrize("sink", ["pipe", "full"])
+def test_a_committed_record_exits_0_when_stdout_cannot_be_written(sink, tmp_path):
+    db = tmp_path / "m.db"
+    Store(db).close()
+    run = _run_with_dead_stdout(sink, db, "record", "kept anyway")
+    assert (run.returncode, "Traceback" in run.stderr) == (0, False), run.stderr[-500:]
+    with Store(db) as store:
+        assert store.recall(keyword="kept anyway").total_matching == 1
+
+
+@pytest.mark.parametrize("sink", ["pipe", "full"])
 def test_a_committed_write_exits_0_when_stdout_cannot_be_written(sink, tmp_path):
     """The write committed, its report raised, and the command exited 1 (or 120 at the
     exit-time flush): a caller that retries records the episode twice. One run of each

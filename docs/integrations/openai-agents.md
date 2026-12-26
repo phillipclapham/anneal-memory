@@ -2,7 +2,7 @@
 
 anneal-memory integrates with the OpenAI Agents SDK through **RunHooks** — lifecycle callbacks that fire at agent, tool, and LLM boundaries. The SDK's context object provides natural dependency injection for the Store.
 
-> The hook wiring was checked against `openai-agents` 0.13.6 on Python 3.13 in April 2026 (the imports, the five `RunHooks` methods and their signatures, and the `ModelResponse.output` and `RunResult.final_output` fields). The anneal-memory calls were updated for 4.0 and not re-run against the Agents SDK.
+> The examples on this page were run against `openai-agents` 0.30.0 on Python 3.13 and 3.10 in December 2026, with the SDK's own OpenAI client pointed at a scripted chat-completions server: the Complete Example over two runs (hooks, the wrap, and the memory reaching the second run's instructions), the tracing processor, and the cross-run `RunConfig`.
 
 ## Install
 
@@ -146,7 +146,8 @@ class AnnealMemoryHooks(RunHooks):
 
 
 # Dynamic instructions that incorporate memory
-def memory_instructions(ctx: RunContextWrapper[AgentContext]) -> str:
+# The SDK calls it with (context, agent) and refuses a one-argument function.
+def memory_instructions(ctx: RunContextWrapper[AgentContext], agent: Agent) -> str:
     continuity = ctx.context.memory.load_continuity()
     base = "You are a helpful assistant with persistent memory."
     if continuity:
@@ -237,6 +238,6 @@ result2 = await Runner.run(agent, "Follow up", context=ctx, run_config=config)
 
 - **RunHooks vs AgentHooks:** `RunHooks` observe the entire run (all agents). `AgentHooks` are per-agent — useful for agent-specific episode recording in multi-agent setups. Both can be used simultaneously.
 - **Context as dependency injection:** The `context` parameter on `Runner.run()` is available in every hook, tool, and dynamic instruction callback. Put the Store there.
-- **Dynamic instructions:** Use `Agent(instructions=callable)` instead of static strings — the callable receives `RunContextWrapper` and can read current continuity.
+- **Dynamic instructions:** Use `Agent(instructions=callable)` instead of static strings — the callable takes two arguments, the `RunContextWrapper` and the `Agent`, and can read current continuity.
 - **Session management:** The SDK's built-in `SQLiteSession` handles conversation history (short-term). anneal-memory handles the memory file and the episode log (long-term). They're complementary.
 - **Tracing versus hooks:** The tracing approach is passive (recording only). The hooks approach is active (it can inject memory into agent state and run the wrap). Use hooks for full integration.

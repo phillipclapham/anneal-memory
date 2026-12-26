@@ -1,6 +1,6 @@
 # CAMEL-AI Integration
 
-> The callback wiring was checked against `camel-ai 0.2.90` in April 2026. The anneal-memory calls were updated for 4.0 and not re-run against CAMEL.
+> Checked against `camel-ai 0.2.90` (with `mcp` 1.30) in December 2026: all three examples were run on Python 3.10 and 3.13 with a scripted model served on 127.0.0.1 through CAMEL's own OpenAI backend.
 
 anneal-memory integrates with CAMEL-AI through **WorkforceCallback** for multi-agent orchestration and by wrapping `ChatAgent.step()` for single-agent use. CAMEL-AI's role-playing architecture makes it well-suited for per-agent memory with distinct identity tracking.
 
@@ -35,6 +35,7 @@ from camel.societies.workforce.events import (
     TaskDecomposedEvent, WorkerCreatedEvent, WorkerDeletedEvent,
 )
 from camel.agents import ChatAgent
+from camel.messages import BaseMessage
 
 
 store = Store("./memory.db", project_name="my-camel-workforce")

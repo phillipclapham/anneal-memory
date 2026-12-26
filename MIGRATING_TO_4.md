@@ -70,7 +70,7 @@ while True:
         break
     step = wrap["step"]
     reply = run_model(step["system"], step["user"])   # yours: one model call, nothing else in context
-    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".md", encoding="utf-8", delete=False) as f:
         f.write(reply)
     try:
         subprocess.run(["anneal-memory", "save-continuity", f.name, "--session-id", SESSION,

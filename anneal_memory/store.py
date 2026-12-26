@@ -37,7 +37,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Literal, NamedTuple, NoReturn
+from typing import Any, Callable, Literal, NamedTuple, NoReturn, overload
 
 try:  # POSIX advisory locking; absent on Windows (see continuity_lock).
     import fcntl
@@ -2988,11 +2988,17 @@ _OFFSET_AT_END = re.compile(r"[T ][\d:.,]+[+-](\d{2})(?::?(\d{2}))?$")
 _FINER_THAN_STORED = re.compile(r"[.,]\d{6}0*[1-9]")
 
 
+@overload
+def _stored_instant(ts: str) -> str: ...
+@overload
+def _stored_instant(ts: object) -> object: ...
 def _stored_instant(ts: object) -> object:
     """A stored timestamp in the form :func:`_recall_cutoff` gives a cutoff, so SQL
     compares the two as instants. Releases before 4.2.3 kept the caller's own form,
     and as text "…00Z" sorts after "…00.000000Z". The rows are not rewritten. A date
-    alone, and a value that does not parse, compare as they are."""
+    alone, and a value that does not parse, compare as they are. A string gives a
+    string; any other value (the SQL function can be handed what a damaged row
+    holds) comes back as it is."""
     if not isinstance(ts, str) or _DATE_ONLY.fullmatch(ts):
         return ts
     if _STORED_FORM.fullmatch(ts):
@@ -3003,14 +3009,16 @@ def _stored_instant(ts: object) -> object:
 _INSTANT_FUNCTION = "anneal_instant"
 
 
-def _recall_cutoff(value: object, name: str) -> object:
+def _recall_cutoff(value: object, name: str) -> str | None:
     """A recall ``since``/``until`` in the stored form, so the string comparison
     the SQL makes is the instant comparison (an offset compared as text was off by
     the offset). A date alone is kept as given: as text it sorts before every
     timestamp of its UTC day, the meaning it always had. None and "" (no cutoff)
     pass. Anything else raises ValueError: as text, "yesterday" matched nothing."""
-    if value is None or value == "":
-        return value
+    if value is None:
+        return None
+    if value == "":
+        return ""
     if isinstance(value, str) and _DATE_ONLY.fullmatch(value):
         if _parsed_utc(value) is not None:
             return value

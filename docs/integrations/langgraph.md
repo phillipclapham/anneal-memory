@@ -2,12 +2,12 @@
 
 anneal-memory integrates with LangGraph through **middleware** — the recommended extension mechanism in LangChain 1.0+. Middleware hooks fire at agent and model lifecycle boundaries, giving you full control over when to record, recall, and compress memory.
 
-> Both examples were run in December 2026 against `langchain` 1.7.1, `langgraph` 1.3.6 and `langchain-anthropic` 1.9.3, with `ChatAnthropic` talking to a scripted stand-in for the API: all four lifecycle hooks fire, and the second session's model call carries the memory file.
+> Both examples were run in December 2026 against `langchain` 1.7.1 / `langgraph` 1.3.6 / `langchain-core` 1.9.6 (Python 3.14) and `langchain` 1.4.10 / `langgraph` 1.2.25 (Python 3.10), with a scripted fake chat model in place of `ChatAnthropic`: a tool-trust episode stays out of the system prompt, a miss clears the last match, block-list user content recalls, a tool-only reply records its calls, and the callback records the tool's content.
 
 ## Install
 
 ```
-pip install anneal-memory langchain langgraph
+pip install anneal-memory langchain langgraph langchain-anthropic
 ```
 
 ## Integration Pattern
@@ -27,7 +27,7 @@ LangGraph's `AgentMiddleware` provides four lifecycle hooks:
 from anneal_memory import Store, EpisodeType, prepare_wrap, validated_save_continuity
 from langchain.agents.middleware import AgentMiddleware, AgentState
 from langchain.agents import create_agent
-from langchain_core.messages import SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
 from typing_extensions import NotRequired
 
@@ -56,17 +56,24 @@ class AnnealMemoryMiddleware(AgentMiddleware):
 
     def before_model(self, state: AgentState, runtime: Runtime) -> dict | None:
         """Recall relevant episodes before each LLM call."""
-        # Extract the latest user message for context-aware recall
-        messages = state.get("messages", [])
-        if messages:
-            last_msg = messages[-1].content if hasattr(messages[-1], "content") else str(messages[-1])
-            # Search for relevant prior episodes
-            result = self.store.recall(keyword=last_msg[:100], limit=5)
-            if result.episodes:
-                context = "\n".join(
-                    f"[{ep.type.value}] {ep.content}" for ep in result.episodes
-                )
-                return {"recalled_context": context}
+        # The latest user message: after a tool call the last message is the
+        # tool's reply. .text, not .content: content can be a list of blocks.
+        users = [m for m in state.get("messages", []) if isinstance(m, HumanMessage)]
+        if users:
+            result = self.store.recall(keyword=users[-1].text[:100], limit=5)
+            # Only the agent's and the operator's own episodes go into the
+            # system prompt. Episodes recorded with trust "tool" or "external"
+            # are relayed content: read as instructions they could steer the
+            # model, so they stay out (pass them as labelled data if you need them).
+            trust = self.store.effective_trust_map(ep.id for ep in result.episodes)
+            context = "\n".join(
+                f"[{ep.type.value}] {ep.content}"
+                for ep in result.episodes
+                if trust.get(ep.id, "agent") in ("agent", "operator")
+            )
+            # "" on a miss: the state keeps the key, and the last match would
+            # otherwise reach every later call.
+            return {"recalled_context": context}
         return None
 
     def wrap_model_call(self, request, handler):
@@ -84,6 +91,11 @@ class AnnealMemoryMiddleware(AgentMiddleware):
             last = messages[-1]
             # .text, not .content: a tool-calling reply's content is a list of blocks
             content = last.text if hasattr(last, "text") else str(last)
+            # A reply that only calls tools has no text: record the calls.
+            if not (content and content.strip()) and getattr(last, "tool_calls", None):
+                content = "Called " + ", ".join(
+                    f"{call['name']}({call['args']})" for call in last.tool_calls
+                )
             if content and content.strip():
                 # Determine episode type from content
                 self.store.record(content[:500], EpisodeType.OBSERVATION)
@@ -144,7 +156,9 @@ class AnnealMemoryCallback(BaseCallbackHandler):
         # Fires on the tool's worker thread, and a Store works only on the
         # thread that opened it: open one here.
         with Store(self.db_path, project_name=self.project_name) as store:
-            store.record(str(output)[:500], EpisodeType.OUTCOME)
+            # output is usually a ToolMessage: record its content, not its repr.
+            text = getattr(output, "content", output)
+            store.record(str(text)[:500], EpisodeType.OUTCOME, trust="tool")
 
     def on_chain_end(self, outputs, *, run_id, parent_run_id, **kwargs):
         """Record graph node outputs."""

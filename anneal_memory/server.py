@@ -2115,12 +2115,19 @@ def main() -> None:
     # Verify audit trail mode
     if args.verify_audit:
         from .audit import AuditTrail as _AT, set_aside_report_lines
+        from .cli import _audit_to_verify
+        audit_file_found = _audit_to_verify(Path(args.db))
         result = _AT.verify(args.db)
         # The CLI's gap lines, from the same function (L2 10-03: this surface
         # printed "valid" over a set-aside week and never named it).
         for line in set_aside_report_lines(result.set_aside, args.db):
             print(f"  {line}", file=sys.stderr)
-        if result.valid:
+        if result.valid and not audit_file_found:
+            print(
+                f"No audit file found for {args.db}: there is no audit trail to verify.",
+                file=sys.stderr,
+            )
+        elif result.valid:
             anchor_note = "" if result.anchor_trusted else (
                 " (chain anchor recovered by audit-repair; entries before it "
                 "cannot be verified)"

@@ -546,7 +546,7 @@ def test_a_non_string_origin_in_an_import_file_is_an_unknown_origin(tmp_path):
     out.write_text(json.dumps(data))
     Store(dst).close()
     r = _cli(dst, "--json", "import", str(out))
-    assert r.returncode == 0, r.stderr
+    assert r.returncode == 3, r.stderr  # some episodes failed (review 12-26, F7)
     report = json.loads(r.stdout)
     assert (report["imported"], report["errors"]) == (1, 3)
     r = _cli(dst, "import", str(out))

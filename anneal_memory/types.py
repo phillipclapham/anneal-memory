@@ -233,6 +233,10 @@ class StoreStatus:
     # and operators need cheap visibility into whether the audit layer is
     # running without walking the hash chain. ``audit_log_path`` and
     # ``audit_entry_count`` are populated only when audit is enabled.
+    # ``audit_entry_count`` is the whole trail's: the entries the manifest
+    # records for each sealed week still kept, plus the active file's. It is
+    # None, never the active file's count alone, when the sealed weeks cannot
+    # be counted (the manifest is unreadable) or the trail cannot be read.
     audit_enabled: bool = False
     audit_log_path: str | None = None
     audit_entry_count: int | None = None

@@ -914,7 +914,8 @@ class TestCmdVerify:
         Store(base_args.db).close()
         cmd_verify(base_args)
         captured = capsys.readouterr()
-        assert "valid" in captured.out.lower()
+        # No entry written yet, so no audit file: said plainly (review 12-26, F2).
+        assert "no audit file found" in captured.out.lower()
 
 
 # -- Parser tests --
@@ -1555,7 +1556,8 @@ class TestEnvVars:
         monkeypatch.setattr(sys, "argv", ["anneal-memory", "--db", db, "--verify-audit"])
         from anneal_memory.server import main as server_main
         server_main()
-        assert "Audit trail valid" in capsys.readouterr().err
+        # A fresh store has written no audit entry yet (review 12-26, F2).
+        assert "No audit file found" in capsys.readouterr().err
 
     def test_anneal_memory_source_env(self):
         """ANNEAL_MEMORY_SOURCE env var sets default source for record."""
@@ -2945,7 +2947,9 @@ class TestImportMalformedData:
         Store(db).close()
 
         args = Namespace(db=db, project_name="Agent", json=True, path=export_path)
-        cmd_import(args)
+        with pytest.raises(SystemExit) as exc:  # exit 3: an episode failed (review 12-26)
+            cmd_import(args)
+        assert exc.value.code == 3
         captured = capsys.readouterr()
         data = json.loads(captured.out)
         assert data["imported"] == 1
@@ -2964,7 +2968,9 @@ class TestImportMalformedData:
         Store(db).close()
 
         args = Namespace(db=db, project_name="Agent", json=True, path=export_path)
-        cmd_import(args)
+        with pytest.raises(SystemExit) as exc:  # exit 3: an episode failed (review 12-26)
+            cmd_import(args)
+        assert exc.value.code == 3
         captured = capsys.readouterr()
         data = json.loads(captured.out)
         assert data["errors"] == 1

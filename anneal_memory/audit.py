@@ -2,7 +2,11 @@
 
 Tamper-evident audit infrastructure for the episodic store. Each entry
 includes the SHA-256 hash of the previous entry's JSON, creating an
-unbroken chain. Any modification breaks the chain at that point.
+unbroken chain. A modification breaks the chain at the entry after it, so
+``verify()`` alone does not detect an edit to the newest entry, or entries cut
+off the end of the active file: nothing follows them. A copy of each entry kept
+elsewhere through the ``on_event`` callback (``Store``'s ``on_audit_event``)
+is what catches that.
 
 The audit trail is a VIEW of the episodic store — it mirrors mutations
 (record, delete, prune, wrap, continuity save) to an append-only JSONL
@@ -1619,9 +1623,12 @@ class AuditTrail:
     def stats(self) -> dict[str, Any]:
         """Return a cheap health snapshot of the audit trail.
 
-        ``entry_count`` is read from disk on every call: the active file's last
-        valid entry's ``seq`` + 1, or 0 when it holds none (``seq`` restarts in
-        each week's file), so it includes what other writers appended. Does NOT
+        ``entry_count`` is read from disk on every call: the entries the manifest
+        records for each sealed week still listed, plus the active file's last
+        valid entry's ``seq`` + 1 (0 when it holds none), so it includes what
+        other writers appended. ``seq`` restarts in each week's file, so the
+        active file's part alone is ``week_entry_count``; when the sealed weeks
+        cannot be counted (manifest unreadable) ``entry_count`` is None. Does NOT
         walk the full hash chain — for integrity verification, call
         :meth:`verify`. A read error (other than no file) propagates as
         ``OSError``.
@@ -1643,8 +1650,8 @@ class AuditTrail:
         beside a manifest with no record as a healthy 0).
 
         Returns:
-            Dict with keys ``log_path`` (str), ``entry_count`` (int),
-            ``retention_days`` (int | None). Callers that also care
+            Dict with keys ``log_path`` (str), ``entry_count`` (int | None),
+            ``week_entry_count`` (int), ``retention_days`` (int | None). Callers that also care
             about the enabled/disabled distinction should check for
             ``None`` at the ``Store._audit`` level before calling this.
         """
@@ -1664,19 +1671,53 @@ class AuditTrail:
                 "a staged first audit entry is waiting to be finished or set aside "
                 f"by the next append or {_repair_command(self._db_path)}"
             )
-        try:
-            with _open_regular(self._active_path) as f:
-                last_line = _last_valid_entry_in(f, 0)[0]
-        except FileNotFoundError:
-            last_line = ""
+        # The manifest is read on both sides of the active file, so a rotation by
+        # another writer in between (which replaces the manifest) cannot count a
+        # sealed week twice or not at all; after three moving reads the sealed part
+        # is unknown.
+        sealed: int | None = None
+        for _ in range(3):
+            signature = _stat_signature(self._manifest_path)
+            sealed = self._sealed_entries(names, stem)
+            try:
+                with _open_regular(self._active_path) as f:
+                    last_line = _last_valid_entry_in(f, 0)[0]
+            except FileNotFoundError:
+                last_line = ""
+            if _signatures_match(_stat_signature(self._manifest_path), signature):
+                break
+        else:
+            sealed = None
         if not last_line:
             self._raise_if_active_lost(names)
-        entry_count = json.loads(last_line)["seq"] + 1 if last_line else 0
+        week_entry_count = json.loads(last_line)["seq"] + 1 if last_line else 0
         return {
             "log_path": str(self._active_path),
-            "entry_count": entry_count,
+            # The trail's count. None, never the active file's count alone, when the
+            # sealed weeks cannot be counted: seq restarts in each week's file.
+            "entry_count": None if sealed is None else sealed + week_entry_count,
+            "week_entry_count": week_entry_count,
             "retention_days": self._retention_days,
         }
+
+    def _sealed_entries(self, names: list[str], stem: str) -> int | None:
+        """For :meth:`stats`: the entries of the sealed files the manifest lists (by
+        its own per-file counts; a week retention removed is no longer listed), or
+        None when that cannot be known: an unreadable manifest, or none beside a
+        sealed file."""
+        try:
+            manifest = _parse_manifest_bytes(_read_regular_bytes(self._manifest_path), stem)
+        except FileNotFoundError:
+            return None if any(_is_sealed_filename(n, stem) for n in names) else 0
+        except _CORRUPT_MANIFEST:
+            return None
+        total = 0
+        for f in manifest.get("files", []):
+            entries = f.get("entries")
+            if not isinstance(entries, int) or isinstance(entries, bool) or entries < 0:
+                return None
+            total += entries
+        return total
 
     def _names_after_staged_window(
         self, audit_dir: Path, stem: str, names: list[str]
@@ -2283,6 +2324,18 @@ class AuditTrail:
             result = cls._set_aside_unreadable_locked(trail, current, set_aside_unreadable)
         else:
             result = cls._rebuild_locked(trail, markers, nothing)
+        if not result.repaired and result.error == _NOTHING_TO_REPAIR:
+            # A valid manifest is not a valid trail: a manifested sealed file gone
+            # from disk, or a sealed week a manifest written after a loss does not
+            # cover, reads as nothing to repair here while verify calls it INVALID.
+            # Repair never deletes or overwrites audit data, so it names the state.
+            checked, _ = cls._verify_once(db_path)
+            if not checked.valid and not cls._next_write_adopts(trail, current):
+                result = AuditRepairResult(
+                    repaired=False,
+                    error=(f"verify reports this trail INVALID and repair cannot fix "
+                           f"it: {checked.error}. Nothing was written."),
+                )
         if staged is None:
             return result
         if not result.repaired and result.error == _NOTHING_TO_REPAIR:
@@ -2293,6 +2346,34 @@ class AuditTrail:
             error=(f"{result.error} (Before that, the staged first entry was {staged}.)"
                    if result.error else None),
         )
+
+    @classmethod
+    def _next_write_adopts(
+        cls, trail: "AuditTrail", manifest: dict[str, Any] | None
+    ) -> bool:
+        """For :meth:`_repair_locked`: whether the oldest sealed week the manifest
+        does not list starts from the manifest's tip, the test the next write's
+        adoption applies (:meth:`_adopt_locked`). Such a week is a rotation that
+        crashed before its manifest save, and the next write fixes it, not repair."""
+        if manifest is None:
+            return False
+        stem = trail._db_path.stem
+        listed = {f["filename"] for f in manifest.get("files", [])}
+        try:
+            orphans = sorted(
+                (p for p in trail._db_path.parent.iterdir()
+                 if _is_sealed_filename(p.name, stem) and p.name not in listed),
+                key=lambda p: _sealed_period(p.name, stem),
+            )
+            if not orphans:
+                return False
+            first_prev = _first_prev_hash(orphans[0])
+        except OSError:
+            return False
+        files = manifest.get("files", [])
+        tip = files[-1].get("last_hash") if files else (
+            manifest.get("chain_anchor") or GENESIS_HASH)
+        return first_prev is not None and first_prev == tip
 
     @classmethod
     def _rebuild_locked(

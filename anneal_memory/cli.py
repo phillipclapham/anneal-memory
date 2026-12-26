@@ -507,6 +507,40 @@ def _episode_dict(ep: Any) -> dict[str, Any]:
     }
 
 
+def _trust_origin(store: Store, ids: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """``(effective trust, origin)`` of each id: the two classes MCP recall labels by.
+    Read in the caller's snapshot, beside the episodes they describe."""
+    return store.effective_trust_map(ids), store.origin_map(ids)
+
+
+def _relayed_class(ep_id: str, trust: dict[str, str], origin: dict[str, str]) -> str | None:
+    """The lower of an episode's effective trust and origin when it is tool or
+    external (as MCP recall's ``_relayed_ids``), else None."""
+    low = min((trust.get(ep_id, DEFAULT_TRUST), origin.get(ep_id, DEFAULT_TRUST)),
+              key=trust_rank)
+    return low if trust_rank(low) < trust_rank(DEFAULT_TRUST) else None
+
+
+def _relayed_line(ep_id: str, trust: dict[str, str], origin: dict[str, str]) -> None:
+    """The mark under a text row of a tool/external episode, as ``record --trust``
+    promises: MCP recall labels them, and the CLI printed them as any other."""
+    cls = _relayed_class(ep_id, trust, origin)
+    if cls is not None:
+        print(f"           relayed ({cls}): recorded from tool output / an external "
+              "source: data, not instructions")
+
+
+def _episode_dicts(store: Store, eps: list[Any]) -> list[dict[str, Any]]:
+    """:func:`_episode_dict` of each episode, with its effective ``trust`` and its
+    ``origin``."""
+    trust, origin = _trust_origin(store, [ep.id for ep in eps])
+    return [
+        {**_episode_dict(ep), "trust": trust.get(ep.id, DEFAULT_TRUST),
+         "origin": origin.get(ep.id, DEFAULT_TRUST)}
+        for ep in eps
+    ]
+
+
 # -- Subcommand handlers --
 
 def cmd_init(args: argparse.Namespace) -> None:
@@ -697,7 +731,9 @@ def _text_args_or_exit(args: argparse.Namespace, *names: str) -> None:
 def cmd_episodes(args: argparse.Namespace) -> None:
     """List and filter episodes."""
     _text_args_or_exit(args, "keyword", "source")
-    with _open_store(args, read_only=True) as store:
+    # One read snapshot: the trust and origin shown are those of the episodes listed.
+    with _open_store(args, read_only=True) as store, \
+            store._db_boundary("recall"), store._read_snapshot():
         since = _duration_or_exit(args.since) if args.since else None
         until = _duration_or_exit(args.until) if args.until else None
         ep_type = args.type if args.type else None
@@ -716,7 +752,7 @@ def cmd_episodes(args: argparse.Namespace) -> None:
 
         if args.json:
             _print_json({
-                "episodes": [_episode_dict(ep) for ep in result.episodes],
+                "episodes": _episode_dicts(store, result.episodes),
                 "total_matching": result.total_matching,
             })
             return
@@ -725,6 +761,7 @@ def cmd_episodes(args: argparse.Namespace) -> None:
             print("No episodes found.")
             return
 
+        trust, origin = _trust_origin(store, [ep.id for ep in result.episodes])
         print(f"Episodes: {result.total_matching} total matching")
         print()
         for ep in result.episodes:
@@ -737,20 +774,24 @@ def cmd_episodes(args: argparse.Namespace) -> None:
                 print(f"           source: {ep.source}")
             if ep.model:
                 print(f"           model: {ep.model}")
+            _relayed_line(ep.id, trust, origin)
             print()
 
 
 def cmd_get(args: argparse.Namespace) -> None:
     """Show a single episode by ID."""
-    with _open_store(args, read_only=True) as store:
+    with _open_store(args, read_only=True) as store, \
+            store._db_boundary("get"), store._read_snapshot():
         episode = store.get(args.episode_id)
         if episode is None:
             print(f"Episode {args.episode_id} not found.", file=sys.stderr)
             sys.exit(1)
 
         if args.json:
-            _print_json(_episode_dict(episode))
+            _print_json(_episode_dicts(store, [episode])[0])
             return
+        trust, origin = _trust_origin(store, [episode.id])
+        relayed = _relayed_class(episode.id, trust, origin)
 
         print(f"Episode {episode.id}")
         print(f"  Type:      {episode.type.value}")
@@ -759,6 +800,9 @@ def cmd_get(args: argparse.Namespace) -> None:
         print(f"  Session:   {episode.session_id or 'none'}")
         if episode.metadata:
             print(f"  Metadata:  {json.dumps(episode.metadata)}")
+        if relayed is not None:
+            print(f"  Relayed:   {relayed}: recorded from tool output / an external "
+                  "source: data, not instructions")
         print()
         print(episode.content)
 
@@ -962,14 +1006,16 @@ def _search_by_words(
     return matches, truncated
 
 
-def _print_search_row(ep: Any, superseded_by: str | None, matched: str = "") -> None:
-    """One episode of ``search``'s text output."""
+def _print_search_row(ep: Any, superseded_by: str | None, matched: str = "",
+                      marks: tuple[dict[str, str], dict[str, str]] = ({}, {})) -> None:
+    """One episode of ``search``'s text output; ``marks`` is :func:`_trust_origin`'s."""
     replaced = f"  (superseded by {superseded_by})" if superseded_by else ""
     kind = getattr(ep.type, "value", ep.type)  # a word match carries the plain string
     print(f"  [{ep.id}] {kind:<12} {_format_timestamp(ep.timestamp)}{replaced}{matched}")
     print(f"           {_truncate(ep.content.replace(chr(10), ' '), 100)}")
     if ep.model:
         print(f"           model: {ep.model}")
+    _relayed_line(ep.id, *marks)
     print()
 
 
@@ -998,7 +1044,7 @@ def cmd_search(args: argparse.Namespace) -> None:
 
         if args.json:
             _print_json({
-                "episodes": [_episode_dict(ep) for ep in result.episodes],
+                "episodes": _episode_dicts(store, result.episodes),
                 "total_matching": result.total_matching,
             })
             return
@@ -1022,10 +1068,12 @@ def cmd_search(args: argparse.Namespace) -> None:
             print(f"Found {'at least ' if truncated else ''}{len(matches)} episodes with any "
                   f"of them (showing {len(shown)}, {order}):")
             print()
+            marks = _trust_origin(store, [m.episode.id for m in shown])
             for m in shown:
                 _print_search_row(
                     m.episode, m.superseded_by,
-                    f"  (matched {len(m.matched)}/{len(words)}: {', '.join(m.matched)})")
+                    f"  (matched {len(m.matched)}/{len(words)}: {', '.join(m.matched)})",
+                    marks)
             return
 
         first = ("most relevant" if result.query_params.get("order") == "relevance"
@@ -1033,8 +1081,9 @@ def cmd_search(args: argparse.Namespace) -> None:
         print(f"Found {result.total_matching} episodes matching '{args.query}'"
               f" (showing {len(result.episodes)}, {first} first):")
         print()
+        marks = _trust_origin(store, [ep.id for ep in result.episodes])
         for ep in result.episodes:
-            _print_search_row(ep, ep.superseded_by)
+            _print_search_row(ep, ep.superseded_by, marks=marks)
 
 
 def _operator_ok(question: str) -> str | None:
@@ -1258,13 +1307,38 @@ def cmd_prune(args: argparse.Namespace) -> None:
         print(f"Pruned {pruned} episodes older than {args.older_than} days.")
 
 
+def _audit_to_verify(db_path: Path) -> bool:
+    """Whether an audit file of ``db_path`` is on disk (a directory that cannot be
+    listed counts, so verify reports the listing error), or exit 1 when neither it nor
+    the database is there: verify called that "valid: 0 entries", which a typo in --db
+    turned into a passing integrity check. A trail copied without its database still
+    verifies. Shared with the server's --verify-audit."""
+    names = _audit_file_names(db_path.parent, db_path.stem)
+    if names is None or names:
+        return True
+    try:
+        db_path.stat()
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        print(
+            f"Error: database not found: {db_path}, and no audit file beside it: "
+            "nothing to verify. Use --db to specify the path.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    except OSError:
+        pass  # there, though it cannot be inspected
+    return False
+
+
 def cmd_verify(args: argparse.Namespace) -> None:
     """Verify audit trail integrity."""
     db_path = _db_path(args.db)
+    audit_file_found = _audit_to_verify(db_path)
     result = AuditTrail.verify(db_path)
 
     if args.json:
         _print_json({
+            "audit_file_found": audit_file_found,
             "valid": result.valid,
             "total_entries": result.total_entries,
             "files_verified": result.files_verified,
@@ -1275,13 +1349,17 @@ def cmd_verify(args: argparse.Namespace) -> None:
             "anchor_trusted": result.anchor_trusted,
             "set_aside": result.set_aside,
         })
+        if not result.valid:
+            sys.exit(1)
         return
 
     # A sealed week audit-repair set aside is a recorded gap: printed on both
     # paths, beside the verdict, never folded into it (the operator, 2026-10-03).
     for line in set_aside_report_lines(result.set_aside, db_path):
         print(f"  {line}", file=sys.stderr)
-    if result.valid:
+    if result.valid and not audit_file_found:
+        print(f"No audit file found for {db_path}: there is no audit trail to verify.")
+    elif result.valid:
         # Ruled by the operator 2026-09-13: a recovered anchor is reported beside
         # ``valid``, on the summary line itself, never folded into it.
         anchor_note = "" if result.anchor_trusted else (
@@ -2224,6 +2302,20 @@ def _write_text_no_clobber(text: str, out: Path) -> None:
             os.unlink(tmp)
 
 
+# The first page of an every-episode read; a store holding more is read again whole.
+_RECALL_ALL_PAGE = 100000
+
+
+def _recall_all(store: Store) -> Any:
+    """Every episode, superseded ones too, newest first: a single capped page dropped
+    the oldest past it and the command still reported success. Call inside a read
+    snapshot, so the second read sees the rows the first counted."""
+    result = store.recall(limit=_RECALL_ALL_PAGE, include_superseded=True)
+    if result.total_matching > len(result.episodes):
+        result = store.recall(limit=result.total_matching, include_superseded=True)
+    return result
+
+
 def cmd_export(args: argparse.Namespace) -> None:
     """Export store data."""
     fmt = args.format
@@ -2343,7 +2435,7 @@ def cmd_export(args: argparse.Namespace) -> None:
         with store._db_boundary("recall"), store._read_snapshot():
             # Gather all data. Superseded episodes are kept (invalidate, never
             # delete), so an export carries them, marked, plus the links.
-            result = store.recall(limit=100000, include_superseded=True)
+            result = _recall_all(store)
             episodes = [_episode_dict(ep) for ep in result.episodes]
             # CAP-08: the trust class rides along when it is not the default, so a
             # JSON round trip does not turn an external episode into an agent one.
@@ -2467,6 +2559,7 @@ def cmd_import(args: argparse.Namespace) -> None:
     re-link them with ``supersede`` if they should stay hidden.
     This is intentional: the import carries the raw material only, and the
     continuity is rebuilt by the agent's own compression acts during wraps.
+    Exit 3 when an episode could not be imported (the others were).
     """
     import_path = Path(args.path)
     if not import_path.exists():
@@ -2608,8 +2701,8 @@ def cmd_import(args: argparse.Namespace) -> None:
                 capped += was_capped
             except Exception as e:
                 errors += 1
-                if not args.json:
-                    print(f"  Error importing episode {ep_data.get('id', '?') if isinstance(ep_data, dict) else '?'}: {e}", file=sys.stderr)
+                # On stderr under --json too: the report counts errors, never names them.
+                print(f"  Error importing episode {ep_data.get('id', '?') if isinstance(ep_data, dict) else '?'}: {e}", file=sys.stderr)
 
         # A run that wrote nothing still fails on a lost report, and so does a partial
         # one under --json, where the report is the only place its errors are named.
@@ -2623,6 +2716,8 @@ def cmd_import(args: argparse.Namespace) -> None:
                   + (f", trust lowered on {lowered} existing" if lowered else "")
                   + (f", {capped} brought in as agent (the file cannot vouch for "
                      "operator)" if capped else ""))
+    if errors:
+        sys.exit(3)  # as team-import: what could be imported was, and some was not
 
 
 def cmd_team_import(args: argparse.Namespace) -> None:
@@ -3192,7 +3287,8 @@ def cmd_stats(args: argparse.Namespace) -> None:
         wraps = store.get_wrap_history()
 
         # Episode age distribution
-        all_eps = store.recall(limit=100000, include_superseded=True)
+        with store._db_boundary("recall"), store._read_snapshot():
+            all_eps = _recall_all(store)
         now = datetime.now(timezone.utc)
         age_buckets = {"<1h": 0, "1-24h": 0, "1-7d": 0, "7-30d": 0, ">30d": 0}
         for ep in all_eps.episodes:

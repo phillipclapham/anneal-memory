@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from anneal_memory import Store, continuity_lock
+from anneal_memory import (
+    Store, continuity_lock, prepare_wrap, validated_save_continuity,
+)
 from anneal_memory.store import StoreError
 
 pytest.importorskip("fcntl")
@@ -118,3 +120,19 @@ def test_a_direct_edit_of_the_file_is_set_aside_on_the_next_open(tmp_path: Path)
     assert "from the database" in path.read_text(encoding="utf-8")
     kept = list(tmp_path.glob(path.name + ".diverged-*"))
     assert len(kept) == 1 and "edited directly" in kept[0].read_text(encoding="utf-8")
+
+
+def test_a_wrap_save_inside_the_lock_is_refused_before_anything_is_committed(tmp_path: Path):
+    def misuse():
+        with Store(tmp_path / "memory.db") as s:
+            s.record("an episode", "observation")
+            token = prepare_wrap(s)["wrap_token"]
+            try:
+                with s.continuity_lock():
+                    validated_save_continuity(s, "# T\n\n## State\nx\n", wrap_token=token)
+            except StoreError as exc:
+                return exc, s.get_wrap_started_at()
+
+    got = _in_thread(misuse)
+    assert isinstance(got, tuple), got  # None: it committed, then only warned
+    assert "Nothing was saved" in str(got[0]) and got[1] is not None  # the wrap stays open

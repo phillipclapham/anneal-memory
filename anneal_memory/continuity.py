@@ -39,6 +39,7 @@ from .store import (
     _idempotency_request_hash,
     _validate_idempotency_key,
     _WRAP_TOKEN_RE,
+    _continuity_lock_held,
     SaveAuthorityError,
     StoreDatabaseError,
     StoreError,
@@ -1011,6 +1012,14 @@ def validated_save_continuity(
         raise ValueError("validated_save_continuity: lease_token must be a non-empty str")
     if prepare_id is not None and (not isinstance(prepare_id, str) or not prepare_id):
         raise ValueError("validated_save_continuity: prepare_id must be a non-empty str")
+    if _continuity_lock_held(store.continuity_path):
+        # Its file is projected under that lock after the commit, where a failure
+        # only warns: refused before anything is written, as save_continuity is.
+        raise StoreError(
+            "validated_save_continuity cannot run while this thread holds the "
+            "continuity lock (it takes the lock itself); call it outside "
+            "`with store.continuity_lock():`. Nothing was saved.",
+            operation="save_continuity", path=str(store.continuity_path))
     explicit_limit = None if max_chars is None else rolling.validate_max_chars(max_chars)
     idem_hash = ""
     if idempotency_key is not None:

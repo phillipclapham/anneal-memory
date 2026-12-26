@@ -23,6 +23,8 @@ LlamaIndex's instrumentation system (replaces the legacy callback system) provid
 ## Complete Example
 
 ```python
+import contextvars
+
 from anneal_memory import Store, EpisodeType, prepare_wrap, validated_save_continuity
 import llama_index.core.instrumentation as instrument
 from llama_index.core.instrumentation.event_handlers import BaseEventHandler
@@ -34,21 +36,22 @@ from llama_index.core.tools import FunctionTool
 
 store = Store("./memory.db", project_name="my-llamaindex-agent")
 
+# True inside the wrap's own model calls. Those are events too: recorded, each
+# step would leave a new episode pending and the wrap would never finish. A
+# context variable, so calls in other tasks running meanwhile are still recorded,
+# and every registered handler sees it (a re-run notebook cell registers more).
+in_wrap = contextvars.ContextVar("anneal_in_wrap", default=False)
+
 
 class AnnealMemoryHandler(BaseEventHandler):
     """Event handler that records episodes from LlamaIndex events."""
-
-    # Off while the wrap runs: the wrap's own model replies are events too,
-    # and recording them would give every step a new pending episode, so
-    # the wrap loop would never drain.
-    recording: bool = True
 
     @classmethod
     def class_name(cls) -> str:
         return "AnnealMemoryHandler"
 
     def handle(self, event: BaseEvent, **kwargs) -> None:
-        if self.recording and isinstance(event, LLMChatEndEvent):
+        if not in_wrap.get() and isinstance(event, LLMChatEndEvent):
             # Record LLM responses as episodes
             response = event.response
             if hasattr(response, "message") and response.message.content:
@@ -60,8 +63,7 @@ class AnnealMemoryHandler(BaseEventHandler):
 
 # Register on the root dispatcher
 dispatcher = instrument.get_dispatcher()
-memory_handler = AnnealMemoryHandler()
-dispatcher.add_event_handler(memory_handler)
+dispatcher.add_event_handler(AnnealMemoryHandler())
 
 
 # Memory recall as a tool. ``async def``: LlamaIndex runs a plain ``def``
@@ -101,7 +103,7 @@ result = await agent.run(user_msg="Analyze the dataset")
 # step's prompt and nothing from the agent's run.
 from llama_index.core.llms import ChatMessage
 
-memory_handler.recording = False  # see AnnealMemoryHandler.recording
+token = in_wrap.set(True)  # see in_wrap above
 try:
     while True:
         wrap = prepare_wrap(store)
@@ -121,7 +123,7 @@ try:
         if result["pending_count"] == 0:
             break
 finally:
-    memory_handler.recording = True
+    in_wrap.reset(token)
 
 store.close()
 ```
@@ -226,4 +228,4 @@ memory = Memory.from_defaults(
 - **Instrumentation vs legacy callbacks:** The instrumentation system (`BaseEventHandler`, `BaseSpanHandler`) is the current recommended approach. The legacy `CallbackManager` still works but is deprecated.
 - **Async-first:** LlamaIndex's workflow agents are async. The instrumentation handlers receive events synchronously but can trigger async operations.
 - **AgentWorkflow:** For multi-agent setups with handoffs, the `AgentWorkflow` class coordinates agents. Each agent can have its own memory context via different system prompts, while sharing the same anneal-memory store with different `source` values.
-- **The wrap:** The event handler records episodes automatically. Run the wrap after the agent run completes, one fresh `achat` call per step, as above, with the handler's recording off: the wrap's own replies are `LLMChatEndEvent`s too, and recorded they keep the wrap from ever finishing.
+- **The wrap:** The event handler records episodes automatically. Run the wrap after the agent run completes, one fresh `achat` call per step, as above, with `in_wrap` set: the wrap's own replies are `LLMChatEndEvent`s too, and recorded they keep the wrap from ever finishing.

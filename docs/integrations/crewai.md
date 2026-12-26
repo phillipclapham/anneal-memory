@@ -4,7 +4,7 @@ anneal-memory integrates with CrewAI through the **event bus** — a `BaseEventL
 
 > The examples were run against `crewai` 1.15.54 on Python 3.13 and 3.10 in December 2026 (the Complete Example again on 3.14 and 3.10, with its memory reaching the task prompt and the wrap finished before exit), with a scripted OpenAI-compatible model (`crewai.LLM(model="openai/...", base_url=...)`). Sync event handlers run on CrewAI's own worker threads, not the thread that built the listener; `task_callback` and the `CrewBase` hooks ran on the kickoff thread.
 >
-> **Python compatibility:** CrewAI's `tiktoken` dependency has no prebuilt wheel for Python 3.14 as of this writing — use Python 3.10–3.13. If you need 3.14, you'll need a Rust toolchain for the source build.
+> **Python compatibility:** earlier releases of CrewAI's `tiktoken` dependency had no prebuilt wheel for Python 3.14; in December 2026 `crewai` 1.15.54 installed and ran on it.
 
 ## Install
 

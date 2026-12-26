@@ -60,15 +60,18 @@ class AnnealMemoryMiddleware(AgentMiddleware):
         # tool's reply. .text, not .content: content can be a list of blocks.
         users = [m for m in state.get("messages", []) if isinstance(m, HumanMessage)]
         if users:
-            result = self.store.recall(keyword=users[-1].text[:100], limit=5)
+            query = users[-1].text[:100]
+            # No text to search by (an image alone): an empty keyword would
+            # return whatever is newest.
+            found = self.store.recall(keyword=query, limit=5).episodes if query.strip() else []
             # Only the agent's and the operator's own episodes go into the
             # system prompt. Episodes recorded with trust "tool" or "external"
             # are relayed content: read as instructions they could steer the
             # model, so they stay out (pass them as labelled data if you need them).
-            trust = self.store.effective_trust_map(ep.id for ep in result.episodes)
+            trust = self.store.effective_trust_map(ep.id for ep in found)
             context = "\n".join(
                 f"[{ep.type.value}] {ep.content}"
-                for ep in result.episodes
+                for ep in found
                 if trust.get(ep.id, "agent") in ("agent", "operator")
             )
             # "" on a miss: the state keeps the key, and the last match would

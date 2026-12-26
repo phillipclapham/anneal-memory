@@ -36,7 +36,7 @@ def test_the_hint_names_a_newer_match_than_the_top_ranked_row(store):
     text = _text(store, keyword="export job")
     assert text.index(f"({old.id})") < text.index(f"({new.id})")   # the old one ranks first
     hint = text[text.index(HINT):]
-    assert f"({new.id})" in hint and "2026-11-19T12:43:00Z" in hint
+    assert f"({new.id})" in hint and "2026-11-19T12:43:00.000000Z" in hint  # stored form (F24)
     assert "listed here" in hint and 'order "newest"' in hint
     assert "live now" not in hint                                   # a hint carries no content
 

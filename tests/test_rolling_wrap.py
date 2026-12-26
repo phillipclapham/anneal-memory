@@ -300,7 +300,10 @@ def test_an_unreadable_timestamp_never_blocks_a_wrap(store):
     assert steps["2026-03-01"].episode_ids == ["c", "d", "b"]
     assert steps["2026-03-01"].unreadable == 1
     # through prepare: it opens, and the message names the count
-    store.record("odd one", "observation", timestamp="yesterday")
+    # record refuses such a timestamp now (F24); a row an earlier version stored stays
+    odd = store.record("odd one", "observation")
+    store._conn.execute("UPDATE episodes SET timestamp = 'yesterday' WHERE id = ?", (odd.id,))
+    store._conn.commit()
     prep = prepare_wrap(store, tz="UTC")
     assert prep["status"] == "ready" and prep["step"]["day"] == "0000-00-00"
     assert "1 episode(s) have a timestamp that could not be read" in prep["message"]

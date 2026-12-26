@@ -531,7 +531,7 @@ class TestD3Redesign:
     Each test is a lane B
     repro (``project_memory/seat_1008_11/laneB/``) through the public API."""
 
-    TS = "2026-10-08T00:00:00.000000+00:00"
+    TS = "2026-10-08T00:00:00.000000Z"  # the stored form: record mints the id from it (F24)
 
     def _relayed_cycle(self, store, b_first):
         """p1d: B (external page) and A (agent summary derived from B); B deleted

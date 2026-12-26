@@ -1,6 +1,6 @@
 # LlamaIndex Integration
 
-> The Complete Example, the span handler and the memory block were run against `llama-index-core` 0.14.26 (Python 3.13) and 0.14.25 (Python 3.10) in December 2026, with a scripted `MockFunctionCallingLLM` calling the recall tool; the wrap loop was run only under a cap of three steps.
+> The Complete Example, the span handler and the memory block were run against `llama-index-core` 0.14.26 (Python 3.13) and 0.14.25 (Python 3.10) in December 2026, with a scripted `MockFunctionCallingLLM` calling the recall tool; the wrap loop was run with no step cap on both (a scripted `CustomLLM` answering each step) and drains.
 
 anneal-memory integrates with LlamaIndex through the **instrumentation system** — event handlers and span handlers that wrap every component execution. LlamaIndex also offers a `BaseMemoryBlock` interface for deeper memory pipeline integration.
 
@@ -38,12 +38,17 @@ store = Store("./memory.db", project_name="my-llamaindex-agent")
 class AnnealMemoryHandler(BaseEventHandler):
     """Event handler that records episodes from LlamaIndex events."""
 
+    # Off while the wrap runs: the wrap's own model replies are events too,
+    # and recording them would give every step a new pending episode, so
+    # the wrap loop would never drain.
+    recording: bool = True
+
     @classmethod
     def class_name(cls) -> str:
         return "AnnealMemoryHandler"
 
     def handle(self, event: BaseEvent, **kwargs) -> None:
-        if isinstance(event, LLMChatEndEvent):
+        if self.recording and isinstance(event, LLMChatEndEvent):
             # Record LLM responses as episodes
             response = event.response
             if hasattr(response, "message") and response.message.content:
@@ -55,7 +60,8 @@ class AnnealMemoryHandler(BaseEventHandler):
 
 # Register on the root dispatcher
 dispatcher = instrument.get_dispatcher()
-dispatcher.add_event_handler(AnnealMemoryHandler())
+memory_handler = AnnealMemoryHandler()
+dispatcher.add_event_handler(memory_handler)
 
 
 # Memory recall as a tool. ``async def``: LlamaIndex runs a plain ``def``
@@ -95,23 +101,27 @@ result = await agent.run(user_msg="Analyze the dataset")
 # step's prompt and nothing from the agent's run.
 from llama_index.core.llms import ChatMessage
 
-while True:
-    wrap = prepare_wrap(store)
-    if wrap["status"] != "ready":
-        break
-    step = wrap["step"]
-    reply = await llm.achat(
-        [
-            ChatMessage(role="system", content=step["system"]),
-            ChatMessage(role="user", content=step["user"]),
-        ]
-    )
-    result = validated_save_continuity(
-        store, reply.message.content, wrap_token=wrap["wrap_token"],
-        prepare_id=wrap["prepare_id"],  # prepare_id: 4.2 or later
-    )
-    if result["pending_count"] == 0:
-        break
+memory_handler.recording = False  # see AnnealMemoryHandler.recording
+try:
+    while True:
+        wrap = prepare_wrap(store)
+        if wrap["status"] != "ready":
+            break
+        step = wrap["step"]
+        reply = await llm.achat(
+            [
+                ChatMessage(role="system", content=step["system"]),
+                ChatMessage(role="user", content=step["user"]),
+            ]
+        )
+        result = validated_save_continuity(
+            store, reply.message.content, wrap_token=wrap["wrap_token"],
+            prepare_id=wrap["prepare_id"],  # prepare_id: 4.2 or later
+        )
+        if result["pending_count"] == 0:
+            break
+finally:
+    memory_handler.recording = True
 
 store.close()
 ```
@@ -216,4 +226,4 @@ memory = Memory.from_defaults(
 - **Instrumentation vs legacy callbacks:** The instrumentation system (`BaseEventHandler`, `BaseSpanHandler`) is the current recommended approach. The legacy `CallbackManager` still works but is deprecated.
 - **Async-first:** LlamaIndex's workflow agents are async. The instrumentation handlers receive events synchronously but can trigger async operations.
 - **AgentWorkflow:** For multi-agent setups with handoffs, the `AgentWorkflow` class coordinates agents. Each agent can have its own memory context via different system prompts, while sharing the same anneal-memory store with different `source` values.
-- **The wrap:** The event handler records episodes automatically. Run the wrap after the agent run completes, one fresh `achat` call per step, as above.
+- **The wrap:** The event handler records episodes automatically. Run the wrap after the agent run completes, one fresh `achat` call per step, as above, with the handler's recording off: the wrap's own replies are `LLMChatEndEvent`s too, and recorded they keep the wrap from ever finishing.

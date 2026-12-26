@@ -2968,6 +2968,21 @@ def _parsed_utc(ts: object) -> str | None:
 _DATE_ONLY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
+def _stored_instant(ts: object) -> object:
+    """A stored timestamp in the form :func:`_recall_cutoff` gives a cutoff, so SQL
+    compares the two as instants. Releases before 4.2.3 kept the caller's own form,
+    and as text "…00Z" sorts after "…00.000000Z". The rows are not rewritten. A date
+    alone, and a value that does not parse, compare as they are."""
+    if not isinstance(ts, str) or _DATE_ONLY.fullmatch(ts):
+        return ts
+    if len(ts) == 27 and ts[19] == "." and ts[26] == "Z":
+        return ts  # already the stored form
+    return _parsed_utc(ts) or ts
+
+
+_INSTANT_FUNCTION = "anneal_instant"
+
+
 def _recall_cutoff(value: object, name: str) -> object:
     """A recall ``since``/``until`` in the stored form, so the string comparison
     the SQL makes is the instant comparison (an offset compared as text was off by
@@ -3232,7 +3247,7 @@ def _hidden_by_supersession_sql(until: str | None) -> tuple[str, list[str]]:
     # replacement is never older than what it replaces, so if the direct one is
     # after ``until`` every later one is too. A link whose replacement vanished
     # anyway (an older binary deleted it) simply stops hiding.
-    cut = " WHERE r.timestamp <= ?" if until else ""
+    cut = f" WHERE {_INSTANT_FUNCTION}(r.timestamp) <= ?" if until else ""
     return (
         "SELECT s.old_id FROM supersessions s JOIN episodes r ON r.id = s.new_id" + cut,
         [until] if until else [],
@@ -3412,6 +3427,7 @@ def connect(
                          lambda raw, kind, brace: metadata_model(_metadata_or_none(raw, kind, brace)),
                          deterministic=True)
     conn.create_function(_LOWER_FUNCTION, 2, _lowered_content, deterministic=True)
+    conn.create_function(_INSTANT_FUNCTION, 1, _stored_instant, deterministic=True)
     # Deleted content is overwritten with zeros, not left in freed space (W3
     # erasure, ruled "fix both" 10-13). Per connection, not stored in the file: a
     # host writing with its own sqlite3 connection does not get it.
@@ -6891,7 +6907,7 @@ class Store:
         wrap-proposed fork off the same episode can't become the head a servable
         path never reaches."""
         out: dict[str, str] = {}
-        cut = " AND r.timestamp <= ?" if until else ""
+        cut = f" AND {_INSTANT_FUNCTION}(r.timestamp) <= ?" if until else ""
         hide_sql, hide_params = _hidden_by_supersession_sql(until)
         # Hiding (the ordering below) always counts every link; only the walk narrows.
         s_only = " AND source NOT IN ('wrap', 'rewired')" if servable_only else ""
@@ -6967,8 +6983,10 @@ class Store:
                     f"supersede: {old_id!r} fills the state slot {old_key!r}; record its "
                     f"replacement with state_key={old_key!r} instead of a link"
                 )
-        # String order, the same notion ``recall`` sorts by.
-        if check_order and row["timestamp"] > new_ts:
+        # String order, the same notion ``recall`` sorts by, and the instants must
+        # agree: an earlier release's "…00Z" is not newer than "…00.000000Z".
+        if (check_order and row["timestamp"] > new_ts
+                and _instant_key(row["timestamp"]) > _instant_key(new_ts)):
             return (
                 f"supersede: {old_id!r} ({row['timestamp']}) is newer than the episode "
                 f"replacing it ({new_ts}); only a newer episode can supersede an older one"
@@ -8103,10 +8121,10 @@ class Store:
         conditions: list[str] = []
         params: list[Any] = []
         if since:
-            conditions.append("timestamp >= ?")
+            conditions.append(f"{_INSTANT_FUNCTION}(timestamp) >= ?")
             params.append(since)
         if until:
-            conditions.append("timestamp <= ?")
+            conditions.append(f"{_INSTANT_FUNCTION}(timestamp) <= ?")
             params.append(until)
         if episode_type is not None:
             conditions.append("type = ?")

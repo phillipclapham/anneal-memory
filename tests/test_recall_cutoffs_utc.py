@@ -148,3 +148,25 @@ def test_an_export_with_old_offset_and_unparseable_timestamps_reimports_cleanly(
     with Store(dst) as d:
         assert d.recall(limit=10).total_matching == 3
         assert d.get(offset.id) is not None  # the delete's tombstone gave the id back
+
+
+@pytest.mark.parametrize("old_form", ["{}Z", "{}.000Z", "{}+00:00"])
+def test_rows_an_earlier_release_stored_in_another_form_keep_their_answers(old_form, tmp_path: Path):
+    """An upgrade (codex, 12-26): releases before F24 kept the caller's own form, and as
+    text "…00Z" sorts after the cutoff "…00.000000Z", so `until` at that instant served
+    the replaced fact again."""
+    with Store(tmp_path / "m.db") as s:
+        paris = s.record("I live in Paris now", "observation", timestamp="2026-01-01T12:00:00Z")
+        london = s.record("I live in London now", "observation",
+                          timestamp="2026-01-02T12:00:00Z", supersedes=[paris.id])
+        for ep, at in ((paris, "2026-01-01T12:00:00"), (london, "2026-01-02T12:00:00")):
+            s._conn.execute("UPDATE episodes SET timestamp = ? WHERE id = ?",
+                            (old_form.format(at), ep.id))
+        s._conn.commit()
+        cutoff = "2026-01-02T12:00:00Z"
+        assert _got(s.recall(until=cutoff)) == ["I live in London now"]
+        assert _got(s.recall(since=cutoff)) == ["I live in London now"]
+        assert s.redirectable_ids([paris.id], until=cutoff)[paris.id].id == london.id
+        # and a replacement at the very instant of the row it replaces is still taken
+        s.record("I live in Oslo now", "observation", timestamp=cutoff, supersedes=[london.id])
+        assert _got(s.recall(until=cutoff)) == ["I live in Oslo now"]

@@ -1,6 +1,6 @@
 # Haystack (deepset) Integration
 
-> The Complete Example and the post-run extraction were run against `haystack-ai 3.6.0` (and 3.3.0 on Python 3.10) in December 2026, with a scripted ChatGenerator that calls the recall tool. The breakpoint example was not run.
+> The Complete Example and the post-run extraction were run against `haystack-ai 3.6.0` (and 3.3.0 on Python 3.10) in December 2026, with a scripted ChatGenerator that calls the recall tool, and run again in that order (Complete Example, then post-run extraction) on 3.6.0 (Python 3.14) and 3.3.0 (Python 3.10). The breakpoint example was not run.
 
 anneal-memory integrates with Haystack through a custom **Tracer** implementation. Haystack's tracing system wraps every component execution in spans automatically — a custom tracer can record episodes from this data without modifying any user code.
 
@@ -178,14 +178,16 @@ Haystack agents return full message history. Parse it for richer episodes:
 ```python
 result = agent.run(messages=[ChatMessage.from_user("Design a schema")])
 
-# Extract episodes from the conversation
-for msg in result.get("messages", []):
-    # A reply that only calls tools, and a tool result, have no text (None).
-    if msg.is_from("assistant") and msg.text:
-        store.record(msg.text[:500], EpisodeType.OBSERVATION)
-    elif msg.is_from("tool"):
-        result_text = str(msg.tool_call_result.result)
-        store.record(f"Tool result: {result_text[:400]}", EpisodeType.OUTCOME)
+# Extract episodes from the conversation. Its own Store: the Complete
+# Example closed its one at the end.
+with Store(DB, project_name=PROJECT) as store:
+    for msg in result.get("messages", []):
+        # A reply that only calls tools, and a tool result, have no text (None).
+        if msg.is_from("assistant") and msg.text:
+            store.record(msg.text[:500], EpisodeType.OBSERVATION)
+        elif msg.is_from("tool"):
+            result_text = str(msg.tool_call_result.result)
+            store.record(f"Tool result: {result_text[:400]}", EpisodeType.OUTCOME)
 ```
 
 ## Using Breakpoints for State Capture

@@ -1,6 +1,6 @@
 # LlamaIndex Integration
 
-> The event-handler wiring was checked against `llama-index-core 0.14.20` in April 2026. The anneal-memory calls were updated for 4.0 and not re-run against LlamaIndex.
+> The Complete Example, the span handler and the memory block were run against `llama-index-core` 0.14.26 (Python 3.13) and 0.14.25 (Python 3.10) in December 2026, with a scripted `MockFunctionCallingLLM` calling the recall tool; the wrap loop was run only under a cap of three steps.
 
 anneal-memory integrates with LlamaIndex through the **instrumentation system** — event handlers and span handlers that wrap every component execution. LlamaIndex also offers a `BaseMemoryBlock` interface for deeper memory pipeline integration.
 
@@ -58,8 +58,10 @@ dispatcher = instrument.get_dispatcher()
 dispatcher.add_event_handler(AnnealMemoryHandler())
 
 
-# Memory recall as a tool
-def recall_memory(query: str) -> str:
+# Memory recall as a tool. ``async def``: LlamaIndex runs a plain ``def``
+# tool on a worker thread, and a Store answers only on the thread that
+# opened it (the agent would get the error back as the tool's output).
+async def recall_memory(query: str) -> str:
     """Search memory for relevant prior episodes."""
     result = store.recall(keyword=query, limit=5)
     if not result.episodes:

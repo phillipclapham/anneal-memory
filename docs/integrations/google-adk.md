@@ -69,7 +69,9 @@ agent = Agent(
     model="gemini-2.0-flash",
     instruction=(
         "You are a research assistant with persistent memory. "
-        "Your memory context from prior sessions: {memory_context}"
+        # The ? lets a new store run: load_memory sets no memory_context until
+        # there is a continuity, and ADK refuses a missing key without it.
+        "Your memory context from prior sessions: {memory_context?}"
     ),
     tools=[...],
     before_agent_callback=load_memory,
@@ -103,7 +105,9 @@ class AnnealMemoryService(BaseMemoryService):
     def __init__(self, db_path: str, project_name: str):
         self.store = Store(db_path, project_name=project_name)
 
-    def add_session_to_memory(self, session) -> None:
+    # ADK awaits both methods, so they are async def even though the Store
+    # calls inside are not.
+    async def add_session_to_memory(self, session) -> None:
         """Ingest a completed session into long-term memory."""
         # Extract episodes from session events
         for event in session.events:
@@ -128,7 +132,7 @@ class AnnealMemoryService(BaseMemoryService):
             if result["pending_count"] == 0:
                 break
 
-    def search_memory(
+    async def search_memory(
         self, *, app_name: str, user_id: str, query: str
     ) -> SearchMemoryResponse:
         """Search long-term memory for relevant episodes.
@@ -160,13 +164,13 @@ class AnnealMemoryService(BaseMemoryService):
 ADK tools have built-in `search_memory()` on the `ToolContext`. With a custom `MemoryService`, your tools can query anneal-memory directly:
 
 ```python
-def research_tool(query: str, tool_context: ToolContext) -> dict:
+async def research_tool(query: str, tool_context: ToolContext) -> dict:
     """Research tool that checks memory before searching."""
-    # ToolContext.search_memory(query) takes a single positional str and
-    # returns a SearchMemoryResponse. ADK fills in app_name / user_id
-    # from the invocation context before delegating to your
-    # MemoryService.search_memory(*, app_name, user_id, query).
-    prior = tool_context.search_memory(query)
+    # ToolContext.search_memory(query) is a coroutine: it takes a single
+    # positional str and returns a SearchMemoryResponse when awaited. ADK
+    # fills in app_name / user_id from the invocation context before
+    # awaiting your MemoryService.search_memory(*, app_name, user_id, query).
+    prior = await tool_context.search_memory(query)
     if prior.memories:
         return {
             "from_memory": [
@@ -199,6 +203,6 @@ callback_context.state["app:shared_knowledge"] = knowledge
 ## Key Considerations
 
 - **Callbacks vs MemoryService:** Callbacks give per-turn control (record at each step). `MemoryService` handles session-level ingestion. Use both: callbacks for real-time recording, MemoryService for session-end consolidation.
-- **State templating:** ADK's `instruction` parameter supports `{state_key}` templates — `{memory_context}` in the instruction string automatically pulls from `state["memory_context"]`.
+- **State templating:** ADK's `instruction` parameter supports `{state_key}` templates — `{memory_context}` in the instruction string automatically pulls from `state["memory_context"]`. ADK refuses a key that is not in state; `{memory_context?}` renders it empty instead.
 - **Workflow agents:** `SequentialAgent`, `ParallelAgent`, and `LoopAgent` compose sub-agents. Attach callbacks to individual sub-agents for per-agent memory, or to the top-level for aggregate memory.
 - **The wrap:** `add_session_to_memory()` is where the wrap sequence belongs. `prepare_wrap(store)` builds the prompt for one step, and you run it on a model in a fresh context, as above.

@@ -29,7 +29,11 @@ from dspy.utils.callback import BaseCallback
 from anneal_memory import Store, EpisodeType, prepare_wrap, validated_save_continuity
 
 
-store = Store("./memory.db", project_name="my-dspy-program")
+def open_store():
+    # DSPy runs modules and callbacks on worker threads (optimizers,
+    # dspy.Evaluate, dspy.Parallel), and a Store works only on the thread
+    # that opened it: open one per call.
+    return Store("./memory.db", project_name="my-dspy-program")
 
 
 class AnnealMemoryCallback(BaseCallback):
@@ -43,16 +47,18 @@ class AnnealMemoryCallback(BaseCallback):
     def on_module_end(self, call_id: str, outputs, exception=None):
         """After module execution — record the output as an episode."""
         if exception:
-            store.record(
-                f"Module error: {exception}",
-                EpisodeType.TENSION,
-            )
+            with open_store() as store:
+                store.record(
+                    f"Module error: {exception}",
+                    EpisodeType.TENSION,
+                )
             return
 
         if outputs is not None:
             # DSPy outputs are Prediction objects or dicts
             content = str(outputs)[:500]
-            store.record(content, EpisodeType.OBSERVATION)
+            with open_store() as store:
+                store.record(content, EpisodeType.OBSERVATION)
 
     def on_lm_end(self, call_id: str, outputs, exception=None):
         """After LLM call — record raw generation."""
@@ -66,10 +72,11 @@ class AnnealMemoryCallback(BaseCallback):
     def on_tool_end(self, call_id: str, outputs, exception=None):
         """After tool execution (ReAct agents) — record results."""
         if outputs and not exception:
-            store.record(
-                f"Tool result: {str(outputs)[:400]}",
-                EpisodeType.OUTCOME,
-            )
+            with open_store() as store:
+                store.record(
+                    f"Tool result: {str(outputs)[:400]}",
+                    EpisodeType.OUTCOME,
+                )
 
 
 # Configure DSPy with memory callback
@@ -89,7 +96,8 @@ class MemoryAwareRAG(dspy.Module):
         context = self.retrieve(question).passages
 
         # Load memory context
-        continuity = store.load_continuity()
+        with open_store() as store:
+            continuity = store.load_continuity()
         memory = continuity if continuity else "No prior memory."
 
         return self.generate(
@@ -129,9 +137,8 @@ def wrap_all(store):
 
 
 # Wrap after program execution
-wrap_all(store)
-
-store.close()
+with open_store() as store:
+    wrap_all(store)
 ```
 
 ## ReAct Agent with Memory
@@ -142,7 +149,8 @@ DSPy's `ReAct` module loops over tools — episodes capture the reasoning chain:
 # Memory recall as a DSPy tool
 def recall_memory(query: str) -> str:
     """Search memory for relevant prior episodes."""
-    result = store.recall(keyword=query, limit=5)
+    with open_store() as store:
+        result = store.recall(keyword=query, limit=5)
     if not result.episodes:
         return "No relevant memories found."
     return "\n".join(
@@ -168,13 +176,13 @@ Since DSPy programs compose via `forward()`, you can wrap any module to add memo
 class WithMemory(dspy.Module):
     """Wrapper that adds memory context to any DSPy module."""
 
-    def __init__(self, inner: dspy.Module, store: Store):
+    def __init__(self, inner: dspy.Module):
         self.inner = inner
-        self.store = store
 
     def forward(self, **kwargs):
-        # Inject memory context
-        continuity = self.store.load_continuity()
+        # Inject memory context (open_store from the main example)
+        with open_store() as store:
+            continuity = store.load_continuity()
         if continuity:
             kwargs["memory"] = continuity
 
@@ -182,14 +190,15 @@ class WithMemory(dspy.Module):
         result = self.inner(**kwargs)
 
         # Record output
-        self.store.record(str(result)[:500], EpisodeType.OBSERVATION)
+        with open_store() as store:
+            store.record(str(result)[:500], EpisodeType.OBSERVATION)
 
         return result
 
 
 # Usage
 base_module = dspy.ChainOfThought("context, question, memory -> answer")
-memory_module = WithMemory(base_module, store)
+memory_module = WithMemory(base_module)
 result = memory_module(context="...", question="...")
 ```
 
@@ -204,7 +213,8 @@ optimized = optimizer.compile(rag, trainset=train_data)
 
 # Wrap after optimization to capture what was learned, with the
 # wrap_all helper from the main example:
-wrap_all(store)
+with open_store() as store:
+    wrap_all(store)
 
 # Save the optimized program
 optimized.save("optimized_rag.json")
@@ -214,6 +224,7 @@ optimized.save("optimized_rag.json")
 
 - **Stateless per-call:** DSPy modules are pure functions — each `forward()` call is independent. There are no built-in sessions. anneal-memory provides the cross-call continuity that DSPy lacks.
 - **Callbacks are global:** Registered via `dspy.configure(callbacks=[...])` — they fire for ALL module executions in the program. Use `call_id` to track nesting and parent-child relationships.
+- **Worker threads:** Optimizers, `dspy.Evaluate` and `dspy.Parallel` run your program and its callbacks on worker threads. A Store works only on the thread that opened it (a lock does not change that), so open one per call as `open_store()` does. DSPy logs a callback's exception as a warning and goes on, so check the store after a run.
 - **Don't mutate in callbacks:** DSPy callbacks should not modify inputs or outputs. Create copies if you need to transform data. Recording to anneal-memory is a side effect, which is fine.
 - **Signatures as episode types:** DSPy's typed signatures (`question -> answer`, `context, question -> answer, confidence`) provide natural episode type mapping — inputs are context, outputs are observations/decisions.
 - **The wrap prompt is fixed text.** The method depends on it as written, so call the LM with it directly, as `wrap_all` does, rather than wrapping it in a signature that a DSPy optimizer could rewrite.

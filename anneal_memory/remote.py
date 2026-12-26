@@ -525,6 +525,23 @@ def match_token(tokens: dict[str, str], presented: str | None) -> str | None:
     return found
 
 
+def _keep_token_file_access(fd: int, old: os.stat_result | None) -> None:
+    """Give the file open at ``fd`` the access the token file had (``old``), as
+    :func:`oauth_window_open` does for its window: mkstemp makes a 0600 file of
+    whoever runs the command, and a server reading the token file as another
+    user, or through its group, would lose it and answer 503 to everyone. The
+    mode is capped at owner rw + group r; run as root, the owner and group are
+    the old file's too. A lock file another user owns is left as it is (only
+    its owner or root may change it). No old file (the first token): left 0600."""
+    if old is None or not hasattr(os, "geteuid"):
+        return
+    root = os.geteuid() == 0
+    if root and hasattr(os, "fchown"):
+        os.fchown(fd, old.st_uid, old.st_gid)
+    if hasattr(os, "fchmod") and (root or os.fstat(fd).st_uid == os.geteuid()):
+        os.fchmod(fd, (old.st_mode & 0o640) | 0o600)
+
+
 @contextlib.contextmanager
 def _token_file_locked(path: Path) -> Iterator[dict[str, str]]:
     """Load, let the caller mutate, and durably rewrite the token file, all under
@@ -537,6 +554,11 @@ def _token_file_locked(path: Path) -> Iterator[dict[str, str]]:
         fcntl = None  # type: ignore[assignment]
     lock_fd = os.open(path.with_name(path.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
     try:
+        try:
+            old = os.stat(path)
+        except FileNotFoundError:
+            old = None
+        _keep_token_file_access(lock_fd, old)
         if fcntl is not None:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
         tokens = load_tokens(path) if path.exists() else {}
@@ -545,6 +567,7 @@ def _token_file_locked(path: Path) -> Iterator[dict[str, str]]:
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
+                _keep_token_file_access(f.fileno(), old)
                 f.write(body)
                 f.flush()
                 os.fsync(f.fileno())

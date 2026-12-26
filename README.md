@@ -315,7 +315,7 @@ The server registers **25 tools total**, counting each `spore_*` and `intention_
 
 ## Compliance and audit
 
-Every memory operation (episode recorded, deleted, wrap started, wrap completed, and so on) is written to an append-only JSONL trail, on by default, where each entry's SHA-256 includes the previous entry's hash. Change or remove an entry and the chain breaks at the entry after it. The newest entry has none after it, so `verify` alone does not detect an edit to the newest entry, or any number of entries cut off the end of the active file: a copy of each entry kept elsewhere through `on_audit_event` is what catches that.
+Every memory operation (episode recorded, deleted, wrap started, wrap completed, and so on) is written to an append-only JSONL trail, on by default, where each entry's SHA-256 includes the previous entry's hash. Change or remove an entry and the chain breaks at the entry after it. The newest entry has none after it, so `verify` alone does not detect an edit to the newest entry, or entries cut off the end of the active file while at least one remains: a copy of each entry kept elsewhere through `on_audit_event` is what catches that.
 
 - **Actor identity** on every entry.
 - **Content-hash only** by default: the trail proves what happened without storing the content, so deleting an episode leaves a chain that still verifies. The hash and the id of each newly recorded episode are keyed by a per-store salt kept in the database, never in the trail. Episodes recorded before a store was upgraded to that scheme, and episodes imported from a team ledger, carry an unsalted hash and id, which can be guessed for short content.

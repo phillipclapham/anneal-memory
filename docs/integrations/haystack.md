@@ -1,6 +1,6 @@
 # Haystack (deepset) Integration
 
-> The tracer wiring was checked against `haystack-ai 2.27.0` in April 2026. The anneal-memory calls were updated for 4.0 and not re-run against Haystack.
+> The Complete Example and the post-run extraction were run against `haystack-ai 3.6.0` (and 3.3.0 on Python 3.10) in December 2026, with a scripted ChatGenerator that calls the recall tool. The breakpoint example was not run.
 
 anneal-memory integrates with Haystack through a custom **Tracer** implementation. Haystack's tracing system wraps every component execution in spans automatically — a custom tracer can record episodes from this data without modifying any user code.
 
@@ -31,7 +31,8 @@ from haystack.tools import Tool
 from contextlib import contextmanager
 
 
-store = Store("./memory.db", project_name="my-haystack-agent")
+DB, PROJECT = "./memory.db", "my-haystack-agent"
+store = Store(DB, project_name=PROJECT)
 
 
 class AnnealMemoryTracer:
@@ -64,7 +65,10 @@ class AnnealMemoryTracer:
                     episode_type = EpisodeType.DECISION
                 elif "tool" in operation_name.lower():
                     episode_type = EpisodeType.OUTCOME
-                store.record(content, episode_type)
+                # Tool spans end on the Agent's tool threads, and a Store only
+                # works on the thread that opened it: open one per record.
+                with Store(DB, project_name=PROJECT) as s:
+                    s.record(content, episode_type)
 
     def current_span(self):
         return self._current_span
@@ -108,7 +112,9 @@ tracing.enable_tracing(AnnealMemoryTracer())
 # Memory recall as a tool
 def recall_memory(query: str) -> str:
     """Search memory for relevant prior episodes."""
-    result = store.recall(keyword=query, limit=5)
+    # The Agent runs tools on a thread pool: open a Store for this call.
+    with Store(DB, project_name=PROJECT) as s:
+        result = s.recall(keyword=query, limit=5)
     if not result.episodes:
         return "No relevant memories found."
     return "\n".join(
@@ -174,10 +180,12 @@ result = agent.run(messages=[ChatMessage.from_user("Design a schema")])
 
 # Extract episodes from the conversation
 for msg in result.get("messages", []):
-    if msg.is_from("assistant"):
+    # A reply that only calls tools, and a tool result, have no text (None).
+    if msg.is_from("assistant") and msg.text:
         store.record(msg.text[:500], EpisodeType.OBSERVATION)
     elif msg.is_from("tool"):
-        store.record(f"Tool result: {msg.text[:400]}", EpisodeType.OUTCOME)
+        result_text = str(msg.tool_call_result.result)
+        store.record(f"Tool result: {result_text[:400]}", EpisodeType.OUTCOME)
 ```
 
 ## Using Breakpoints for State Capture

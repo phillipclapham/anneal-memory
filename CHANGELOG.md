@@ -4,6 +4,8 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-26
+
 ### Changed: read this before upgrading
 Each of these gives a new exit code, a new refusal or different output to something that used to pass.
 

@@ -21,6 +21,7 @@ import glob
 import os
 import sys
 import tempfile
+import threading
 import urllib.parse
 import re
 import secrets
@@ -330,6 +331,7 @@ StoreOperation = Literal[
     "save_meta",
     "load_meta",  # gen 2: a meta sidecar written by a newer anneal-memory
     "load_continuity",  # gen 3: the identity is read from the database
+    "continuity_lock",  # taken again by the thread that holds it
     "load_wrap_snapshot",
     "wrap_completed",
     "revert_wrap",
@@ -1703,82 +1705,78 @@ class ContinuityLockUnavailable(AnnealMemoryError):
     CLOSED on this rather than risk a silent lost update. [spore-091 #2]"""
 
 
+# The continuity lock files each thread holds: a second acquire by the holder raises
+# instead of waiting on itself forever (flock is per open file, so it would).
+_continuity_locks_held = threading.local()
+
+
+def _continuity_lock_held(continuity_path: str | os.PathLike[str]) -> bool:
+    """Whether this thread holds :func:`continuity_lock` for ``continuity_path``."""
+    cp = Path(continuity_path).resolve()
+    return cp.with_name(cp.name + ".lock") in getattr(_continuity_locks_held, "paths", ())
+
+
 @contextmanager
 def continuity_lock(
     continuity_path: str | os.PathLike[str], *, require: bool = False
 ) -> Iterator[bool]:
-    """Hold an exclusive cross-process advisory lock across a continuity-file
-    read-modify-write. **THE cross-process coordination primitive (AM-CONTLOCK).**
+    """Hold the exclusive cross-process advisory lock anneal's continuity writers
+    take. **THE cross-process coordination primitive (AM-CONTLOCK).**
 
-    The continuity file is written by anneal's own consolidate
-    (:func:`validated_save_continuity`) AND, in a complementary harness, by an
-    external editor in ANOTHER process (e.g. a host application that edits the
-    file directly with its own read→modify→``os.replace``). A threading lock
-    inside either process is blind to the other, so a
-    wrap landing between an external editor's read and its ``os.replace`` silently
-    clobbers it (or is clobbered). This is the shared lock that closes that window.
+    Since schema generation 3 the identity lives in the database
+    (``identity_versions``); the continuity file and its meta sidecar are
+    projections of its latest row. Every anneal writer (:meth:`Store.save_continuity`,
+    :meth:`Store.save_meta`, :func:`validated_save_continuity`, the projection on
+    open) takes this lock around its database commit and the file's atomic
+    ``os.replace``, so two writers in different processes do not interleave.
 
-    **Protocol — an external editor MUST follow it to be coordinated:**
+    **For an external editor:** change the identity through
+    :meth:`Store.save_continuity` (or :func:`validated_save_continuity`), which
+    takes this lock itself; never call it while holding the lock. Do not write
+    the continuity file directly, under the lock or not: the database does not
+    know that text, and the next open or save sets it aside as
+    ``<name>.diverged-<UTC stamp>`` and projects the database's text over it.
+    Hold this lock only to read the file and its sidecar as one consistent pair,
+    and write nothing under it.
 
-    * The lock file is **exactly the continuity file path + ``.lock``**
-      (``memory.continuity.md`` → ``memory.continuity.md.lock``). It is a
-      separate sidecar — the continuity file itself is never opened for locking,
-      so a reader is never blocked (reads stay lock-free; the atomic
-      ``os.replace`` means a reader always sees a complete committed document).
-    * Take the lock across the ENTIRE read→modify→write (the read, any
-      stale-/CAS-check, and the atomic ``os.replace``). Releasing earlier
-      reintroduces the race.
-    * It does NOT span anneal's ``prepare_wrap`` → ``validated_save_continuity``
-      gap (two separate process invocations, an agent composing in between —
-      un-lockable). That semantic window is owned by the wrap-token CAS + the
-      arrow-of-time model, NOT this lock; this lock guards only the physical
-      write critical section against interleaving.
-    * An external editor that depends on ``anneal-memory`` should
-      ``from anneal_memory import continuity_lock`` and use THIS function rather
-      than re-implementing the idiom, so the lock-path derivation lives in one
-      place and cannot drift.
+    The lock file is **exactly the continuity file path + ``.lock``**
+    (``memory.continuity.md`` -> ``memory.continuity.md.lock``), a separate
+    sidecar: the continuity file itself is never locked, so a reader is never
+    blocked. It does NOT span ``prepare_wrap`` -> ``validated_save_continuity``
+    (two calls with an agent composing in between): that window is owned by the
+    wrap token and the consolidation lease, not this lock.
 
-    Reuses the exact idiom of :meth:`SporeStore._transaction`: an exclusive advisory ``flock`` on a
-    sibling ``.lock`` file, released when the fd closes or the process dies — a
-    crashed holder can never strand it.
+    It is an exclusive advisory ``flock`` on the sidecar, released when the fd
+    closes or the process dies, so a crashed holder can never strand it.
 
-    **NOT reentrant** — ``flock`` is per-fd, so a holder that re-enters
-    ``continuity_lock`` on a fresh fd self-deadlocks. anneal's save path and a
-    single external write are each a flat critical section, so this never arises
-    in practice; a caller must not nest it.
+    **NOT reentrant.** ``flock`` is per open file, so a second acquire on a
+    fresh fd would wait for the first forever. A second acquire of the same lock
+    by the thread that holds it raises :class:`StoreError` at once instead
+    (``save_continuity`` inside ``with store.continuity_lock():`` is that case).
+    Another thread or process still waits for the holder to release it.
 
     Platform: ``fcntl`` is POSIX-only and reliable on a LOCAL filesystem. The
-    lock degrades to a **no-op** in TWO cases — a non-POSIX platform (``fcntl``
-    import fails) AND a lock-LESS POSIX filesystem where ``fcntl`` imports but
-    ``flock`` raises ``ENOLCK`` / ``EOPNOTSUPP`` (some NFS configs). In both the
-    write still succeeds; atomic ``os.replace`` still protects a single writer;
-    only cross-process serialization is unavailable. (Honoring the no-op on the
-    runtime ``flock`` failure is load-bearing: ``validated_save_continuity``
-    takes this lock AFTER its DB commit, so a propagating ``flock`` error would
-    otherwise leave EVERY wrap in committed-DB / unrenamed-file / orphan-tmp
-    recovery state on such a filesystem.) Any non-lock-unavailable ``OSError``
-    from ``flock`` is a real fault and propagates unmasked.
+    lock degrades to a **no-op** in TWO cases: a non-POSIX platform (``fcntl``
+    import fails) and a lock-LESS POSIX filesystem where ``flock`` raises
+    ``ENOLCK`` / ``EOPNOTSUPP`` (some NFS configs). The write still succeeds and
+    atomic ``os.replace`` still protects a single writer; only cross-process
+    serialization is unavailable. (``validated_save_continuity`` takes this lock
+    AFTER its DB commit, so a propagating ``flock`` error would leave every wrap
+    in committed-DB / unrenamed-file recovery on such a filesystem.) Any other
+    ``OSError`` from ``flock`` is a real fault and propagates.
 
-    Mutual exclusion keys on the lock file's INODE. The sidecar is derived from
-    the continuity path's **resolved** identity (``Path(...).resolve()``), not its
-    raw spelling — so two cooperating processes that pass the same file under
-    different spellings (one ``.resolve()``-d, one a raw ``store.continuity_path``,
-    or via a symlinked continuity directory) land on the SAME ``.lock`` inode and
-    genuinely serialize. The invariant lives in THIS primitive, not in caller
-    discipline (an earlier version derived the sidecar from the path string, so a
-    symlinked dir produced two ``.lock`` spellings → two inodes → silent
-    NON-serialization — the read→replace lost-update class). [spore-091 #1]
-    Acquiring also creates the lock file's parent directory if absent (a side
-    effect of taking the lock against a not-yet-existing tree).
+    Mutual exclusion keys on the lock file's INODE, and the sidecar is derived
+    from the continuity path's **resolved** identity (``Path(...).resolve()``),
+    so two processes that spell the same file differently (a symlinked
+    directory, a relative path) land on the same ``.lock`` inode. [spore-091 #1]
+    Acquiring also creates the lock file's parent directory if absent.
 
     **Return value / ``require``.** Yields ``True`` when the exclusive lock is
-    held, ``False`` when it degraded to a no-op (lock-less FS / non-POSIX) and
-    ``require`` was not set. With ``require=True`` a degradation raises
-    :class:`ContinuityLockUnavailable` instead of yielding ``False`` — for a
-    caller that must fail CLOSED rather than proceed unserialized. Existing
-    callers that ``with continuity_lock(path):`` (ignoring the value) are
-    unaffected; anneal's own ``validated_save_continuity`` deliberately keeps
-    ``require=False`` (best-effort, post-DB-commit).
+    held, ``False`` when it degraded to a no-op and ``require`` was not set.
+    With ``require=True`` a degradation raises :class:`ContinuityLockUnavailable`
+    instead, for a caller that must fail CLOSED rather than proceed
+    unserialized. anneal's own writers keep ``require=False`` (best-effort,
+    post-DB-commit).
     """
     # Canonicalize FIRST: resolve(strict=False) follows directory symlinks but
     # keeps a not-yet-existing continuity leaf (first wrap), so the sidecar is the
@@ -1788,9 +1786,17 @@ def continuity_lock(
     # The lock fd goes INSIDE the try so a flock failure can't leak it: the
     # finally's None-guard covers "os.open failed (fd still None)" and any
     # re-raised "flock failed (fd open)".
+    held = _continuity_locks_held.__dict__.setdefault("paths", set())
+    if lock_path in held:  # see _continuity_lock_held
+        raise StoreError(
+            f"continuity lock {lock_path} is already held by this thread; it is not "
+            "reentrant (waiting would never end). Call save_continuity/save_meta "
+            "outside `with continuity_lock(...)`.",
+            operation="continuity_lock", path=str(cp))
     os.makedirs(lock_path.parent, exist_ok=True)
     lock_fd: int | None = None
     acquired = False
+    held.add(lock_path)
     try:
         if fcntl is not None:
             lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
@@ -1816,6 +1822,7 @@ def continuity_lock(
             )
         yield acquired
     finally:
+        held.discard(lock_path)
         if lock_fd is not None:
             os.close(lock_fd)
 
@@ -10763,13 +10770,15 @@ class Store:
         return self._sidecar_base.parent / f"{self._sidecar_base.stem}.continuity.meta.json"
 
     def continuity_lock(self, *, require: bool = False) -> AbstractContextManager[bool]:
-        """Convenience: :func:`continuity_lock` keyed on this store's
-        :attr:`continuity_path`. Use inside any continuity read-modify-write that
-        could race a writer in another process. ``require=True`` fails closed
-        (raises :class:`ContinuityLockUnavailable`) when the lock can't be
-        acquired; the default degrades to a no-op and the manager yields ``False``.
-        See the free function for the full cross-process protocol, the resolved-path
-        invariant, and the POSIX-only / non-reentrant caveats.
+        """:func:`continuity_lock` keyed on this store's :attr:`continuity_path`.
+        :meth:`save_continuity` and :meth:`save_meta` take it themselves: never
+        call them inside this, which raises :class:`StoreError` (the lock is not
+        reentrant). Change the identity through them, not by writing the file:
+        a direct edit is set aside as a ``.diverged`` copy on the next open or
+        save. Hold it only to read the file and its sidecar as one pair.
+        ``require=True`` fails closed (raises :class:`ContinuityLockUnavailable`)
+        when the lock can't be acquired; the default degrades to a no-op and the
+        manager yields ``False``. See the free function for the rest.
 
         (Resolves the module-level :func:`continuity_lock` — NOT this method —
         since a bare name in a method body binds to the module global, not the
@@ -11306,9 +11315,9 @@ class Store:
                 not its token (``reason="lease_held"`` when none was given), or
                 a token was given and no live lease is its. Nothing is saved.
             StoreError: ``.operation == "save_continuity"`` when called
-                inside a batch or an open transaction, or when the
-                database write fails (``StoreDatabaseError``). Nothing is
-                saved.
+                inside a batch or an open transaction, or while this thread
+                holds :meth:`continuity_lock`, or when the database write fails
+                (``StoreDatabaseError``). Nothing is saved.
             Exception: Non-database failures before the write (e.g. an
                 exotic ``UnicodeEncodeError`` from malformed agent text)
                 propagate bare; nothing is saved.
@@ -11323,6 +11332,14 @@ class Store:
                 and logged; see :meth:`_audit_log_after_commit`.
         """
         path = self.continuity_path
+        if _continuity_lock_held(path):
+            # Its projection takes the lock after the commit, where a failure only
+            # warns: refused before anything is written instead.
+            raise StoreError(
+                "save_continuity cannot run while this thread holds the continuity "
+                "lock (it takes the lock itself); call it outside "
+                "`with store.continuity_lock():`. Nothing was saved.",
+                operation="save_continuity", path=str(path))
         # Generation 3: the text is a ``raw_save`` version row (carrying the
         # latest meta forward), committed in its own transaction; the file is
         # then projected from it. A projection failure warns instead of

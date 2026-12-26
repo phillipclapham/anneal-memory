@@ -1,6 +1,6 @@
 # DSPy Integration
 
-> The callback wiring was checked against `dspy 3.1.3` in April 2026. The anneal-memory calls were updated for 4.0 and not re-run against DSPy.
+> The Complete Example was run against `dspy` 3.5.1 (Python 3.14 and 3.10) in December 2026 with `DummyLM` as the model: the program answers, the wrap closes, and `save` writes the program. The ReAct, wrapper and optimizer snippets were not run (MIPROv2 needs a metric and training data).
 
 anneal-memory integrates with DSPy through **BaseCallback** — 12 lifecycle hooks (6 start/end pairs) that fire during module execution. DSPy's "programming, not prompting" paradigm makes it architecturally unique among frameworks — episodes capture module I/O rather than conversational turns.
 
@@ -84,16 +84,25 @@ lm = dspy.LM("anthropic/claude-sonnet-4-20250514")
 dspy.configure(lm=lm, callbacks=[AnnealMemoryCallback()])
 
 
+def search(question: str, k: int) -> list[str]:
+    """Your retriever (a vector store, dspy.retrievers.Embeddings, ...).
+
+    A stand-in: dspy.Retrieve needs a retrieval model configured with
+    dspy.configure(rm=...), and without one it raises "No RM is loaded".
+    """
+    return ["..."][:k]
+
+
 # Define a program with memory awareness
 class MemoryAwareRAG(dspy.Module):
     """RAG module that incorporates anneal-memory context."""
 
     def __init__(self, num_passages=3):
-        self.retrieve = dspy.Retrieve(k=num_passages)
+        self.num_passages = num_passages
         self.generate = dspy.ChainOfThought("context, question, memory -> answer")
 
     def forward(self, question):
-        context = self.retrieve(question).passages
+        context = search(question, self.num_passages)
 
         # Load memory context
         with open_store() as store:
@@ -124,12 +133,14 @@ def wrap_all(store):
         if wrap["status"] != "ready":
             return
         step = wrap["step"]
-        reply = lm(
-            messages=[
-                {"role": "system", "content": step["system"]},
-                {"role": "user", "content": step["user"]},
-            ]
-        )[0]
+        # DSPy 3.5 removed lm(messages=...): a Request carries the system
+        # text and the user message, and lm(request) returns a Response.
+        request = dspy.lm15.Request(
+            model=lm.model,
+            system=step["system"],
+            messages=[dspy.lm15.Message.user(step["user"])],
+        )
+        reply = lm(request).text
         result = validated_save_continuity(store, reply, wrap_token=wrap["wrap_token"],
                                            prepare_id=wrap["prepare_id"])  # prepare_id: 4.2 or later
         if result["pending_count"] == 0:

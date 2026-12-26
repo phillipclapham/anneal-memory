@@ -1,14 +1,16 @@
 # CAMEL-AI Integration
 
-> Checked against `camel-ai 0.2.90` (with `mcp` 1.30) in December 2026: all three examples were run on Python 3.10 and 3.13 with a scripted model served on 127.0.0.1 through CAMEL's own OpenAI backend.
+> Checked against `camel-ai 0.2.90` (with `mcp` 1.30) in December 2026: all three examples were run on Python 3.10 and 3.13 with a scripted model served on 127.0.0.1 through CAMEL's own OpenAI backend; the RolePlaying loop was run again with no step cap on Python 3.10 and 3.14, and ends on CAMEL_TASK_DONE.
 
 anneal-memory integrates with CAMEL-AI through **WorkforceCallback** for multi-agent orchestration and by wrapping `ChatAgent.step()` for single-agent use. CAMEL-AI's role-playing architecture makes it well-suited for per-agent memory with distinct identity tracking.
 
 ## Install
 
 ```
-pip install anneal-memory camel-ai
+pip install anneal-memory camel-ai "mcp<2"
 ```
+
+The `mcp` pin matters: left to itself, pip picks `mcp` 2.x, where `mcp.server` has no `FastMCP`, and `camel.agents`, `camel.societies` and `camel.toolkits` then fail to import (camel-ai 0.2.90).
 
 ## Integration Pattern
 
@@ -222,7 +224,11 @@ while True:
             source="Critic",
         )
 
+    # The user agent ends the task by saying CAMEL_TASK_DONE; RolePlaying
+    # does not set terminated for it, so look for it.
     if assistant_response.terminated or user_response.terminated:
+        break
+    if user_response.msgs and "CAMEL_TASK_DONE" in user_response.msgs[0].content:
         break
     init_msg = assistant_response.msgs[0]
 ```

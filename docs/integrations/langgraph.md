@@ -59,25 +59,23 @@ class AnnealMemoryMiddleware(AgentMiddleware):
         # The latest user message: after a tool call the last message is the
         # tool's reply. .text, not .content: content can be a list of blocks.
         users = [m for m in state.get("messages", []) if isinstance(m, HumanMessage)]
-        if users:
-            query = users[-1].text[:100]
-            # No text to search by (an image alone): an empty keyword would
-            # return whatever is newest.
-            found = self.store.recall(keyword=query, limit=5).episodes if query.strip() else []
-            # Only the agent's and the operator's own episodes go into the
-            # system prompt. Episodes recorded with trust "tool" or "external"
-            # are relayed content: read as instructions they could steer the
-            # model, so they stay out (pass them as labelled data if you need them).
-            trust = self.store.effective_trust_map(ep.id for ep in found)
-            context = "\n".join(
-                f"[{ep.type.value}] {ep.content}"
-                for ep in found
-                if trust.get(ep.id, "agent") in ("agent", "operator")
-            )
-            # "" on a miss: the state keeps the key, and the last match would
-            # otherwise reach every later call.
-            return {"recalled_context": context}
-        return None
+        query = users[-1].text[:100] if users else ""
+        # Nothing to search by (no user message, or an image alone): an empty
+        # keyword would return whatever is newest.
+        found = self.store.recall(keyword=query, limit=5).episodes if query.strip() else []
+        # Only the agent's and the operator's own episodes go into the
+        # system prompt. Episodes recorded with trust "tool" or "external"
+        # are relayed content: read as instructions they could steer the
+        # model, so they stay out (pass them as labelled data if you need them).
+        trust = self.store.effective_trust_map(ep.id for ep in found)
+        context = "\n".join(
+            f"[{ep.type.value}] {ep.content}"
+            for ep in found
+            if trust.get(ep.id, "agent") in ("agent", "operator")
+        )
+        # "" on a miss: the state keeps the key, and the last match would
+        # otherwise reach every later call.
+        return {"recalled_context": context}
 
     def wrap_model_call(self, request, handler):
         """Put the memory in the system prompt: state alone never reaches the model."""

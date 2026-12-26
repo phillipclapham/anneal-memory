@@ -151,12 +151,18 @@ class AnnealMemoryService(BaseMemoryService):
     async def add_session_to_memory(self, session) -> None:
         """Ingest a completed session into long-term memory."""
         with self.open_store(session.app_name, session.user_id) as store:
-            # Extract episodes from session events: their text only. Tool results
-            # are recorded by record_tool_result above.
+            # Extract episodes from session events: text, and tool results
             for event in session.events:
                 text = content_text(event.content)
                 if text:
                     store.record(text[:500], EpisodeType.OBSERVATION, source=event.author)
+                for response in event.get_function_responses():
+                    store.record(
+                        f"Tool '{response.name}' returned: {str(response.response)[:300]}",
+                        EpisodeType.OUTCOME,
+                        source=event.author,
+                        trust="tool",  # relayed content, not the agent's own claim
+                    )
 
             # Trigger wrap
             while True:

@@ -1756,7 +1756,8 @@ def continuity_lock(
     fresh fd would wait for the first forever. A second acquire of the same lock
     by the thread that holds it raises :class:`StoreError` at once instead
     (``save_continuity`` inside ``with store.continuity_lock():`` is that case).
-    Another thread or process still waits for the holder to release it.
+    Another thread or process still waits for the holder to release it. Where the
+    lock is a no-op (below) nothing is held, and nothing is refused.
 
     Platform: ``fcntl`` is POSIX-only and reliable on a LOCAL filesystem. The
     lock degrades to a **no-op** in TWO cases: a non-POSIX platform (``fcntl``
@@ -1799,7 +1800,6 @@ def continuity_lock(
     os.makedirs(lock_path.parent, exist_ok=True)
     lock_fd: int | None = None
     acquired = False
-    held.add(lock_path)
     try:
         if fcntl is not None:
             lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
@@ -1823,9 +1823,14 @@ def continuity_lock(
                 "(lock-less filesystem or non-POSIX platform) and require=True — "
                 "refusing to proceed without serialization"
             )
+        # Only a lock really held: where it is a no-op a second acquire never
+        # waited, so it is not refused.
+        if acquired:
+            held.add(lock_path)
         yield acquired
     finally:
-        held.discard(lock_path)
+        if acquired:
+            held.discard(lock_path)
         if lock_fd is not None:
             os.close(lock_fd)
 

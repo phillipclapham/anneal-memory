@@ -136,3 +136,17 @@ def test_a_wrap_save_inside_the_lock_is_refused_before_anything_is_committed(tmp
     got = _in_thread(misuse)
     assert isinstance(got, tuple), got  # None: it committed, then only warned
     assert "Nothing was saved" in str(got[0]) and got[1] is not None  # the wrap stays open
+
+
+def test_where_the_lock_is_a_no_op_nesting_is_not_refused(tmp_path, monkeypatch):
+    """Without fcntl (Windows) a second acquire never hung, so refusing it would be a
+    new failure for code that worked."""
+    from anneal_memory import Store
+    from anneal_memory import store as store_mod
+
+    monkeypatch.setattr(store_mod, "fcntl", None)
+    with Store(tmp_path / "m.db") as s:
+        with s.continuity_lock():
+            with s.continuity_lock():
+                s.save_continuity("# Memory\n\nsaved inside\n")
+        assert "saved inside" in s.load_continuity()

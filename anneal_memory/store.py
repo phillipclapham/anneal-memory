@@ -2943,13 +2943,38 @@ _STOP_WORDS = frozenset(
 )
 
 
+# Scripts written without spaces between words (Thai, Hiragana, Katakana, Han): a
+# run of them has no word edges to split on, so it is read as character bigrams.
+_SPACELESS_RUN = re.compile(
+    "([\u0e00-\u0e7f\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff"
+    "\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003134f]+)")
+
+
 def _meaningful_words(text: str, *, stop: frozenset[str] = _STOP_WORDS) -> set[str]:
-    """The meaningful-word set of a text: lowercased alnum tokens of length >2,
-    minus stop words."""
-    return {
-        w for w in re.split(r"[^a-zA-Z0-9]+", text.lower())
-        if len(w) > 2 and w not in stop
-    }
+    """The meaningful-word set of a text: lowercased tokens of length >2, minus stop
+    words. A token is a run of letters, digits and combining marks in any script
+    (NFC first, and marks stay inside their word, so Devanagari does not shatter);
+    in a run of a spaceless script each pair of neighbouring characters is a token
+    (a lone character is one). Pure-ASCII text splits exactly as it always did, on
+    anything that is not an ASCII letter or digit."""
+    if text.isascii():
+        return {
+            w for w in re.split(r"[^a-zA-Z0-9]+", text.lower())
+            if len(w) > 2 and w not in stop
+        }
+    words: set[str] = set()
+    run: list[str] = []
+    for ch in unicodedata.normalize("NFC", text).lower() + " ":
+        if unicodedata.category(ch)[0] in "LNM":
+            run.append(ch)
+            continue
+        for i, piece in enumerate(_SPACELESS_RUN.split("".join(run))):
+            if i % 2:  # a spaceless run
+                words.update(piece[j:j + 2] for j in range(max(1, len(piece) - 1)))
+            elif len(piece) > 2 and piece not in stop:
+                words.add(piece)
+        run = []
+    return words
 
 
 def _supersession_grounds(new_text: str, old_text: str) -> bool:

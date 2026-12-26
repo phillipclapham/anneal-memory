@@ -2966,10 +2966,41 @@ def _supersession_grounds(new_text: str, old_text: str) -> bool:
 # on LIKE's case setting, which a build can fix case-sensitive with no pragma to undo it
 # (codex, 0.9.31 review); it was reverted to this form.
 _KEYWORD_LIKE_SQL = "LOWER(content) LIKE ? ESCAPE '\\'"
+# A keyword with a non-ASCII character is compared against content lowered by Python
+# instead: SQLite's LOWER folds ASCII only, so `Москва` lowered in Python never
+# met `Москва` in the content. Pure-ASCII keywords keep the SQL above (and its speed).
+# The content goes in as bytes, as the tag filter's metadata does, so a row that does
+# not decode cannot fail the query.
+_LOWER_FUNCTION = "anneal_lower"
+_KEYWORD_LOWERED_UNICODE = f"{_LOWER_FUNCTION}(CAST(content AS BLOB), CAST('{{' AS BLOB))"
 # Keywords per scan in Store.keyword_candidates; each adds two LIKE nodes and two bound
 # parameters, so 100 stays under the 999-parameter limit of SQLite before 3.32 with room
 # for the filter and supersession parameters.
 _KEYWORD_SCAN_GROUP = 100
+
+
+def _keyword_lowered_sql(keyword: str) -> str:
+    """The SQL for ``content`` lowered as :func:`_keyword_like_pattern` lowers
+    ``keyword``: SQLite's ``LOWER`` for an ASCII keyword, Python's otherwise."""
+    return "LOWER(content)" if keyword.isascii() else _KEYWORD_LOWERED_UNICODE
+
+
+def _keyword_like_sql(keyword: str) -> str:
+    """:data:`_KEYWORD_LIKE_SQL`, or for a non-ASCII ``keyword`` the same match
+    against Python's lowering (see :func:`_keyword_lowered_sql`)."""
+    if keyword.isascii():
+        return _KEYWORD_LIKE_SQL
+    return f"{_KEYWORD_LOWERED_UNICODE} LIKE ? ESCAPE '\\'"
+
+
+def _lowered_content(raw: bytes | None, brace: bytes) -> str | None:
+    """``content`` lowered by Python, for :data:`_LOWER_FUNCTION`. ``raw`` is its
+    bytes in the database's encoding, which ``brace`` shows (as for
+    :func:`_metadata_or_none`); bytes that do not decode are replaced, not raised."""
+    if raw is None:
+        return None
+    encoding = {b"{\0": "utf-16-le", b"\0{": "utf-16-be"}.get(brace, "utf-8")
+    return raw.decode(encoding, "replace").lower()
 
 
 def _keyword_like_pattern(keyword: str) -> str:
@@ -3072,14 +3103,15 @@ _RANK_LEAD_BOOST = 1.5
 def _keyword_rank_sql(keyword: str) -> tuple[str, list[Any]]:
     """The relevance score of :meth:`Store.recall` as an SQL expression over
     ``content``, with its parameters, for a keyword already matched by
-    :data:`_KEYWORD_LIKE_SQL` (so it occurs at least once). The keyword is compared
+    :func:`_keyword_like_sql` (so it occurs at least once). The keyword is compared
     as :func:`_keyword_like_pattern` lowers it, without wildcards: ``REPLACE`` and
     ``INSTR`` take it literally."""
     kw = keyword.lower()
-    tf = "((LENGTH(LOWER(content)) - LENGTH(REPLACE(LOWER(content), ?, ''))) * 1.0 / ?)"
+    low = _keyword_lowered_sql(keyword)
+    tf = f"((LENGTH({low}) - LENGTH(REPLACE({low}, ?, ''))) * 1.0 / ?)"
     norm = f"({_RANK_K1} * (1 - {_RANK_B} + {_RANK_B} * LENGTH(content) / {_RANK_REF_LEN}.0))"
     sql = (f"({tf} * {_RANK_K1 + 1} / ({tf} + {norm})"
-           f" + CASE WHEN INSTR(LOWER(content), ?) BETWEEN 1 AND {_RANK_LEAD_CHARS}"
+           f" + CASE WHEN INSTR({low}, ?) BETWEEN 1 AND {_RANK_LEAD_CHARS}"
            f" THEN {_RANK_LEAD_BOOST} ELSE 0 END)")
     return sql, [kw, len(kw), kw, len(kw), kw]
 
@@ -3300,6 +3332,7 @@ def connect(
     conn.create_function(_MODEL_FUNCTION, 3,
                          lambda raw, kind, brace: metadata_model(_metadata_or_none(raw, kind, brace)),
                          deterministic=True)
+    conn.create_function(_LOWER_FUNCTION, 2, _lowered_content, deterministic=True)
     # Deleted content is overwritten with zeros, not left in freed space (W3
     # erasure, ruled "fix both" 10-13). Per connection, not stored in the file: a
     # host writing with its own sqlite3 connection does not get it.
@@ -7870,7 +7903,7 @@ class Store:
                 include_superseded=include_superseded, tags=wanted_tags, model=model,
             )
             if keyword:
-                conditions.append(_KEYWORD_LIKE_SQL)
+                conditions.append(_keyword_like_sql(keyword))
                 params.append(_keyword_like_pattern(keyword))
             where = " AND ".join(conditions) if conditions else "1=1"
 
@@ -8069,8 +8102,8 @@ class Store:
             for g in range(0, len(kws), _KEYWORD_SCAN_GROUP):
                 group = kws[g:g + _KEYWORD_SCAN_GROUP]
                 patterns = [_keyword_like_pattern(kw) for kw in group]
-                flags = ", ".join(_KEYWORD_LIKE_SQL for _ in group)
-                any_kw = " OR ".join(_KEYWORD_LIKE_SQL for _ in group)
+                flags = ", ".join(_keyword_like_sql(kw) for kw in group)
+                any_kw = " OR ".join(_keyword_like_sql(kw) for kw in group)
                 # A whole word's LIKE match is checked again in Python, only on the
                 # rows where that LIKE matched.
                 whole = [kw in words for kw in group]
@@ -8195,7 +8228,7 @@ class Store:
                 cursor = "" if after is None else " AND (timestamp, id) < (?, ?)"
                 rows = self._conn.execute(
                     f"SELECT * FROM episodes WHERE id IN ({hide_sql}) AND "
-                    f"{_KEYWORD_LIKE_SQL} AND EXISTS (SELECT 1 FROM supersessions q "
+                    f"{_keyword_like_sql(phrase)} AND EXISTS (SELECT 1 FROM supersessions q "
                     f"WHERE q.old_id = episodes.id AND q.source NOT IN ('wrap', 'rewired')){cursor} "
                     "ORDER BY timestamp DESC, id DESC LIMIT ?",
                     [*hide_params, pattern, *(after or ()), page]).fetchall()

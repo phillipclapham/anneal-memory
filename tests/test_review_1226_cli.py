@@ -139,6 +139,7 @@ def test_repair_names_a_sealed_week_a_rewritten_manifest_does_not_cover(tmp_path
     result = AuditTrail.repair_manifest(db)
     assert result.repaired is False
     assert "INVALID" in (result.error or "")
+    assert "If an interrupted rotation" in (result.error or "")  # no promise (codex)
     assert "m.audit.1999-W02.jsonl.gz" in (result.error or "")
     assert (tmp_path / "m.audit.1999-W02.jsonl.gz").exists()
 

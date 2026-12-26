@@ -2348,10 +2348,10 @@ class AuditTrail:
             result = AuditRepairResult(
                 repaired=False,
                 error=(f"The manifest is valid; there is nothing to repair in it, but "
-                       f"verify reports this trail INVALID: {checked.error}. The next "
-                       "write adopts a sealed week an interrupted rotation had not "
-                       "recorded, so run verify again after one; what it still reports "
-                       "then, repair cannot fix. Nothing was written."),
+                       f"verify reports this trail INVALID: {checked.error}. If an "
+                       "interrupted rotation left a sealed week unrecorded, the next "
+                       "write adopts it, so run verify again after one; what it still "
+                       "reports then, repair cannot fix. Nothing was written."),
             )
         if staged is None:
             return result

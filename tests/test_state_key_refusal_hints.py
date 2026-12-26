@@ -58,8 +58,7 @@ def test_the_unset_command_unsticks_the_slot(tmp_path: Path):
         with pytest.raises(SupersessionError) as err:
             s.record("kettle colour is green", "decision", state_key="kettle",
                      trust="external")
-    unset, trust = _commands(str(err.value))
-    assert trust[-2] == holder.id
+    [unset] = _commands(str(err.value))  # raising the holder could not help
     done = _run(unset)
     assert done.returncode == 0, done.stderr
     with Store(db) as s:
@@ -79,3 +78,17 @@ def test_an_in_memory_store_names_the_library_calls():
         s.set_trust(holder.id, "agent")
         s.record("kettle colour is green", "decision", state_key="kettle",
                  timestamp="2020-01-01T00:00:00Z")
+
+
+def test_no_trust_command_that_would_lower_the_holder_or_change_nothing(tmp_path: Path):
+    """An operator-class holder derived from an external page reads external: raising it
+    changes nothing, and the command printed lowered it to agent (codex, 12-26)."""
+    with Store(tmp_path / "memory.db", trust_ceiling="operator") as s:
+        page = s.record("a page says the kettle is blue", "observation", trust="external")
+        s.record("kettle colour is blue", "decision", state_key="kettle",
+                 trust="operator", derived_from=[page.id])
+        with pytest.raises(SupersessionError) as err:
+            s.record("kettle colour is green", "decision", state_key="kettle",
+                     timestamp="2020-01-01T00:00:00Z")
+    message = str(err.value)
+    assert len(_commands(message)) == 1 and " trust " not in message, message

@@ -4835,29 +4835,25 @@ class Store:
                     # episode keyed into an operator fact's slot replaced it.
                     # _insert_key_links runs it again and would skip the pair; here
                     # a refusal refuses the write instead.
-                    problem, holder = next(
-                        ((p, o if n == ep_id else n) for p, o, n in (
+                    problem, old_id, new_id = next(
+                        ((p, o, n) for p, o, n in (
                             (self._supersession_problem(
                                 o, n, "", "", check_grounds=False, check_order=False,
                                 key_link=True), o, n) for o, n in plan) if p),
-                        (None, None),
+                        (None, "", ""),
                     )
                     if problem is None:
                         key_links = self._apply_state_key(ep_id, key, plan, source)
                     else:
-                        # Raising the holder to this episode's class is what lets
-                        # it be kept under a holder that replaces it.
-                        level = self.effective_trust_map([ep_id]).get(ep_id, DEFAULT_TRUST)
+                        holder = old_id if new_id == ep_id else new_id
                         # No trailing period: the CLI appends ". Nothing was recorded."
                         problem += (
                             f". To unstick slot {key!r}: take that holder out with "
                             + self._how_to(f"state --unset {holder}",
                                            f"clear_state_key({holder!r})")
-                            + " or remove its link with unsupersede; if the holder is the "
-                            "lower-trust one, the operator can raise it with "
-                            + self._how_to(f"trust {holder} {level}",
-                                           f"set_trust({holder!r}, {level!r})")
-                            + "; or record this episode without state_key"
+                            + " or remove its link with unsupersede; "
+                            + self._trust_raise_hint(holder, old_id, new_id)
+                            + "or record this episode without state_key"
                         )
                 if problem is not None:
                     self._conn.execute("ROLLBACK TO record_state_key")
@@ -5799,6 +5795,26 @@ class Store:
         return (f"; the link {new} -> {old} is no key's, and removing it ends this: "
                 + self._how_to(f"unsupersede --old {new} --new {old}",
                                f"unsupersede(old_id={new!r}, new_id={old!r})"))
+
+    def _trust_raise_hint(self, holder: str, old_id: str, new_id: str) -> str:
+        """For a key link ``old_id -> new_id`` refused: the command that raises
+        ``holder``, only when it is the replacing end, the raise is above its stored
+        class (never a command that lowers it) and its derivation lets the raised
+        class take effect. Otherwise "". Runs inside the caller's transaction."""
+        if holder != new_id:
+            return ""  # the holder is the one that outranks: raising it helps nothing
+        need = self.effective_trust_map([old_id]).get(old_id, DEFAULT_TRUST)
+        stored = self.trust_map([holder]).get(holder, DEFAULT_TRUST)
+        edges = self.derived_edges([holder]).get(holder, [])
+        live = self.effective_trust_map([src for src, gone in edges if gone is None])
+        reached = _corroborative_trust(
+            need, [gone or live.get(src, DEFAULT_TRUST) for src, gone in edges])
+        if trust_rank(need) <= trust_rank(stored) or trust_rank(reached) < trust_rank(need):
+            return ""
+        return ("the operator can raise it with "
+                + self._how_to(f"trust {holder} {need}",
+                               f"set_trust({holder!r}, {need!r})")
+                + "; ")
 
     def _how_to(self, command: str, call: str) -> str:
         """An operator's next step for a message: the command line, naming this store,

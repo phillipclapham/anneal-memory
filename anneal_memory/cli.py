@@ -59,6 +59,7 @@ from . import sessions
 from ._fsdir import _fsync_dir
 from ._retention import retention_days_arg
 from .audit import (
+    AuditVerifyResult,
     AuditTrail,
     _CORRUPT_MANIFEST as _CORRUPT_AUDIT_MANIFEST,
     _ManifestNewer as _AuditManifestNewer,
@@ -1307,28 +1308,23 @@ def cmd_prune(args: argparse.Namespace) -> None:
         print(f"Pruned {pruned} episodes older than {args.older_than} days.")
 
 
-def _audit_to_verify(db_path: Path) -> bool:
-    """Whether an audit file of ``db_path`` is on disk (a directory that cannot be
-    listed counts, so verify reports the listing error), or exit 1 when there is
-    neither one nor a database file: verify called that "valid: 0 entries", which a
-    typo in --db turned into a passing integrity check. A trail copied without its
-    database still verifies. Shared with the server's --verify-audit."""
-    names = _audit_file_names(db_path.parent, db_path.stem)
-    if names:
+def _audit_to_verify(db_path: Path, result: AuditVerifyResult) -> bool:
+    """Whether verify found anything of ``db_path``'s trail to report on. Exit 1
+    when it read no file, found nothing wrong or recorded, and there is no database
+    file either: a path
+    with no store, where "valid: 0 entries" turned a typo in --db into a passing
+    integrity check. A trail copied without its database still verifies. Shared
+    with the server's --verify-audit."""
+    if result.files_verified or result.set_aside or not result.valid:
         return True
     try:
         if stat.S_ISREG(db_path.stat().st_mode):
-            return names is None
-        problem = f"{db_path} is not a database file"
-    except (FileNotFoundError, NotADirectoryError, ValueError):
-        problem = f"database not found: {db_path}"
-    except OSError as exc:
-        if names is None:
-            return True
-        problem = f"cannot inspect the database {db_path}: {exc}"
+            return False
+    except (OSError, ValueError):
+        pass
     print(
-        f"Error: {problem}, and no audit file beside it: nothing to verify. "
-        "Use --db to specify the path.",
+        f"Error: no database file at {db_path} and no audit file beside it: "
+        "nothing to verify. Use --db to specify the path.",
         file=sys.stderr,
     )
     sys.exit(1)
@@ -1337,8 +1333,8 @@ def _audit_to_verify(db_path: Path) -> bool:
 def cmd_verify(args: argparse.Namespace) -> None:
     """Verify audit trail integrity."""
     db_path = _db_path(args.db)
-    audit_file_found = _audit_to_verify(db_path)
     result = AuditTrail.verify(db_path)
+    audit_file_found = _audit_to_verify(db_path, result)
 
     if args.json:
         _print_json({

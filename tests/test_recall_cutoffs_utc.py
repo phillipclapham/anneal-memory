@@ -181,13 +181,43 @@ def test_an_offset_out_of_range_is_not_a_timestamp(bad, store):
         store.recall(since=bad)
 
 
-def test_below_a_microsecond_the_older_still_cannot_replace_the_newer(tmp_path: Path):
+def test_a_new_record_finer_than_a_microsecond_is_refused(tmp_path: Path):
+    """Cut, it ties with another instant; kept as given, it sorts as text out of order.
+    Zeros past the microsecond say nothing and are taken (codex rounds 1 and 2)."""
     with Store(tmp_path / "m.db") as s:
-        boston = s.record("I live in Boston now", "observation",
-                          timestamp="2026-01-01T12:00:00.123456900Z")
+        with pytest.raises(ValueError):
+            s.record("x", "observation", timestamp="2026-01-01T12:00:00.123456900Z")
+        ep = s.record("y", "observation", timestamp="2026-01-01T12:00:00.123456000Z")
+        assert ep.timestamp == "2026-01-01T12:00:00.123456Z"
+
+
+@pytest.mark.parametrize("sep", ["t", " "])
+def test_a_stored_row_with_another_separator_is_compared_as_its_instant(sep, tmp_path: Path):
+    """It is 27 characters with "." and "Z" in place, and was taken as already in the
+    stored form (codex round 2, 12-26)."""
+    with Store(tmp_path / "m.db") as s:
+        ep = s.record("I live in London now", "observation")
+        s._conn.execute("UPDATE episodes SET timestamp = ? WHERE id = ?",
+                        (f"2026-01-02{sep}12:00:00.000000Z", ep.id))
+        s._conn.commit()
+        for cutoff in ({"since": "2026-01-02T12:00:00Z"}, {"until": "2026-01-02T12:00:00Z"}):
+            assert _got(s.recall(**cutoff)) == ["I live in London now"], cutoff
+
+
+def test_a_lower_case_t_does_not_skip_the_offset_check(store):
+    with pytest.raises(ValueError):
+        store.record("x", "observation", timestamp="2026-12-25t20:00:00-05:60")
+    with pytest.raises(ValueError):
+        store.recall(since="2026-12-25t20:00:00-05:60")
+
+
+def test_an_older_row_stored_with_an_offset_cannot_replace_a_newer_one(tmp_path: Path):
+    """The order check is by instant too: as text "10:00-05:00" looked older than 12:00Z."""
+    with Store(tmp_path / "m.db") as s:
+        old = s.record("I live in Boston now", "observation")
+        s._conn.execute("UPDATE episodes SET timestamp = '2026-01-02T10:00:00-05:00' "
+                        "WHERE id = ?", (old.id,))
+        s._conn.commit()
         with pytest.raises(store_mod.SupersessionError):
             s.record("I live in Paris now", "observation",
-                     timestamp="2026-01-01T12:00:00.123456100Z", supersedes=[boston.id])
-        s.record("I live in Paris now", "observation",
-                 timestamp="2026-01-01T12:00:00.123456950Z", supersedes=[boston.id])
-        assert _got(s.recall(until="2026-01-01T12:00:01Z")) == ["I live in Paris now"]
+                     timestamp="2026-01-02T12:00:00Z", supersedes=[old.id])

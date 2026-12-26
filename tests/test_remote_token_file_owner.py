@@ -186,3 +186,28 @@ def test_the_access_kept_is_the_token_files_as_it_is_once_the_lock_is_held(
     monkeypatch.setattr(fcntl, "flock", the_other_editor_finishes_first)
     remote.token_add(tokens, "second")
     assert tokens.stat().st_mode & 0o777 == 0o640
+
+
+@posix
+def test_run_as_root_a_shared_lock_root_owns_is_left_alone(tmp_path: Path, monkeypatch):
+    """Only an owner-only lock of root's shuts the token's owner out; one the group can
+    open was set up that way."""
+    tokens = tmp_path / "tokens"
+    remote.token_add(tokens, "first")
+    lock = tmp_path / "tokens.lock"
+    lock.chmod(0o660)
+    lock_ino, real, chowned = lock.stat().st_ino, os.fstat, []
+
+    def fstat(fd):
+        st = real(fd)
+        if st.st_ino != lock_ino:
+            return st
+        return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink, 0, st.st_gid,
+                               st.st_size, st.st_atime, st.st_mtime, st.st_ctime))
+
+    monkeypatch.setattr(remote.os, "fstat", fstat)
+    monkeypatch.setattr(remote.os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setattr(remote.os, "fchown", lambda fd, uid, gid: chowned.append(real(fd).st_ino),
+                        raising=False)
+    remote.token_add(tokens, "second")
+    assert lock_ino not in chowned and lock.stat().st_mode & 0o777 == 0o660

@@ -2938,17 +2938,6 @@ def _instant_key(ts: str, tiebreak: Any = "") -> tuple:
     return (0, dt, tiebreak)
 
 
-def _finer_than_stored(ts: str) -> str:
-    """The fraction digits of ``ts`` past the microsecond the stored form keeps."""
-    m = _ISO_INSTANT.fullmatch(ts)
-    return (m.group(7) or "")[6:].rstrip("0") if m else ""
-
-
-def _order_key(ts: str) -> tuple:
-    """:func:`_instant_key`, told apart below a microsecond too."""
-    return (*_instant_key(ts)[:2], _finer_than_stored(ts))
-
-
 def _canonical_utc(ts: str) -> str | None:
     """``ts`` in the store's own timestamp form (UTC, microseconds, ``Z``), or None
     when it does not parse. Keyed episodes are stored in this form so the string order
@@ -2974,6 +2963,10 @@ def _parsed_utc(ts: object) -> str | None:
     CLI's ``--since`` passes through. A time with no zone is UTC."""
     if not isinstance(ts, str):
         return None
+    ts = ts.upper()  # "t" and "z" are the same timestamp
+    offset = _OFFSET_AT_END.search(ts)
+    if offset and (int(offset[1]) > 23 or int(offset[2] or 0) > 59):
+        return None  # either parser would carry it into another instant
     key = _instant_key(ts)
     if key[0] == 0:
         return _stored_form(key[1])
@@ -2989,6 +2982,10 @@ def _parsed_utc(ts: object) -> str | None:
 
 
 _DATE_ONLY = re.compile(r"\d{4}-\d{2}-\d{2}")
+# The form record stores; the offset a time ends in; a digit past the microsecond.
+_STORED_FORM = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z")
+_OFFSET_AT_END = re.compile(r"[T ][\d:.,]+[+-](\d{2})(?::?(\d{2}))?$")
+_FINER_THAN_STORED = re.compile(r"[.,]\d{6}0*[1-9]")
 
 
 def _stored_instant(ts: object) -> object:
@@ -2998,8 +2995,8 @@ def _stored_instant(ts: object) -> object:
     alone, and a value that does not parse, compare as they are."""
     if not isinstance(ts, str) or _DATE_ONLY.fullmatch(ts):
         return ts
-    if len(ts) == 27 and ts[19] == "." and ts[26] == "Z":
-        return ts  # already the stored form
+    if _STORED_FORM.fullmatch(ts):
+        return ts
     return _parsed_utc(ts) or ts
 
 
@@ -4666,15 +4663,12 @@ class Store:
             # is checked more strictly below). An import keeps a timestamp an
             # earlier version stored as given, so an export still imports.
             canonical = _parsed_utc(timestamp)
-            if canonical is not None:
-                # Finer than a microsecond is kept as given: cutting it would tie
-                # two instants, and the older could then supersede the newer.
-                if not _finer_than_stored(timestamp):
-                    ts = canonical
+            if canonical is not None and not _FINER_THAN_STORED.search(timestamp):
+                ts = canonical
             elif not self._importing:
                 raise ValueError(
-                    f"record: timestamp {timestamp!r} is not an ISO 8601 timestamp. "
-                    "Nothing was written.")
+                    f"record: timestamp {timestamp!r} is not an ISO 8601 timestamp to "
+                    "the microsecond or coarser. Nothing was written.")
         model = _model_label(model)
         if model is not None:
             if metadata is not None and not isinstance(metadata, dict):
@@ -7033,10 +7027,9 @@ class Store:
                     f"supersede: {old_id!r} fills the state slot {old_key!r}; record its "
                     f"replacement with state_key={old_key!r} instead of a link"
                 )
-        # String order, the same notion ``recall`` sorts by, and the instants must
-        # agree: an earlier release's "…00Z" is not newer than "…00.000000Z".
-        if (check_order and row["timestamp"] > new_ts
-                and _order_key(row["timestamp"]) > _order_key(new_ts)):
+        # By instant, as ``since``/``until`` compare: an earlier release's "…00Z" is
+        # not newer than "…00.000000Z", and its offset form may be newer than it reads.
+        if check_order and _stored_instant(row["timestamp"]) > _stored_instant(new_ts):
             return (
                 f"supersede: {old_id!r} ({row['timestamp']}) is newer than the episode "
                 f"replacing it ({new_ts}); only a newer episode can supersede an older one"
@@ -10844,7 +10837,8 @@ class Store:
         call them inside this, which raises :class:`StoreError` (the lock is not
         reentrant). Change the identity through them, not by writing the file:
         a direct edit is set aside as a ``.diverged`` copy on the next open or
-        save. Hold it only to read the file and its sidecar as one pair.
+        save (before the database holds a first version, the file is adopted).
+        Hold it only to read the file and its sidecar as one pair.
         ``require=True`` fails closed (raises :class:`ContinuityLockUnavailable`)
         when the lock can't be acquired; the default degrades to a no-op and the
         manager yields ``False``. See the free function for the rest.

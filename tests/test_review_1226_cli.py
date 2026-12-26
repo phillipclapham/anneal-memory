@@ -113,8 +113,7 @@ def test_repair_names_a_missing_manifested_sealed_file(tmp_path):
     manifest = (tmp_path / "t.audit.manifest.json").read_bytes()
     result = AuditTrail.repair_manifest(db)
     assert result.repaired is False
-    assert "nothing to repair" not in (result.error or "")
-    assert gz.name in (result.error or "")
+    assert "INVALID" in (result.error or "") and gz.name in (result.error or "")
     assert (tmp_path / "t.audit.manifest.json").read_bytes() == manifest
     run = _cli(db, "audit-repair")
     assert run.returncode == 1 and gz.name in run.stderr
@@ -139,7 +138,7 @@ def test_repair_names_a_sealed_week_a_rewritten_manifest_does_not_cover(tmp_path
     assert AuditTrail.verify(db).valid is False
     result = AuditTrail.repair_manifest(db)
     assert result.repaired is False
-    assert "nothing to repair" not in (result.error or "")
+    assert "INVALID" in (result.error or "")
     assert "m.audit.1999-W02.jsonl.gz" in (result.error or "")
     assert (tmp_path / "m.audit.1999-W02.jsonl.gz").exists()
 
@@ -159,7 +158,7 @@ def test_repair_names_a_restored_week_the_active_file_does_not_continue_from(tmp
     assert AuditTrail.verify(db).valid is False
     result = AuditTrail.repair_manifest(db)
     assert result.repaired is False
-    assert "nothing to repair" not in (result.error or "")
+    assert "INVALID" in (result.error or "")
     assert "m.audit.1999-W01.jsonl" in (result.error or "")
 
 
@@ -318,3 +317,23 @@ def test_verify_refuses_a_path_that_is_no_database(shape, tmp_path):
           "a_directory": tmp_path}[shape]
     for run in (_cli(db, "--json", "verify"), _server_verify(db)):
         assert run.returncode == 1 and "nothing to verify" in run.stderr, run
+
+
+@pytest.mark.parametrize("debris", ["missing.audit.jsonl.bak", "missing.audit.2026-W01.jsonl.gz.tmp"])
+def test_verify_refuses_when_it_read_nothing_and_there_is_no_database(debris, tmp_path):
+    """A file named like the trail is not a trail (codex round 2, 12-26)."""
+    (tmp_path / debris).write_text("x")
+    db = tmp_path / "missing.db"
+    for run in (_cli(db, "--json", "verify"), _server_verify(db)):
+        assert run.returncode == 1 and "nothing to verify" in run.stderr, run
+
+
+def test_repair_does_not_call_an_orphan_beside_a_torn_copy_nothing_to_repair(tmp_path):
+    db = tmp_path / "m.db"
+    trail = AuditTrail(db)
+    for i in range(3):
+        trail.log("ev", {"i": i})
+    trail._active_path.rename(tmp_path / "m.audit.2026-W39.jsonl")
+    (tmp_path / "m.audit.2026-W39.jsonl.gz").write_bytes(gzip.compress(b"{}\n")[:8])
+    result = AuditTrail.repair_manifest(db)
+    assert result.repaired is False and "INVALID" in (result.error or ""), result.error

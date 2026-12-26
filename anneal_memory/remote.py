@@ -602,10 +602,13 @@ def _token_file_locked(path: Path) -> Iterator[dict[str, str]]:
             old = os.stat(path)
         except FileNotFoundError:
             old = None
-        # A lock that was here keeps the permissions someone gave it, except one
-        # an earlier root edit left as root's, which its owner cannot open.
+        # A lock that was here keeps the permissions someone gave it, except an
+        # owner-only one an earlier root edit left as root's, which the token
+        # file's owner cannot open.
         if made_lock or (old is not None and old.st_uid != 0
-                         and os.fstat(lock_fd).st_uid == 0 and os.geteuid() == 0):
+                         and hasattr(os, "geteuid") and os.geteuid() == 0
+                         and (st := os.fstat(lock_fd)).st_uid == 0
+                         and not st.st_mode & 0o066):
             _keep_token_file_access(lock_fd, old)
         tokens = load_tokens(path) if path.exists() else {}
         yield tokens

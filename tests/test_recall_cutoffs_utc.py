@@ -170,3 +170,24 @@ def test_rows_an_earlier_release_stored_in_another_form_keep_their_answers(old_f
         # and a replacement at the very instant of the row it replaces is still taken
         s.record("I live in Oslo now", "observation", timestamp=cutoff, supersedes=[london.id])
         assert _got(s.recall(until=cutoff)) == ["I live in Oslo now"]
+
+
+@pytest.mark.parametrize("bad", ["2026-12-25T20:00:00+25:00", "2026-12-25T20:00:00-05:60"])
+def test_an_offset_out_of_range_is_not_a_timestamp(bad, store):
+    """It was carried into the next hour or day and stored as that (codex, 12-26)."""
+    with pytest.raises(ValueError):
+        store.record("x", "observation", timestamp=bad)
+    with pytest.raises(ValueError):
+        store.recall(since=bad)
+
+
+def test_below_a_microsecond_the_older_still_cannot_replace_the_newer(tmp_path: Path):
+    with Store(tmp_path / "m.db") as s:
+        boston = s.record("I live in Boston now", "observation",
+                          timestamp="2026-01-01T12:00:00.123456900Z")
+        with pytest.raises(store_mod.SupersessionError):
+            s.record("I live in Paris now", "observation",
+                     timestamp="2026-01-01T12:00:00.123456100Z", supersedes=[boston.id])
+        s.record("I live in Paris now", "observation",
+                 timestamp="2026-01-01T12:00:00.123456950Z", supersedes=[boston.id])
+        assert _got(s.recall(until="2026-01-01T12:00:01Z")) == ["I live in Paris now"]

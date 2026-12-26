@@ -1727,15 +1727,18 @@ def continuity_lock(
     (``identity_versions``); the continuity file and its meta sidecar are
     projections of its latest row. Every anneal writer (:meth:`Store.save_continuity`,
     :meth:`Store.save_meta`, :func:`validated_save_continuity`, the projection on
-    open) takes this lock around its database commit and the file's atomic
-    ``os.replace``, so two writers in different processes do not interleave.
+    open) takes this lock around the file's atomic ``os.replace``, so two writers
+    in different processes do not interleave their files. The database commit is
+    not always inside it (the save calls commit, then take the lock to project),
+    so under this lock the file may be a version behind the database.
 
     **For an external editor:** change the identity through
     :meth:`Store.save_continuity` (or :func:`validated_save_continuity`), which
     takes this lock itself; never call it while holding the lock. Do not write
     the continuity file directly, under the lock or not: the database does not
-    know that text, and the next open or save sets it aside as
-    ``<name>.diverged-<UTC stamp>`` and projects the database's text over it.
+    know that text, and once it holds a version of its own the next open or save
+    sets the file aside as ``<name>.diverged-<UTC stamp>`` and projects the
+    database's text over it (before that first version, the file is adopted).
     Hold this lock only to read the file and its sidecar as one consistent pair,
     and write nothing under it.
 
@@ -2921,11 +2924,24 @@ def _instant_key(ts: str, tiebreak: Any = "") -> tuple:
     if tz and tz != "Z":
         sign = 1 if tz[0] == "+" else -1
         digits = tz[1:].replace(":", "")
+        if int(digits[:2]) > 23 or int(digits[2:4] or 0) > 59:
+            return (1, ts, tiebreak)  # timedelta would carry "-05:60" into -06:00
         try:
             dt -= sign * timedelta(hours=int(digits[:2]), minutes=int(digits[2:4] or 0))
         except OverflowError:
             return (1, ts, tiebreak)
     return (0, dt, tiebreak)
+
+
+def _finer_than_stored(ts: str) -> str:
+    """The fraction digits of ``ts`` past the microsecond the stored form keeps."""
+    m = _ISO_INSTANT.fullmatch(ts)
+    return (m.group(7) or "")[6:].rstrip("0") if m else ""
+
+
+def _order_key(ts: str) -> tuple:
+    """:func:`_instant_key`, told apart below a microsecond too."""
+    return (*_instant_key(ts)[:2], _finer_than_stored(ts))
 
 
 def _canonical_utc(ts: str) -> str | None:
@@ -2956,6 +2972,8 @@ def _parsed_utc(ts: object) -> str | None:
     key = _instant_key(ts)
     if key[0] == 0:
         return _stored_form(key[1])
+    if _ISO_INSTANT.fullmatch(ts):
+        return None  # this form with a field out of range: not the other parser's to mend
     try:
         dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
         if dt.tzinfo is None:
@@ -3087,6 +3105,13 @@ def _keyword_like_sql(keyword: str) -> str:
     return f"{_KEYWORD_LOWERED_UNICODE} LIKE ? ESCAPE '\\'"
 
 
+def _lowered(text: str) -> str:
+    """``text.lower()`` with the one context-dependent result undone: Greek capital
+    sigma lowers to "ς" at a word's end and "σ" inside, so a keyword cut from a
+    word did not match it."""
+    return text.lower().replace("ς", "σ")
+
+
 def _lowered_content(raw: bytes | None, brace: bytes) -> str | None:
     """``content`` lowered by Python, for :data:`_LOWER_FUNCTION`. ``raw`` is its
     bytes in the database's encoding, which ``brace`` shows (as for
@@ -3094,11 +3119,11 @@ def _lowered_content(raw: bytes | None, brace: bytes) -> str | None:
     if raw is None:
         return None
     encoding = {b"{\0": "utf-16-le", b"\0{": "utf-16-be"}.get(brace, "utf-8")
-    return raw.decode(encoding, "replace").lower()
+    return _lowered(raw.decode(encoding, "replace"))
 
 
 def _keyword_like_pattern(keyword: str) -> str:
-    escaped = keyword.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    escaped = _lowered(keyword).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return f"%{escaped}%"
 
 
@@ -3109,6 +3134,7 @@ def _keyword_found(keyword: str, lowered: str, whole_word: bool = False) -> bool
     edge is any character that is not an ASCII letter or digit, so ``caf`` is a whole
     word in ``café`` and ``sql`` in ``sqlで集計``. Plain string search, with the
     neighbouring characters looked at only where the keyword occurs."""
+    keyword = keyword.replace("ς", "σ")  # as :func:`_lowered` wrote the text
     at = lowered.find(keyword)
     if not whole_word or at < 0:
         return at >= 0
@@ -3200,7 +3226,7 @@ def _keyword_rank_sql(keyword: str) -> tuple[str, list[Any]]:
     :func:`_keyword_like_sql` (so it occurs at least once). The keyword is compared
     as :func:`_keyword_like_pattern` lowers it, without wildcards: ``REPLACE`` and
     ``INSTR`` take it literally."""
-    kw = keyword.lower()
+    kw = _lowered(keyword)
     low = _keyword_lowered_sql(keyword)
     tf = f"((LENGTH({low}) - LENGTH(REPLACE({low}, ?, ''))) * 1.0 / ?)"
     norm = f"({_RANK_K1} * (1 - {_RANK_B} + {_RANK_B} * LENGTH(content) / {_RANK_REF_LEN}.0))"
@@ -4636,7 +4662,10 @@ class Store:
             # earlier version stored as given, so an export still imports.
             canonical = _parsed_utc(timestamp)
             if canonical is not None:
-                ts = canonical
+                # Finer than a microsecond is kept as given: cutting it would tie
+                # two instants, and the older could then supersede the newer.
+                if not _finer_than_stored(timestamp):
+                    ts = canonical
             elif not self._importing:
                 raise ValueError(
                     f"record: timestamp {timestamp!r} is not an ISO 8601 timestamp. "
@@ -7002,7 +7031,7 @@ class Store:
         # String order, the same notion ``recall`` sorts by, and the instants must
         # agree: an earlier release's "…00Z" is not newer than "…00.000000Z".
         if (check_order and row["timestamp"] > new_ts
-                and _instant_key(row["timestamp"]) > _instant_key(new_ts)):
+                and _order_key(row["timestamp"]) > _order_key(new_ts)):
             return (
                 f"supersede: {old_id!r} ({row['timestamp']}) is newer than the episode "
                 f"replacing it ({new_ts}); only a newer episode can supersede an older one"
@@ -8255,7 +8284,7 @@ class Store:
                     for i, kw in enumerate(group):
                         if row[2 + i] and whole[i]:
                             if lowered is None:
-                                lowered = (row[2 + len(group)] or "").lower()
+                                lowered = _lowered(row[2 + len(group)] or "")
                             if not _keyword_found(kw, lowered, True):
                                 continue
                         if row[2 + i]:

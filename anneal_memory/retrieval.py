@@ -25,7 +25,7 @@ from math import log
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from .store import Store, _keyword_found
+from .store import Store, _keyword_found, _lowered
 from .types import Episode, EpisodeType, ScoredEpisode
 
 RetrievalMode = Literal["prompt", "query"]
@@ -335,7 +335,7 @@ def _score_text(
     as a whole word (:func:`~anneal_memory.store._keyword_found`). ``top_hit_weight`` is the largest
     weight among the MATCHED keywords (0.0 if none) — the distinctiveness-anchor signal:
     in the IDF regime an item must clear :data:`IDF_ANCHOR_WEIGHT` on it to surface."""
-    lc = text.lower()
+    lc = _lowered(text)
     score = 0.0
     hits = 0
     top = 0.0
@@ -559,7 +559,7 @@ def _search_episodes(
         EpisodeMatch(
             episode=e,
             matched=tuple(
-                kw for kw in keywords if _keyword_found(kw, e.content.lower(), kw in words)),
+                kw for kw in keywords if _keyword_found(kw, _lowered(e.content), kw in words)),
             superseded_by=candidates[e.id].superseded_by,
         )
         for e in scored[:limit]

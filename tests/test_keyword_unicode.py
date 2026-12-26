@@ -111,3 +111,13 @@ def test_a_utf16_database_matches_a_non_ascii_keyword(tmp_path: Path, encoding):
         s.record("Москва office opened", "observation")
         assert _contents(s.recall(keyword="МОСКВА")) == ["Москва office opened"]
         assert s.keyword_candidates(["москва"], limit_per_keyword=5)[1] == {"москва": 1}
+
+
+def test_a_greek_keyword_cut_from_a_word_finds_it(store):
+    """Python lowers a word-final capital sigma to "ς", the same letter inside a
+    word to "σ" (codex, 12-26)."""
+    store.record("ΟΣΛΟ office opened", "observation")
+    for kw in ("ΟΣ", "οσ", "ος"):
+        assert store.recall(keyword=kw).total_matching == 1, kw
+        assert _contents(store.recall(keyword=kw, order="relevance")) == ["ΟΣΛΟ office opened"]
+    assert store.keyword_candidates(["ος"], limit_per_keyword=5)[1]["ος"] == 1

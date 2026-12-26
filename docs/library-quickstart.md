@@ -161,7 +161,7 @@ if not result.valid:
 
 
 def my_handler(entry):
-    print(f"[{entry['event']}] {entry['timestamp']}")
+    print(f"[{entry['event']}] {entry['ts']}")
 
 
 store = Store("./memory.db", on_audit_event=my_handler)

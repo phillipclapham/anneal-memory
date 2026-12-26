@@ -1,6 +1,6 @@
 # Google ADK Integration
 
-> The callback wiring was checked against `google-adk 1.30.0` in April 2026. The anneal-memory calls were updated for 4.0 and not re-run against ADK.
+> The Complete Example and the MemoryService were run against `google-adk` 2.17.1 (Python 3.14 and 3.10) in December 2026, with a scripted model standing in for Gemini; `ToolContext.search_memory` was not re-run.
 
 anneal-memory integrates with Google's Agent Development Kit through **agent callbacks** and a custom **MemoryService** implementation. ADK provides 6 lifecycle callbacks on the agent constructor plus a memory abstraction layer designed for exactly this kind of integration.
 
@@ -26,7 +26,9 @@ ADK provides callbacks at three levels — agent, model, and tool:
 ## Complete Example
 
 ```python
-from anneal_memory import Store, EpisodeType, prepare_wrap, validated_save_continuity
+import asyncio
+
+from anneal_memory import Store, EpisodeType
 from google.adk.agents import Agent
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.tools import ToolContext
@@ -53,14 +55,20 @@ def record_output(callback_context: CallbackContext):
     return None
 
 
-def record_tool_result(tool, args: dict, tool_context: ToolContext):
+def record_tool_result(tool, args: dict, tool_context: ToolContext, tool_response):
     """Record tool results as episodes."""
+    # ADK passes the result as tool_response, by keyword.
     store.record(
-        f"Tool '{tool.name}' returned with args: {str(args)[:300]}",
+        f"Tool '{tool.name}' returned: {str(tool_response)[:300]}",
         EpisodeType.OUTCOME,
         source=tool_context.agent_name,
     )
     return None  # Return None to keep original result
+
+
+def lookup(topic: str) -> dict:
+    """Stand-in tool: put your own tools here."""
+    return {"topic": topic, "notes": "..."}
 
 
 # Create agent with memory callbacks
@@ -73,18 +81,26 @@ agent = Agent(
         # there is a continuity, and ADK refuses a missing key without it.
         "Your memory context from prior sessions: {memory_context?}"
     ),
-    tools=[...],
+    tools=[lookup],
     before_agent_callback=load_memory,
     after_agent_callback=record_output,
     after_tool_callback=record_tool_result,
 )
 
-# Run
-runner = InMemoryRunner(agent=agent)
-async for event in runner.run_async(
-    user_id="user-1", session_id="session-1", new_message=types.Content(...)
-):
-    print(event)
+# Run. The runner needs the session to exist before run_async.
+async def main():
+    runner = InMemoryRunner(agent=agent)
+    await runner.session_service.create_session(
+        app_name=runner.app_name, user_id="user-1", session_id="session-1"
+    )
+    message = types.Content(role="user", parts=[types.Part(text="What do tides follow?")])
+    async for event in runner.run_async(
+        user_id="user-1", session_id="session-1", new_message=message
+    ):
+        print(event.author, event.content)
+
+
+asyncio.run(main())
 ```
 
 ## Custom MemoryService
@@ -92,6 +108,9 @@ async for event in runner.run_async(
 For deeper integration, implement ADK's `BaseMemoryService` — this is the designed extension point for long-term memory:
 
 ```python
+import hashlib
+from pathlib import Path
+
 from google.adk.memory import BaseMemoryService
 from google.adk.memory.base_memory_service import SearchMemoryResponse
 from google.adk.memory.memory_entry import MemoryEntry
@@ -99,25 +118,50 @@ from google.genai import types as genai_types
 from anneal_memory import Store, EpisodeType, prepare_wrap, validated_save_continuity
 
 
-class AnnealMemoryService(BaseMemoryService):
-    """ADK MemoryService backed by anneal-memory."""
+def content_text(content) -> str:
+    """The text parts of a genai Content, without its repr."""
+    if content is None or not content.parts:
+        return ""
+    return "\n".join(part.text for part in content.parts if part.text)
 
-    def __init__(self, db_path: str, project_name: str):
-        self.store = Store(db_path, project_name=project_name)
+
+class AnnealMemoryService(BaseMemoryService):
+    """ADK MemoryService backed by anneal-memory.
+
+    One Store per (app_name, user_id): ADK shares a memory service across
+    every app and user, and one Store would hand user B user A's sessions
+    in search and mix them in the wrap.
+    """
+
+    def __init__(self, db_dir: str):
+        self.db_dir = Path(db_dir)
+        self.db_dir.mkdir(parents=True, exist_ok=True)
+        self.stores = {}
+
+    def store_for(self, app_name: str, user_id: str) -> Store:
+        key = (app_name, user_id)
+        if key not in self.stores:
+            # Hashed so an id holding "/" or ".." cannot pick the path.
+            name = hashlib.sha256(f"{app_name}\0{user_id}".encode()).hexdigest()[:24]
+            self.stores[key] = Store(
+                str(self.db_dir / f"{name}.db"), project_name=f"{app_name}/{user_id}"
+            )
+        return self.stores[key]
 
     # ADK awaits both methods, so they are async def even though the Store
     # calls inside are not.
     async def add_session_to_memory(self, session) -> None:
         """Ingest a completed session into long-term memory."""
+        store = self.store_for(session.app_name, session.user_id)
         # Extract episodes from session events
         for event in session.events:
-            if hasattr(event, "content") and event.content:
-                content = str(event.content)[:500]
-                self.store.record(content, EpisodeType.OBSERVATION)
+            text = content_text(event.content)
+            if text:
+                store.record(text[:500], EpisodeType.OBSERVATION, source=event.author)
 
         # Trigger wrap
         while True:
-            wrap = prepare_wrap(self.store)
+            wrap = prepare_wrap(store)
             if wrap["status"] != "ready":
                 break
             step = wrap["step"]
@@ -126,7 +170,7 @@ class AnnealMemoryService(BaseMemoryService):
             # agent's session, and returns the reply text.
             reply = run_model_fresh(step["system"], step["user"])
             result = validated_save_continuity(
-                self.store, reply, wrap_token=wrap["wrap_token"],
+                store, reply, wrap_token=wrap["wrap_token"],
                 prepare_id=wrap["prepare_id"],  # prepare_id: 4.2 or later
             )
             if result["pending_count"] == 0:
@@ -143,7 +187,8 @@ class AnnealMemoryService(BaseMemoryService):
         is a ``google.genai.types.Content`` (not a plain string), so wrap
         the episode text in a ``Content(parts=[Part(text=...)])``.
         """
-        result = self.store.recall(keyword=query, limit=10)
+        store = self.store_for(app_name, user_id)
+        result = store.recall(keyword=query, limit=10)
         memories = [
             MemoryEntry(
                 content=genai_types.Content(
@@ -152,7 +197,7 @@ class AnnealMemoryService(BaseMemoryService):
                 ),
                 author=getattr(ep, "source", None) or "anneal-memory",
                 timestamp=ep.timestamp,
-                custom_metadata={"episode_type": str(ep.type)},
+                custom_metadata={"episode_type": ep.type.value},
             )
             for ep in result.episodes
         ]
@@ -175,7 +220,8 @@ async def research_tool(query: str, tool_context: ToolContext) -> dict:
         return {
             "from_memory": [
                 {
-                    "content": str(entry.content),
+                    # content is a genai Content: keep its text, not its repr.
+                    "content": "\n".join(p.text for p in entry.content.parts if p.text),
                     "author": entry.author,
                     "timestamp": entry.timestamp,
                 }

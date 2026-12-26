@@ -144,6 +144,25 @@ def test_repair_names_a_sealed_week_a_rewritten_manifest_does_not_cover(tmp_path
     assert (tmp_path / "m.audit.1999-W02.jsonl.gz").exists()
 
 
+def test_repair_names_a_restored_week_the_active_file_does_not_continue_from(tmp_path):
+    """The week starts at the sealed tip, as a crashed rotation's would, but the active
+    file continues from elsewhere, so no write adopts it (codex, 12-26)."""
+    db = tmp_path / "m.db"
+    trail = AuditTrail(db)
+    trail.log("ev", {"i": 0})
+    trail.log("ev", {"i": 1})
+    other = tmp_path / "other"
+    other.mkdir()
+    old = AuditTrail(other / "m.db")
+    old.log("ev", {"restored": True})
+    old._active_path.rename(tmp_path / "m.audit.1999-W01.jsonl")
+    assert AuditTrail.verify(db).valid is False
+    result = AuditTrail.repair_manifest(db)
+    assert result.repaired is False
+    assert "nothing to repair" not in (result.error or "")
+    assert "m.audit.1999-W01.jsonl" in (result.error or "")
+
+
 # -- F4: status's entry count is the trail's --
 
 def _store_across_a_rotation(db: Path) -> Store:

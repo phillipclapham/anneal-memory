@@ -2351,29 +2351,21 @@ class AuditTrail:
     def _next_write_adopts(
         cls, trail: "AuditTrail", manifest: dict[str, Any] | None
     ) -> bool:
-        """For :meth:`_repair_locked`: whether the oldest sealed week the manifest
-        does not list starts from the manifest's tip, the test the next write's
-        adoption applies (:meth:`_adopt_locked`). Such a week is a rotation that
-        crashed before its manifest save, and the next write fixes it, not repair."""
+        """For :meth:`_repair_locked`: whether the next write's adoption resolves
+        every sealed file the manifest does not list, leaving none on its name, with
+        every listed file present. That is a rotation that crashed before its
+        manifest save, and the next write fixes it, not repair."""
         if manifest is None:
             return False
-        stem = trail._db_path.stem
-        listed = {f["filename"] for f in manifest.get("files", [])}
+        audit_dir = trail._db_path.parent
         try:
-            orphans = sorted(
-                (p for p in trail._db_path.parent.iterdir()
-                 if _is_sealed_filename(p.name, stem) and p.name not in listed),
-                key=lambda p: _sealed_period(p.name, stem),
-            )
-            if not orphans:
+            names = sorted(p.name for p in audit_dir.iterdir())
+            if not all((audit_dir / f["filename"]).is_file() for f in manifest.get("files", [])):
                 return False
-            first_prev = _first_prev_hash(orphans[0])
+            chain, _, dups, left, unreadable = trail._adoption_plan(manifest, names)
         except OSError:
             return False
-        files = manifest.get("files", [])
-        tip = files[-1].get("last_hash") if files else (
-            manifest.get("chain_anchor") or GENESIS_HASH)
-        return first_prev is not None and first_prev == tip
+        return bool(chain or dups) and not left and not unreadable
 
     @classmethod
     def _rebuild_locked(
@@ -3921,119 +3913,13 @@ class AuditTrail:
             ):
                 _set_aside(audit_dir / name, "stale")
 
-        files = manifest["files"]
-        known_files = {f["filename"] for f in files}
-        listed_by_week = {_week_of(n, prefix): audit_dir / n for n in known_files}
-        tip = files[-1].get("last_hash", "") if files else (
-            manifest.get("chain_anchor") or GENESIS_HASH
-        )
-        last_week = _week_of(files[-1]["filename"], prefix) if files else ""
-
-        # Grouped by week and walked in sorted order, so manifest entries are
-        # chronological whatever mix of .gz and .jsonl orphans there is.
-        orphans_by_week: dict[str, list[Path]] = {}
-        for name in names:
-            # Adopt only names the manifest parser will accept back
-            # (round 7): a stray ``<stem>.audit.<x>.jsonl`` written into the
-            # manifest made the next read reject it whole.
-            if name not in known_files and _is_sealed_filename(name, stem):
-                orphans_by_week.setdefault(_week_of(name, prefix), []).append(
-                    audit_dir / name
-                )
-
-        chain: list[tuple[str, Path, _SealedScan, list[Path]]] = []
-        all_scans: dict[Path, _SealedScan] = {}
-        for week, paths in sorted(orphans_by_week.items()):
-            if week in listed_by_week:
-                listed = self._scan_sealed(listed_by_week[week])
-                for path in paths:
-                    copy = self._scan_sealed(path)
-                    if (
-                        listed.error is None
-                        and copy.error is None
-                        and copy.digest == listed.digest
-                    ):
-                        _set_aside(path, "dup")
-                    else:
-                        _log(logging.WARNING,
-                            "Leaving %s on its name: it is not a readable, "
-                            "byte-identical copy of the manifested %s "
-                            "(verify() reports it)",
-                            path.name, listed_by_week[week].name,
-                        )
-                continue
-
-            scans = {path: self._scan_sealed(path) for path in paths}
-            all_scans.update(scans)
-            readable = [path for path in paths if scans[path].error is None]
-            if not readable:
-                # Newer than the manifest's last week: with an empty active
-                # file the chain would continue from the manifest past it, so
-                # _seed_from_manifest refuses until audit-repair sets it aside
-                # (the operator, 2026-10-03, superseding round 10's seat ruling).
-                if week > last_week:
-                    self._unreadable_newer.extend(
-                        (path.name, str(scans[path].error)) for path in paths
-                    )
-                # ⛔ LEFT ON DISK, UNADOPTED, AND NOT RAISED HERE (complement,
-                # round 10). ``verify()`` reports it as unmanifested. Raising
-                # here made every ``log()`` fail with no way out (``chmod 000``,
-                # reproduced 3 of 3); the refusal above is narrower (no usable
-                # active file, a newer week) and ``audit-repair`` ends it.
-                for path in paths:
-                    _emit_warning(
-                        f"Not adopting unreadable orphaned audit file {path.name} "
-                        f"(left on disk; verify() reports it): {scans[path].error}"
-                    )
-                continue
-
-            keep = readable[0]
-            if len(readable) == 2:
-                gz = next(p for p in readable if p.name.endswith(".gz"))
-                plain = next(p for p in readable if not p.name.endswith(".gz"))
-                if scans[gz].digest == scans[plain].digest:
-                    keep = gz
-                else:
-                    keep = plain
-                    _log(logging.WARNING,
-                        "Audit copies %s and %s hold different bytes; adopting "
-                        "the uncompressed copy",
-                        plain.name, gz.name,
-                    )
-            scan = scans[keep]
-            if scan.first_prev_hash != tip:
-                _log(logging.WARNING,
-                    "Not adopting orphaned audit file %s: its first entry does "
-                    "not continue the sealed chain (verify() reports it)",
-                    keep.name,
-                )
-                continue
-            chain.append((week, keep, scan, paths))
-            tip = scan.last_hash
-
-        if chain and self._active_path.name in names:
-            try:
-                active_prev = _first_prev_hash(self._active_path)
-            except OSError:
-                active_prev = ""  # unreadable: no week can be shown to lead into it
-            # An active file with no valid entry (None) has nothing to contradict,
-            # and _initialize seeds it from the manifest tip anyway, so every week
-            # that chains is adopted and there is one chain. An unreadable one ("")
-            # cannot be inspected: no week can be shown to lead into it, so none is
-            # adopted (L1 re-pass of round 10b, MED; the docstring said "non-empty").
-            if active_prev is not None:
-                links = [
-                    i for i, (_, _, linked, _) in enumerate(chain)
-                    if linked.last_hash == active_prev
-                ]
-                kept = chain[: links[-1] + 1] if links else []
-                for _, path, _, _ in chain[len(kept):]:
-                    _log(logging.WARNING,
-                        "Not adopting orphaned audit file %s: the active file "
-                        "does not continue from it (verify() reports it)",
-                        path.name,
-                    )
-                chain = kept
+        chain, all_scans, dups, left, unreadable = self._adoption_plan(manifest, names)
+        for path in dups:
+            _set_aside(path, "dup")
+        for message, args in left:
+            _log(logging.WARNING, message, *args)
+        for message in unreadable:
+            _emit_warning(message)
 
         for week, keep, scan, paths in chain:
             for path in paths:
@@ -4079,6 +3965,142 @@ class AuditTrail:
                 ]
             self._save_manifest(manifest)
         return True
+
+    def _adoption_plan(
+        self, manifest: dict[str, Any], names: list[str]
+    ) -> tuple[
+        list[tuple[str, Path, _SealedScan, list[Path]]],
+        dict[Path, _SealedScan],
+        list[Path],
+        list[tuple[str, tuple[str, ...]]],
+        list[str],
+    ]:
+        """What :meth:`_adopt_locked` would do with the sealed files ``names``
+        holds beyond ``manifest``, touching nothing on disk, so ``audit-repair``
+        asks the same question the next write answers. Returns the weeks to adopt,
+        every orphan's scan, the identical copies to set aside, what is left on
+        its name (message and arguments), and the unreadable ones."""
+        stem = self._db_path.stem
+        audit_dir = self._db_path.parent
+        prefix = f"{stem}.audit."
+        dups: list[Path] = []
+        left: list[tuple[str, tuple[str, ...]]] = []
+        unreadable: list[str] = []
+        files = manifest["files"]
+        known_files = {f["filename"] for f in files}
+        listed_by_week = {_week_of(n, prefix): audit_dir / n for n in known_files}
+        tip = files[-1].get("last_hash", "") if files else (
+            manifest.get("chain_anchor") or GENESIS_HASH
+        )
+        last_week = _week_of(files[-1]["filename"], prefix) if files else ""
+
+        # Grouped by week and walked in sorted order, so manifest entries are
+        # chronological whatever mix of .gz and .jsonl orphans there is.
+        orphans_by_week: dict[str, list[Path]] = {}
+        for name in names:
+            # Adopt only names the manifest parser will accept back
+            # (round 7): a stray ``<stem>.audit.<x>.jsonl`` written into the
+            # manifest made the next read reject it whole.
+            if name not in known_files and _is_sealed_filename(name, stem):
+                orphans_by_week.setdefault(_week_of(name, prefix), []).append(
+                    audit_dir / name
+                )
+
+        chain: list[tuple[str, Path, _SealedScan, list[Path]]] = []
+        all_scans: dict[Path, _SealedScan] = {}
+        for week, paths in sorted(orphans_by_week.items()):
+            if week in listed_by_week:
+                listed = self._scan_sealed(listed_by_week[week])
+                for path in paths:
+                    copy = self._scan_sealed(path)
+                    if (
+                        listed.error is None
+                        and copy.error is None
+                        and copy.digest == listed.digest
+                    ):
+                        dups.append(path)
+                    else:
+                        left.append((
+                            "Leaving %s on its name: it is not a readable, "
+                            "byte-identical copy of the manifested %s "
+                            "(verify() reports it)",
+                            (path.name, listed_by_week[week].name),
+                        ))
+                continue
+
+            scans = {path: self._scan_sealed(path) for path in paths}
+            all_scans.update(scans)
+            readable = [path for path in paths if scans[path].error is None]
+            if not readable:
+                # Newer than the manifest's last week: with an empty active
+                # file the chain would continue from the manifest past it, so
+                # _seed_from_manifest refuses until audit-repair sets it aside
+                # (the operator, 2026-10-03, superseding round 10's seat ruling).
+                if week > last_week:
+                    self._unreadable_newer.extend(
+                        (path.name, str(scans[path].error)) for path in paths
+                    )
+                # ⛔ LEFT ON DISK, UNADOPTED, AND NOT RAISED HERE (complement,
+                # round 10). ``verify()`` reports it as unmanifested. Raising
+                # here made every ``log()`` fail with no way out (``chmod 000``,
+                # reproduced 3 of 3); the refusal above is narrower (no usable
+                # active file, a newer week) and ``audit-repair`` ends it.
+                for path in paths:
+                    unreadable.append(
+                        f"Not adopting unreadable orphaned audit file {path.name} "
+                        f"(left on disk; verify() reports it): {scans[path].error}"
+                    )
+                continue
+
+            keep = readable[0]
+            if len(readable) == 2:
+                gz = next(p for p in readable if p.name.endswith(".gz"))
+                plain = next(p for p in readable if not p.name.endswith(".gz"))
+                if scans[gz].digest == scans[plain].digest:
+                    keep = gz
+                else:
+                    keep = plain
+                    left.append((
+                        "Audit copies %s and %s hold different bytes; adopting "
+                        "the uncompressed copy",
+                        (plain.name, gz.name),
+                    ))
+            scan = scans[keep]
+            if scan.first_prev_hash != tip:
+                left.append((
+                    "Not adopting orphaned audit file %s: its first entry does "
+                    "not continue the sealed chain (verify() reports it)",
+                    (keep.name,),
+                ))
+                continue
+            chain.append((week, keep, scan, paths))
+            tip = scan.last_hash
+
+        if chain and self._active_path.name in names:
+            try:
+                active_prev = _first_prev_hash(self._active_path)
+            except OSError:
+                active_prev = ""  # unreadable: no week can be shown to lead into it
+            # An active file with no valid entry (None) has nothing to contradict,
+            # and _initialize seeds it from the manifest tip anyway, so every week
+            # that chains is adopted and there is one chain. An unreadable one ("")
+            # cannot be inspected: no week can be shown to lead into it, so none is
+            # adopted (L1 re-pass of round 10b, MED; the docstring said "non-empty").
+            if active_prev is not None:
+                links = [
+                    i for i, (_, _, linked, _) in enumerate(chain)
+                    if linked.last_hash == active_prev
+                ]
+                kept = chain[: links[-1] + 1] if links else []
+                for _, path, _, _ in chain[len(kept):]:
+                    left.append((
+                        "Not adopting orphaned audit file %s: the active file "
+                        "does not continue from it (verify() reports it)",
+                        (path.name,),
+                    ))
+                chain = kept
+
+        return chain, all_scans, dups, left, unreadable
 
     def _scan_sealed(self, path: Path) -> _SealedScan:
         """Read ``path`` once to the end: its entry metadata, and a digest of

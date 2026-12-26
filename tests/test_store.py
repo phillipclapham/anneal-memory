@@ -802,7 +802,7 @@ class TestRecord:
     def test_record_with_custom_timestamp(self, store):
         ts = "2026-03-30T12:00:00Z"
         ep = store.record("Past episode", EpisodeType.OBSERVATION, timestamp=ts)
-        assert ep.timestamp == ts
+        assert ep.timestamp == "2026-03-30T12:00:00.000000Z"  # the stored form (F24)
 
     def test_record_persists(self, store):
         ep = store.record("Persistent", EpisodeType.DECISION)

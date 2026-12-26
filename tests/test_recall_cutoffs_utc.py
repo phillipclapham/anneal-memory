@@ -1,0 +1,150 @@
+"""recall's since/until and record's timestamp are read as instants (F24): each is
+put in the stored form (UTC, microseconds, Z) so the string comparison SQL makes
+is the instant comparison. A date alone keeps its meaning (the start of that UTC
+day); a value that does not parse raises ValueError. Stored rows are not
+rewritten, and an export still re-imports without duplicates or new errors."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from anneal_memory import Store
+from anneal_memory import store as store_mod
+from anneal_memory.server import Server
+
+
+@pytest.fixture
+def store(tmp_path: Path):
+    with Store(tmp_path / "memory.db") as s:
+        s.record("before midnight", "observation", timestamp="2026-12-25T23:30:00.000000Z")
+        s.record("half past", "observation", timestamp="2026-12-26T00:30:00.000000Z")
+        s.record("on the hour", "observation", timestamp="2026-12-26T10:00:00.000000Z")
+        yield s
+
+
+def _got(result) -> list[str]:
+    return sorted(e.content for e in result.episodes)
+
+
+def test_an_until_with_an_offset_is_the_instant_it_names(store):
+    # 20:00 at -05:00 is 01:00 UTC: both earlier episodes are before it.
+    assert _got(store.recall(until="2026-12-25T20:00:00-05:00")) == [
+        "before midnight", "half past"]
+
+
+def test_a_since_with_an_offset_is_the_instant_it_names(store):
+    assert _got(store.recall(since="2026-12-26T01:00:00+01:00")) == ["half past", "on the hour"]
+    assert _got(store.recall(since="2026-12-25T20:00:00-05:00")) == ["on the hour"]
+
+
+def test_a_whole_second_z_since_takes_the_episode_at_that_second(store):
+    assert _got(store.recall(since="2026-12-26T10:00:00Z")) == ["on the hour"]
+    assert _got(store.recall(until="2026-12-26T10:00:00Z", since="2026-12-26T00:30Z")) == [
+        "half past", "on the hour"]
+
+
+def test_a_time_with_no_zone_is_utc_as_before(store):
+    assert _got(store.recall(since="2026-12-26T00:00:00")) == ["half past", "on the hour"]
+    assert _got(store.recall(until="2026-12-26 00:30:00")) == ["before midnight", "half past"]
+
+
+def test_a_date_alone_keeps_its_meaning(store):
+    assert _got(store.recall(since="2026-12-26")) == ["half past", "on the hour"]
+    assert _got(store.recall(until="2026-12-26")) == ["before midnight"]
+
+
+@pytest.mark.parametrize("bad", ["yesterday", "2026-13-45", "26/12/2026", "now", 5])
+def test_a_cutoff_that_does_not_parse_is_refused(store, bad):
+    with pytest.raises(ValueError, match="since"):
+        store.recall(since=bad)
+    with pytest.raises(ValueError, match="until"):
+        store.recall(until=bad)
+    with pytest.raises(ValueError, match="until"):
+        store.keyword_candidates(["half"], limit_per_keyword=5, until=bad)
+    with pytest.raises(ValueError, match="until"):
+        store.redirectable_ids(["x"], until=bad)
+
+
+def test_the_mcp_recall_tool_answers_a_bad_cutoff_with_an_error(store):
+    reply = Server(store)._handle_tools_call(
+        {"name": "recall", "arguments": {"until": "yesterday"}})
+    reply = reply.get("result", reply)
+    assert reply["isError"] and "until" in reply["content"][0]["text"]
+
+
+def test_keyword_candidates_take_the_instant(store):
+    _eps, freq, corpus = store.keyword_candidates(
+        ["half", "midnight"], limit_per_keyword=5, until="2026-12-25T20:00:00-05:00")
+    assert freq == {"half": 1, "midnight": 1} and corpus == 2
+
+
+def test_record_stores_an_offset_timestamp_in_utc(tmp_path: Path):
+    with Store(tmp_path / "memory.db") as s:
+        ep = s.record("x", "observation", timestamp="2026-12-25T20:00:00-05:00")
+        assert ep.timestamp == "2026-12-26T01:00:00.000000Z"
+        assert s.get(ep.id).timestamp == "2026-12-26T01:00:00.000000Z"
+        assert s.record("d", "observation", timestamp="2026-12-25").timestamp == \
+            "2026-12-25T00:00:00.000000Z"
+        assert s.record("n", "observation", timestamp="2026-12-25T10:00").timestamp == \
+            "2026-12-25T10:00:00.000000Z"
+        before = s.recall().total_matching
+        for bad in ("yesterday", "2026-12-25T25:00:00Z"):
+            with pytest.raises(ValueError, match="timestamp"):
+                s.record("y", "observation", timestamp=bad)
+        assert s.recall().total_matching == before
+
+
+def test_a_canonical_year_before_1000_keeps_four_digits():
+    assert store_mod._canonical_utc("0999-01-01T00:00:00Z") == "0999-01-01T00:00:00.000000Z"
+
+
+def _cli(*argv: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-m", "anneal_memory.cli", *argv],
+                          capture_output=True, text=True)
+
+
+def test_an_export_with_old_offset_and_unparseable_timestamps_reimports_cleanly(tmp_path: Path):
+    src = tmp_path / "src.db"
+    with Store(src) as s:
+        offset = s.record("offset row", "observation")
+        junk = s.record("junk row", "observation")
+        s.record("plain row", "observation", timestamp="2026-12-25T10:00:00.000000Z")
+    # Rows an earlier version stored as given.
+    conn = store_mod.connect(src)
+    conn.execute("UPDATE episodes SET timestamp = '2026-12-25T20:00:00-05:00' WHERE id = ?",
+                 (offset.id,))
+    conn.execute("UPDATE episodes SET timestamp = 'yesterday' WHERE id = ?", (junk.id,))
+    conn.commit()
+    conn.close()
+    export = tmp_path / "export.json"
+    done = _cli("--db", str(src), "export", "--format", "json", "-o", str(export))
+    assert done.returncode == 0, done.stderr
+    assert {e["timestamp"] for e in json.loads(export.read_text())["episodes"]} >= {
+        "2026-12-25T20:00:00-05:00", "yesterday"}
+
+    # Into its own store: everything exists already.
+    done = _cli("--db", str(src), "import", str(export))
+    assert done.returncode == 0 and "0 imported, 3 skipped (already exist)" in done.stdout, done.stdout + done.stderr
+
+    # Into a new store: imported, no errors; a second import skips all three.
+    dst = tmp_path / "dst.db"
+    Store(dst).close()
+    done = _cli("--db", str(dst), "import", str(export))
+    assert done.returncode == 0 and "3 imported, 0 skipped (already exist), 0 errors" in done.stdout, \
+        done.stdout + done.stderr
+    with Store(dst) as d:
+        assert d.get(offset.id).timestamp == "2026-12-26T01:00:00.000000Z"
+        assert d.get(junk.id).timestamp == "yesterday"
+        d.delete(offset.id)
+    done = _cli("--db", str(dst), "import", str(export))
+    assert "1 imported, 2 skipped (already exist), 0 errors" in done.stdout, done.stdout + done.stderr
+    done = _cli("--db", str(dst), "import", str(export))
+    assert "0 imported, 3 skipped (already exist), 0 errors" in done.stdout, done.stdout + done.stderr
+    with Store(dst) as d:
+        assert d.recall(limit=10).total_matching == 3
+        assert d.get(offset.id) is not None  # the delete's tombstone gave the id back

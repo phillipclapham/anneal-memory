@@ -221,7 +221,7 @@ def test_mcp_keyword_recall_names_the_replacement(tmp_path):
         for i in range(n):
             for tag, h, src in (("wrap", wrap_head, "wrap"), ("crowd", head, "agent")):
                 o = st.record(f"Seattle {tag} note {i}", "observation",
-                              timestamp=f"2026-04-{1 + i % 28:02d}T{i // 28:02d}:{i % 60:02d}:00Z")
+                              timestamp=f"2026-04-{1 + i % 28:02d}T{i // 28 % 24:02d}:{i % 60:02d}:00Z")
                 st._conn.execute(
                     "INSERT INTO supersessions (old_id, new_id, source) VALUES (?, ?, ?)",
                     (o.id, h.id, src))
@@ -322,6 +322,11 @@ def test_cli_state_unset(tmp_path, monkeypatch, capsys):
 def test_set_state_key_refuses_a_non_canonical_timestamp(tmp_path):   # codex L3 r1 HIGH 1
     with Store(str(tmp_path / "m.db")) as st:
         e = st.record("a fact", "observation", timestamp="2026-01-01T12:00:00+05:00")
+        assert e.timestamp == "2026-01-01T07:00:00.000000Z"  # record stores UTC now (F24)
+        # A row an earlier version stored as given is still refused.
+        st._conn.execute("UPDATE episodes SET timestamp = ? WHERE id = ?",
+                         ("2026-01-01T12:00:00+05:00", e.id))
+        st._conn.commit()
         with pytest.raises(SupersessionError, match="UTC form"):
             st.set_state_key(e.id, "k")
 

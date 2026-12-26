@@ -2931,7 +2931,54 @@ def _canonical_utc(ts: str) -> str | None:
     key = _instant_key(ts)
     if key[0] != 0:
         return None
-    return key[1].strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return _stored_form(key[1])
+
+
+def _stored_form(dt: datetime) -> str:
+    # %Y is not zero-padded on glibc: a year before 1000 would sort after 2026.
+    return f"{dt.year:04d}" + dt.strftime("-%m-%dT%H:%M:%S.%fZ")
+
+
+def _parsed_utc(ts: object) -> str | None:
+    """``ts`` in the store's own timestamp form, or None when it does not parse: the
+    ISO 8601 forms :func:`_instant_key` reads (finer than a microsecond is cut), or
+    failing that what ``datetime.fromisoformat`` reads on this Python, the forms the
+    CLI's ``--since`` passes through. A time with no zone is UTC."""
+    if not isinstance(ts, str):
+        return None
+    key = _instant_key(ts)
+    if key[0] == 0:
+        return _stored_form(key[1])
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return _stored_form(dt.astimezone(timezone.utc))
+    except (ValueError, OverflowError):
+        return None
+
+
+_DATE_ONLY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _recall_cutoff(value: object, name: str) -> object:
+    """A recall ``since``/``until`` in the stored form, so the string comparison
+    the SQL makes is the instant comparison (an offset compared as text was off by
+    the offset). A date alone is kept as given: as text it sorts before every
+    timestamp of its UTC day, the meaning it always had. None and "" (no cutoff)
+    pass. Anything else raises ValueError: as text, "yesterday" matched nothing."""
+    if value is None or value == "":
+        return value
+    if isinstance(value, str) and _DATE_ONLY.fullmatch(value):
+        if _parsed_utc(value) is not None:
+            return value
+    else:
+        form = _parsed_utc(value)
+        if form is not None:
+            return form
+    raise ValueError(
+        f"{name} {value!r} is not an ISO 8601 date or timestamp "
+        "(for example 2026-12-25 or 2026-12-25T20:00:00-05:00)")
 
 
 # Stop words for the supersession floor's overlap check.
@@ -3879,6 +3926,8 @@ class Store:
         # The id an import carries over, for the one ``record`` call it wraps
         # (``_import_record``); None everywhere else.
         self._import_id: str | None = None
+        # True inside ``_import_record``: ``record`` keeps a timestamp it cannot read.
+        self._importing = False
         try:
             with self._db_boundary("schema_init"):
                 self._conn = connect(self._path)
@@ -4557,6 +4606,17 @@ class Store:
             episode_type = EpisodeType(episode_type)
 
         ts = timestamp or _now_utc()
+        if timestamp and state_key is None:
+            # Stored in the form every SQL cutoff compares as text (a keyed record
+            # is checked more strictly below). An import keeps a timestamp an
+            # earlier version stored as given, so an export still imports.
+            canonical = _parsed_utc(timestamp)
+            if canonical is not None:
+                ts = canonical
+            elif not self._importing:
+                raise ValueError(
+                    f"record: timestamp {timestamp!r} is not an ISO 8601 timestamp. "
+                    "Nothing was written.")
         model = _model_label(model)
         if model is not None:
             if metadata is not None and not isinstance(metadata, dict):
@@ -7924,6 +7984,7 @@ class Store:
         """
         if order not in RECALL_ORDERS:
             raise ValueError(f"order must be one of {RECALL_ORDERS}, not {order!r}")
+        since, until = _recall_cutoff(since, "since"), _recall_cutoff(until, "until")
         if episode_type is not None and isinstance(episode_type, str):
             episode_type = EpisodeType(episode_type)
         wanted_tags = _tag_filter(tags)
@@ -8114,6 +8175,7 @@ class Store:
             episode_type = EpisodeType(episode_type)
         if limit_per_keyword < 0:
             raise ValueError("keyword_candidates: limit_per_keyword must be >= 0")
+        since, until = _recall_cutoff(since, "since"), _recall_cutoff(until, "until")
         kws = list(dict.fromkeys(keywords))
         with self._db_boundary("keyword_candidates"), self._read_snapshot():
             conditions, params, has_links = self._recall_conditions(
@@ -8207,6 +8269,7 @@ class Store:
         equal-timestamp ends the greater id is the head (the walk orders by
         ``timestamp, id`` and the last wins)."""
         want = list(ids)
+        until = _recall_cutoff(until, "until")
         with self._db_boundary("redirectable_ids"), self._read_snapshot():
             if not want or not self._has_supersessions_table():
                 return {}
@@ -12054,21 +12117,23 @@ class Store:
         id already exists, and without the carried id a re-import duplicates
         every episode (L1 1014+22, run). A missing or malformed id is minted
         as :meth:`record` would."""
-        if not (isinstance(episode_id, str) and _EPISODE_ID_SHAPE.fullmatch(episode_id)):
-            return self.record(**record_kwargs)
-        stone = self._conn.execute(
-            "SELECT timestamp, type, content_hash FROM tombstones WHERE id = ?",
-            (episode_id,)).fetchone()
-        if stone is not None and not self._tombstone_is_of(stone, record_kwargs):
-            # A tombstone of other content holds the id: reusing it would make
-            # the tombstone the existence proof of a different episode (L3 r1
-            # codex, run). Same episode (a re-import after a delete): kept.
-            return self.record(**record_kwargs)
-        self._import_id = episode_id
+        self._importing = True
         try:
+            if not (isinstance(episode_id, str) and _EPISODE_ID_SHAPE.fullmatch(episode_id)):
+                return self.record(**record_kwargs)
+            stone = self._conn.execute(
+                "SELECT timestamp, type, content_hash FROM tombstones WHERE id = ?",
+                (episode_id,)).fetchone()
+            if stone is not None and not self._tombstone_is_of(stone, record_kwargs):
+                # A tombstone of other content holds the id: reusing it would make
+                # the tombstone the existence proof of a different episode (L3 r1
+                # codex, run). Same episode (a re-import after a delete): kept.
+                return self.record(**record_kwargs)
+            self._import_id = episode_id
             return self.record(**record_kwargs)
         finally:
             self._import_id = None
+            self._importing = False
 
     def _tombstone_is_of(self, stone: sqlite3.Row, rec: dict[str, Any]) -> bool:
         """Whether a tombstone records the episode ``rec`` describes: same
@@ -12077,7 +12142,12 @@ class Store:
         etype = rec.get("episode_type")
         etype = etype.value if isinstance(etype, EpisodeType) else etype
         content = rec.get("content", "")
-        return (stone["timestamp"] == rec.get("timestamp") and stone["type"] == etype
+        # By instant: record stores a file's offset timestamp in UTC, so the
+        # tombstone of an imported episode holds a form the file does not.
+        when = rec.get("timestamp")
+        same_time = stone["timestamp"] == when or (
+            _parsed_utc(when) is not None and _parsed_utc(stone["timestamp"]) == _parsed_utc(when))
+        return (same_time and stone["type"] == etype
                 and stone["content_hash"] in (
                     self._content_hash(content),
                     hashlib.sha256(content.encode("utf-8")).hexdigest()))

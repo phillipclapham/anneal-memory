@@ -533,9 +533,8 @@ def _keep_token_file_access(fd: int, old: os.stat_result | None) -> None:
     mode is capped at owner rw + group r; run as root, the owner and group are
     the old file's too, and otherwise the group is when the editor belongs to
     it. Group read is given to the old file's group or to nobody: on another
-    group it would be a new reader. A lock file another user owns is left as it
-    is (only its owner or root may change it). No old file (the first token):
-    left 0600."""
+    group it would be a new reader. A file another user owns keeps its mode (only
+    its owner or root may change it). No old file (the first token): left 0600."""
     if old is None or not hasattr(os, "geteuid"):
         return
     root = os.geteuid() == 0
@@ -563,6 +562,26 @@ def _warn_if_access_changed(fd: int, old: os.stat_result | None) -> None:
               "and group, or make the edit as root.", file=sys.stderr)
 
 
+def _open_token_lock(path: Path) -> tuple[int, bool]:
+    """The lock file beside ``path``, and whether this call made it. One that may
+    only be read is opened to read: ``flock`` needs no write access, and an editor
+    sharing the token file's group must not be shut out by the lock's mode."""
+    lock = path.with_name(path.name + ".lock")
+    nofollow = 0
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        # Root hands this file to the token file's owner: through a symlink there
+        # it would hand over the link's target instead.
+        nofollow = getattr(os, "O_NOFOLLOW", 0)
+    try:
+        return os.open(lock, os.O_RDWR | os.O_CREAT | os.O_EXCL | nofollow, 0o600), True
+    except FileExistsError:
+        pass
+    try:
+        return os.open(lock, os.O_RDWR | os.O_CREAT | nofollow, 0o600), False
+    except PermissionError:
+        return os.open(lock, os.O_RDONLY | nofollow), False
+
+
 @contextlib.contextmanager
 def _token_file_locked(path: Path) -> Iterator[dict[str, str]]:
     """Load, let the caller mutate, and durably rewrite the token file, all under
@@ -573,20 +592,21 @@ def _token_file_locked(path: Path) -> Iterator[dict[str, str]]:
         import fcntl
     except ImportError:
         fcntl = None  # type: ignore[assignment]
-    flags = os.O_RDWR | os.O_CREAT
-    if hasattr(os, "geteuid") and os.geteuid() == 0:
-        # Root hands this file to the token file's owner: through a symlink there
-        # it would hand over the link's target instead.
-        flags |= getattr(os, "O_NOFOLLOW", 0)
-    lock_fd = os.open(path.with_name(path.name + ".lock"), flags, 0o600)
+    lock_fd, made_lock = _open_token_lock(path)
     try:
+        if fcntl is not None:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        # Read under the lock: an editor that waited here must not restore the
+        # access the file had before the one it waited for.
         try:
             old = os.stat(path)
         except FileNotFoundError:
             old = None
-        _keep_token_file_access(lock_fd, old)
-        if fcntl is not None:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        # A lock that was here keeps the permissions someone gave it, except one
+        # an earlier root edit left as root's, which its owner cannot open.
+        if made_lock or (old is not None and old.st_uid != 0
+                         and os.fstat(lock_fd).st_uid == 0 and os.geteuid() == 0):
+            _keep_token_file_access(lock_fd, old)
         tokens = load_tokens(path) if path.exists() else {}
         yield tokens
         body = "".join(f"{n}:{d}\n" for n, d in tokens.items())

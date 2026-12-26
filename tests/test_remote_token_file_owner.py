@@ -147,3 +147,42 @@ def test_run_as_root_a_symlinked_lock_file_is_not_followed(tmp_path: Path, monke
     with pytest.raises(OSError):
         remote.token_add(tokens, "second")
     assert chowned == []
+
+
+@posix
+def test_a_lock_file_already_there_keeps_its_own_permissions(tmp_path: Path):
+    """Two editors in one group share it at 0660; narrowing it shut the other out."""
+    tokens = tmp_path / "tokens"
+    remote.token_add(tokens, "first")
+    tokens.chmod(0o640)
+    lock = tmp_path / "tokens.lock"
+    lock.chmod(0o660)
+    remote.token_add(tokens, "second")
+    assert lock.stat().st_mode & 0o777 == 0o660
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="POSIX modes, not root")
+def test_a_lock_file_that_may_only_be_read_still_takes_an_edit(tmp_path: Path):
+    tokens = tmp_path / "tokens"
+    remote.token_add(tokens, "first")
+    (tmp_path / "tokens.lock").chmod(0o400)
+    remote.token_add(tokens, "second")
+    assert set(remote.load_tokens(tokens)) == {"first", "second"}
+
+
+@posix
+def test_the_access_kept_is_the_token_files_as_it_is_once_the_lock_is_held(
+        tmp_path: Path, monkeypatch):
+    """The editor we wait for makes the file group-readable before we hold the lock."""
+    fcntl = pytest.importorskip("fcntl")
+    tokens = tmp_path / "tokens"
+    real = fcntl.flock
+
+    def the_other_editor_finishes_first(fd, op):
+        real(fd, op)
+        tokens.write_text("")
+        tokens.chmod(0o640)
+
+    monkeypatch.setattr(fcntl, "flock", the_other_editor_finishes_first)
+    remote.token_add(tokens, "second")
+    assert tokens.stat().st_mode & 0o777 == 0o640

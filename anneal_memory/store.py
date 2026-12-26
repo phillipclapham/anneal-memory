@@ -4751,22 +4751,29 @@ class Store:
                     # episode keyed into an operator fact's slot replaced it.
                     # _insert_key_links runs it again and would skip the pair; here
                     # a refusal refuses the write instead.
-                    problem = next(
-                        (p for p in (self._supersession_problem(
-                            o, n, "", "", check_grounds=False, check_order=False,
-                            key_link=True) for o, n in plan) if p),
-                        None,
+                    problem, holder = next(
+                        ((p, o if n == ep_id else n) for p, o, n in (
+                            (self._supersession_problem(
+                                o, n, "", "", check_grounds=False, check_order=False,
+                                key_link=True), o, n) for o, n in plan) if p),
+                        (None, None),
                     )
                     if problem is None:
                         key_links = self._apply_state_key(ep_id, key, plan, source)
                     else:
+                        # Raising the holder to this episode's class is what lets
+                        # it be kept under a holder that replaces it.
+                        level = self.effective_trust_map([ep_id]).get(ep_id, DEFAULT_TRUST)
                         # No trailing period: the CLI appends ". Nothing was recorded."
                         problem += (
                             f". To unstick slot {key!r}: take that holder out with "
-                            "clear_state_key (CLI: anneal state --unset ID) or remove its "
-                            "link with unsupersede; if the holder is the lower-trust one, "
-                            "the operator can raise it with set_trust (CLI: anneal trust); "
-                            "or record this episode without state_key"
+                            + self._how_to(f"state --unset {holder}",
+                                           f"clear_state_key({holder!r})")
+                            + " or remove its link with unsupersede; if the holder is the "
+                            "lower-trust one, the operator can raise it with "
+                            + self._how_to(f"trust {holder} {level}",
+                                           f"set_trust({holder!r}, {level!r})")
+                            + "; or record this episode without state_key"
                         )
                 if problem is not None:
                     self._conn.execute("ROLLBACK TO record_state_key")

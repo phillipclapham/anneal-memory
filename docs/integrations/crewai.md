@@ -2,7 +2,7 @@
 
 anneal-memory integrates with CrewAI through the **event bus** — a `BaseEventListener` that listens for task and crew lifecycle events. This is the cleanest integration path: non-invasive, no monkey-patching, captures everything.
 
-> The event-listener wiring was checked against `crewai` 1.14.1 on Python 3.13 in April 2026 (`BaseEventListener` and `@crewai_event_bus.on(...)` handlers register on the sync bus; the five event classes import). The anneal-memory calls were updated for 4.0 and not re-run against CrewAI.
+> The examples were run against `crewai` 1.15.54 on Python 3.13 and 3.10 in December 2026, with a scripted OpenAI-compatible model (`crewai.LLM(model="openai/...", base_url=...)`). Sync event handlers run on CrewAI's own worker threads, not the thread that built the listener; `task_callback` and the `CrewBase` hooks ran on the kickoff thread.
 >
 > **Python compatibility:** CrewAI's `tiktoken` dependency has no prebuilt wheel for Python 3.14 as of this writing — use Python 3.10–3.13. If you need 3.14, you'll need a Rust toolchain for the source build.
 
@@ -45,13 +45,20 @@ class AnnealMemoryListener(BaseEventListener):
 
     def __init__(self, db_path: str, project_name: str):
         super().__init__()
-        self.store = Store(db_path, project_name=project_name)
+        # CrewAI runs sync handlers on its own worker threads, and a Store
+        # works only on the thread that opened it: open one per event.
+        self.db_path = db_path
+        self.project_name = project_name
+
+    def open_store(self):
+        return Store(self.db_path, project_name=self.project_name)
 
     def setup_listeners(self, crewai_event_bus):
         @crewai_event_bus.on(CrewKickoffStartedEvent)
         def on_crew_start(source, event):
             """Load continuity at crew kickoff."""
-            continuity = self.store.load_continuity()
+            with self.open_store() as store:
+                continuity = store.load_continuity()
             if continuity:
                 # Available for agents to reference via crew context
                 print(f"Memory loaded: {len(continuity)} chars")
@@ -60,7 +67,8 @@ class AnnealMemoryListener(BaseEventListener):
         def on_task_start(source, event):
             """Recall relevant episodes before each task."""
             if hasattr(event, "task_id"):
-                result = self.store.recall(limit=5)
+                with self.open_store() as store:
+                    result = store.recall(limit=5)
                 if result.episodes:
                     print(f"Recalled {len(result.episodes)} episodes for task")
 
@@ -72,11 +80,12 @@ class AnnealMemoryListener(BaseEventListener):
             # string of the agent that produced it). Use these — there is no
             # .result_summary or .worker_id on the event itself.
             if event.output and event.output.raw:
-                self.store.record(
-                    event.output.raw[:500],
-                    EpisodeType.OUTCOME,
-                    source=event.output.agent or "crew",
-                )
+                with self.open_store() as store:
+                    store.record(
+                        event.output.raw[:500],
+                        EpisodeType.OUTCOME,
+                        source=event.output.agent or "crew",
+                    )
 
         @crewai_event_bus.on(ToolUsageFinishedEvent)
         def on_tool_done(source, event):
@@ -87,26 +96,27 @@ class AnnealMemoryListener(BaseEventListener):
         @crewai_event_bus.on(CrewKickoffCompletedEvent)
         def on_crew_done(source, event):
             """Run wrap sequence when crew finishes."""
-            while True:
-                wrap = prepare_wrap(self.store)
-                if wrap["status"] != "ready":
-                    break
-                step = wrap["step"]
-                # `llm` is a model client you have configured (CrewAI's own
-                # `llm` from the crew config works). One call per step, with
-                # this prompt and nothing from the crew's run.
-                reply = llm.call(
-                    [
-                        {"role": "system", "content": step["system"]},
-                        {"role": "user", "content": step["user"]},
-                    ]
-                )
-                result = validated_save_continuity(
-                    self.store, reply, wrap_token=wrap["wrap_token"],
-                    prepare_id=wrap["prepare_id"],  # prepare_id: 4.2 or later
-                )
-                if result["pending_count"] == 0:
-                    break
+            with self.open_store() as store:
+                while True:
+                    wrap = prepare_wrap(store)
+                    if wrap["status"] != "ready":
+                        break
+                    step = wrap["step"]
+                    # `llm` is a model client you have configured (CrewAI's own
+                    # `llm` from the crew config works). One call per step, with
+                    # this prompt and nothing from the crew's run.
+                    reply = llm.call(
+                        [
+                            {"role": "system", "content": step["system"]},
+                            {"role": "user", "content": step["user"]},
+                        ]
+                    )
+                    result = validated_save_continuity(
+                        store, reply, wrap_token=wrap["wrap_token"],
+                        prepare_id=wrap["prepare_id"],  # prepare_id: 4.2 or later
+                    )
+                    if result["pending_count"] == 0:
+                        break
 
 
 # Instantiate listener (registers automatically)

@@ -2,7 +2,7 @@
 
 anneal-memory integrates with Pydantic AI through a custom **Capability** — a composable unit that bundles hooks, tools, and instructions. Pydantic AI has the richest hook system of any framework (21 hook points), and its dependency injection makes the Store naturally available everywhere.
 
-> The hook wiring was checked against `pydantic-ai` 1.81.0 on Python 3.13 in April 2026 (the imports, the five lifecycle hooks and their signatures, and the `ModelResponse.parts`, `TextPart.content`, `AgentRunResult.output` and `ToolDefinition.name` fields). The anneal-memory calls were updated for 4.0 and not re-run against Pydantic AI.
+> The Complete Example and the `run` middleware were run against `pydantic-ai-slim` 2.84.0 (Python 3.13) and 2.54.0 (Python 3.10) in December 2026, with a scripted `FunctionModel` calling the recall tool and writing the wrap; the `AbstractCapability` sketch was only constructed.
 
 ## Install
 
@@ -144,7 +144,11 @@ async def recall_memory(ctx: RunContext[Deps], query: str) -> str:
 
 
 # Dynamic instructions that incorporate memory
-def memory_instructions(ctx: RunContext[Deps]) -> str:
+#
+# ``async def``, like the hooks and the tool: pydantic-ai runs a plain
+# ``def`` instructions function (or tool) on a worker thread, and a Store
+# answers only on the thread that opened it.
+async def memory_instructions(ctx: RunContext[Deps]) -> str:
     continuity = ctx.deps.memory.load_continuity()
     base = "You are a helpful assistant with persistent memory across sessions."
     if continuity:
@@ -234,7 +238,7 @@ class AnnealMemoryCapability(AbstractCapability):
 
 ## Key Considerations
 
-- **Dependency injection:** The `deps` parameter on `agent.run()` is the natural home for the Store. It's available in every hook, tool, and instruction callback.
+- **Dependency injection:** The `deps` parameter on `agent.run()` is the natural home for the Store. It's available in every hook, tool, and instruction callback. Make those callbacks `async def` when they touch the Store: a plain `def` tool or instructions function runs on a worker thread, where the Store refuses to answer.
 - **21 hook points:** Pydantic AI's hook system is the richest available. You can intercept at run, node, model request, tool validation, and tool execution levels — each with before/after/wrap/error variants.
 - **No built-in memory:** Pydantic AI deliberately leaves memory to the user. anneal-memory fills this gap cleanly through the deps + hooks pattern.
 - **Message history:** Pass `message_history` to `agent.run()` for conversation continuity (short-term). anneal-memory handles the memory file and the episode log (long-term). They're complementary.

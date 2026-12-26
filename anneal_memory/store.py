@@ -3616,7 +3616,8 @@ class Store:
     Thread safety: The underlying SQLite connection uses the default
     ``check_same_thread=True``. All access must happen from the thread
     that created the Store instance. For async or multi-threaded MCP
-    servers, create a Store per thread or add external synchronization.
+    servers, create one Store per thread; a lock does not help, since the
+    connection refuses every thread but its own.
 
     Use as a context manager (``with Store(...) as s:``) to ensure the
     connection is closed properly.

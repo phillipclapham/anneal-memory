@@ -2,7 +2,7 @@
 
 anneal-memory integrates with CrewAI through the **event bus** — a `BaseEventListener` that listens for task and crew lifecycle events. This is the cleanest integration path: non-invasive, no monkey-patching, captures everything.
 
-> The examples were run against `crewai` 1.15.54 on Python 3.13 and 3.10 in December 2026, with a scripted OpenAI-compatible model (`crewai.LLM(model="openai/...", base_url=...)`). Sync event handlers run on CrewAI's own worker threads, not the thread that built the listener; `task_callback` and the `CrewBase` hooks ran on the kickoff thread.
+> The examples were run against `crewai` 1.15.54 on Python 3.13 and 3.10 in December 2026 (the Complete Example again on 3.14 and 3.10, with its memory reaching the task prompt and the wrap finished before exit), with a scripted OpenAI-compatible model (`crewai.LLM(model="openai/...", base_url=...)`). Sync event handlers run on CrewAI's own worker threads, not the thread that built the listener; `task_callback` and the `CrewBase` hooks ran on the kickoff thread.
 >
 > **Python compatibility:** CrewAI's `tiktoken` dependency has no prebuilt wheel for Python 3.14 as of this writing — use Python 3.10–3.13. If you need 3.14, you'll need a Rust toolchain for the source build.
 
@@ -30,7 +30,7 @@ CrewAI's event bus emits structured events at every lifecycle boundary:
 ```python
 from anneal_memory import Store, EpisodeType, prepare_wrap, validated_save_continuity
 from crewai import Agent, Crew, Task, Process
-from crewai.events import BaseEventListener
+from crewai.events import BaseEventListener, crewai_event_bus
 from crewai.events import (
     CrewKickoffStartedEvent,
     CrewKickoffCompletedEvent,
@@ -56,7 +56,12 @@ class AnnealMemoryListener(BaseEventListener):
     def setup_listeners(self, crewai_event_bus):
         @crewai_event_bus.on(CrewKickoffStartedEvent)
         def on_crew_start(source, event):
-            """Load continuity at crew kickoff."""
+            """Log the memory's size at kickoff.
+
+            Logging only: a handler's return value goes nowhere, so nothing
+            here reaches the crew. The memory reaches it through kickoff's
+            inputs (below).
+            """
             with self.open_store() as store:
                 continuity = store.load_continuity()
             if continuity:
@@ -65,7 +70,7 @@ class AnnealMemoryListener(BaseEventListener):
 
         @crewai_event_bus.on(TaskStartedEvent)
         def on_task_start(source, event):
-            """Recall relevant episodes before each task."""
+            """Log how many episodes a recall would find (logging only, as above)."""
             if hasattr(event, "task_id"):
                 with self.open_store() as store:
                     result = store.recall(limit=5)
@@ -130,7 +135,10 @@ researcher = Agent(
 )
 
 task = Task(
-    description="Research the latest trends in AI memory systems",
+    description=(
+        "Research the latest trends in AI memory systems.\n\n"
+        "Your memory from prior sessions:\n{memory_context}"
+    ),
     expected_output="A comprehensive summary of findings",
     agent=researcher,
 )
@@ -141,7 +149,16 @@ crew = Crew(
     process=Process.sequential,
 )
 
-result = crew.kickoff()
+# The memory reaches the agents as an input: kickoff fills {memory_context}
+# in the task description.
+with memory_listener.open_store() as store:
+    continuity = store.load_continuity()
+result = crew.kickoff(inputs={"memory_context": continuity or "(none yet)"})
+
+# CrewAI runs the kickoff-completed handler on a worker thread, and it is
+# often still wrapping when kickoff() returns: wait for it, or a script that
+# ends here cuts the wrap off and leaves it open.
+crewai_event_bus.flush(timeout=None)
 ```
 
 ## Alternative: Task and Step Callbacks
@@ -150,6 +167,7 @@ For simpler integrations, use CrewAI's built-in callback parameters:
 
 ```python
 from anneal_memory import Store, EpisodeType
+from crewai import Crew
 
 store = Store("./memory.db", project_name="my-crew")
 
@@ -176,6 +194,7 @@ crew = Crew(
 ## Using with CrewBase Decorators
 
 ```python
+from crewai import Crew
 from crewai.project import CrewBase, before_kickoff, after_kickoff, crew
 from anneal_memory import Store, EpisodeType, prepare_wrap, validated_save_continuity
 

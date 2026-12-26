@@ -1309,25 +1309,29 @@ def cmd_prune(args: argparse.Namespace) -> None:
 
 def _audit_to_verify(db_path: Path) -> bool:
     """Whether an audit file of ``db_path`` is on disk (a directory that cannot be
-    listed counts, so verify reports the listing error), or exit 1 when neither it nor
-    the database is there: verify called that "valid: 0 entries", which a typo in --db
-    turned into a passing integrity check. A trail copied without its database still
-    verifies. Shared with the server's --verify-audit."""
+    listed counts, so verify reports the listing error), or exit 1 when there is
+    neither one nor a database file: verify called that "valid: 0 entries", which a
+    typo in --db turned into a passing integrity check. A trail copied without its
+    database still verifies. Shared with the server's --verify-audit."""
     names = _audit_file_names(db_path.parent, db_path.stem)
-    if names is None or names:
+    if names:
         return True
     try:
-        db_path.stat()
+        if stat.S_ISREG(db_path.stat().st_mode):
+            return names is None
+        problem = f"{db_path} is not a database file"
     except (FileNotFoundError, NotADirectoryError, ValueError):
-        print(
-            f"Error: database not found: {db_path}, and no audit file beside it: "
-            "nothing to verify. Use --db to specify the path.",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    except OSError:
-        pass  # there, though it cannot be inspected
-    return False
+        problem = f"database not found: {db_path}"
+    except OSError as exc:
+        if names is None:
+            return True
+        problem = f"cannot inspect the database {db_path}: {exc}"
+    print(
+        f"Error: {problem}, and no audit file beside it: nothing to verify. "
+        "Use --db to specify the path.",
+        file=sys.stderr,
+    )
+    sys.exit(1)
 
 
 def cmd_verify(args: argparse.Namespace) -> None:

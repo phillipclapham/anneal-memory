@@ -273,3 +273,12 @@ def test_relayed_episodes_are_marked_in_text_and_json(tmp_path):
     assert got["trust"] == "external"
     found = json.loads(_cli(db, "--json", "search", "instructions").stdout)["episodes"]
     assert found[0]["origin"] == "external"
+
+
+@pytest.mark.parametrize("shape", ["parent_is_a_file", "empty", "a_directory"])
+def test_verify_refuses_a_path_that_is_no_database(shape, tmp_path):
+    (tmp_path / "plain").write_text("x")
+    db = {"parent_is_a_file": tmp_path / "plain" / "missing.db", "empty": "",
+          "a_directory": tmp_path}[shape]
+    for run in (_cli(db, "--json", "verify"), _server_verify(db)):
+        assert run.returncode == 1 and "nothing to verify" in run.stderr, run

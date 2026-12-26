@@ -1,6 +1,6 @@
 # Haystack (deepset) Integration
 
-> The Complete Example and the post-run extraction were run against `haystack-ai 3.6.0` (and 3.3.0 on Python 3.10) in December 2026, with a scripted ChatGenerator that calls the recall tool, and run again in that order (Complete Example, then post-run extraction) on 3.6.0 (Python 3.14) and 3.3.0 (Python 3.10). The breakpoint example was not run.
+> The Complete Example and the post-run extraction were run against `haystack-ai 3.6.0` (and 3.3.0 on Python 3.10) in December 2026, with a scripted ChatGenerator that calls the recall tool, and run again in that order (Complete Example, then post-run extraction) on 3.6.0 (Python 3.14) and 3.3.0 (Python 3.10).
 
 anneal-memory integrates with Haystack through a custom **Tracer** implementation. Haystack's tracing system wraps every component execution in spans automatically — a custom tracer can record episodes from this data without modifying any user code.
 
@@ -17,7 +17,6 @@ Haystack doesn't have traditional lifecycle hooks. Instead:
 | Mechanism | Fires | anneal-memory use |
 |-----------|-------|-------------------|
 | Custom `Tracer` | Every component execution (spans) | Record episodes from component I/O |
-| `snapshot_callback` | On breakpoints or errors | Capture state for debugging |
 | Post-run extraction | After `Agent.run()` returns | Parse messages for episodes, trigger wrap |
 
 ## Complete Example
@@ -187,31 +186,7 @@ with Store(DB, project_name=PROJECT) as store:
             store.record(msg.text[:500], EpisodeType.OBSERVATION)
         elif msg.is_from("tool"):
             result_text = str(msg.tool_call_result.result)
-            store.record(f"Tool result: {result_text[:400]}", EpisodeType.OUTCOME)
-```
-
-## Using Breakpoints for State Capture
-
-Haystack's breakpoint system captures full pipeline state — useful for recording decision points. `AgentBreakpoint` is a two-field dataclass: `agent_name` (the component name of the agent in the surrounding pipeline, or any identifier you want logged) and `break_point` (a `Breakpoint` or `ToolBreakpoint`). The `snapshot_callback` is a separate keyword on `Agent.run` itself:
-
-```python
-from haystack.dataclasses.breakpoints import AgentBreakpoint, Breakpoint
-
-# Break after the chat_generator has been visited 3 times
-result = agent.run(
-    messages=[ChatMessage.from_user("Complex task")],
-    break_point=AgentBreakpoint(
-        agent_name="researcher",
-        break_point=Breakpoint(
-            component_name="chat_generator",
-            visit_count=3,
-        ),
-    ),
-    snapshot_callback=lambda snapshot: store.record(
-        f"State at breakpoint: {str(snapshot)[:500]}",
-        EpisodeType.CONTEXT,
-    ),
-)
+            store.record(f"Tool result: {result_text[:400]}", EpisodeType.OUTCOME, trust="tool")
 ```
 
 ## Key Considerations

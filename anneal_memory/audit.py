@@ -1678,7 +1678,7 @@ class AuditTrail:
         sealed: int | None = None
         for _ in range(3):
             signature = _stat_signature(self._manifest_path)
-            sealed = self._sealed_entries(names, stem)
+            sealed = self._sealed_entries(audit_dir, stem)
             try:
                 with _open_regular(self._active_path) as f:
                     last_line = _last_valid_entry_in(f, 0)[0]
@@ -1700,19 +1700,29 @@ class AuditTrail:
             "retention_days": self._retention_days,
         }
 
-    def _sealed_entries(self, names: list[str], stem: str) -> int | None:
+    def _sealed_entries(self, audit_dir: Path, stem: str) -> int | None:
         """For :meth:`stats`: the entries of the sealed files the manifest lists (by
         its own per-file counts; a week retention removed is no longer listed), or
-        None when that cannot be known: an unreadable manifest, or none beside a
-        sealed file."""
+        None when that cannot be known: an unreadable manifest, a listed file that is
+        not on disk, or a sealed file on disk it does not list. The directory is
+        listed after the manifest is read."""
+        manifest: dict[str, Any] | None = None
         try:
             manifest = _parse_manifest_bytes(_read_regular_bytes(self._manifest_path), stem)
         except FileNotFoundError:
-            return None if any(_is_sealed_filename(n, stem) for n in names) else 0
+            pass
         except _CORRUPT_MANIFEST:
             return None
+        try:
+            names = {p.name for p in audit_dir.iterdir()}
+        except FileNotFoundError:
+            names = set()
+        files = manifest.get("files", []) if manifest else []
+        known = {f["filename"] for f in files}
+        if known - names or _unmanifested_sealed_names(names, stem, known, audit_dir):
+            return None
         total = 0
-        for f in manifest.get("files", []):
+        for f in files:
             entries = f.get("entries")
             if not isinstance(entries, int) or isinstance(entries, bool) or entries < 0:
                 return None

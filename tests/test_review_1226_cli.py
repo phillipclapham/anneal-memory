@@ -174,6 +174,23 @@ def _store_across_a_rotation(db: Path) -> Store:
     return store
 
 
+@pytest.mark.parametrize("damage", ["listed_file_deleted", "sealed_file_not_listed"])
+def test_status_does_not_count_a_history_that_is_not_all_there(damage, tmp_path):
+    """A count beside a missing or uncovered week reads as the whole trail (codex, 12-26)."""
+    db = tmp_path / "m.db"
+    _store_across_a_rotation(db).close()
+    (gz,) = tmp_path.glob("*.jsonl.gz")
+    if damage == "listed_file_deleted":
+        gz.unlink()
+    else:
+        mp = tmp_path / "m.audit.manifest.json"
+        manifest = json.loads(mp.read_text())
+        manifest["files"] = []
+        mp.write_text(json.dumps(manifest))
+    with Store(db) as store:
+        assert store.status().audit_entry_count is None
+
+
 def test_status_counts_every_week_of_the_trail(tmp_path):
     db = tmp_path / "m.db"
     store = _store_across_a_rotation(db)

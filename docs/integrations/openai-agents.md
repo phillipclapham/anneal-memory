@@ -237,7 +237,7 @@ result2 = await Runner.run(agent, "Follow up", context=ctx, run_config=config)
 ## Key Considerations
 
 - **RunHooks vs AgentHooks:** `RunHooks` observe the entire run (all agents). `AgentHooks` are per-agent — useful for agent-specific episode recording in multi-agent setups. Both can be used simultaneously.
-- **Context as dependency injection:** The `context` parameter on `Runner.run()` is available in every hook, tool, and dynamic instruction callback. Put the Store there.
+- **Context as dependency injection:** The `context` parameter on `Runner.run()` is available in every hook, tool, and dynamic instruction callback. Put the Store there, and write a tool that uses it as `async def`: the SDK runs a plain `def` `@function_tool` on a worker thread, a Store works only on the thread that opened it, and every call from the tool fails (the model sees "An error occurred while running the tool.").
 - **Dynamic instructions:** Use `Agent(instructions=callable)` instead of static strings — the callable takes two arguments, the `RunContextWrapper` and the `Agent`, and can read current continuity.
 - **Session management:** The SDK's built-in `SQLiteSession` handles conversation history (short-term). anneal-memory handles the memory file and the episode log (long-term). They're complementary.
 - **Tracing versus hooks:** The tracing approach is passive (recording only). The hooks approach is active (it can inject memory into agent state and run the wrap). Use hooks for full integration.

@@ -531,15 +531,36 @@ def _keep_token_file_access(fd: int, old: os.stat_result | None) -> None:
     whoever runs the command, and a server reading the token file as another
     user, or through its group, would lose it and answer 503 to everyone. The
     mode is capped at owner rw + group r; run as root, the owner and group are
-    the old file's too. A lock file another user owns is left as it is (only
-    its owner or root may change it). No old file (the first token): left 0600."""
+    the old file's too, and otherwise the group is when the editor belongs to
+    it. Group read is given to the old file's group or to nobody: on another
+    group it would be a new reader. A lock file another user owns is left as it
+    is (only its owner or root may change it). No old file (the first token):
+    left 0600."""
     if old is None or not hasattr(os, "geteuid"):
         return
     root = os.geteuid() == 0
     if root and hasattr(os, "fchown"):
         os.fchown(fd, old.st_uid, old.st_gid)
-    if hasattr(os, "fchmod") and (root or os.fstat(fd).st_uid == os.geteuid()):
-        os.fchmod(fd, (old.st_mode & 0o640) | 0o600)
+    elif hasattr(os, "fchown") and os.fstat(fd).st_gid != old.st_gid:
+        with contextlib.suppress(OSError):
+            os.fchown(fd, -1, old.st_gid)
+    st = os.fstat(fd)
+    if hasattr(os, "fchmod") and (root or st.st_uid == os.geteuid()):
+        keeps_group = root or st.st_gid == old.st_gid
+        os.fchmod(fd, (old.st_mode & (0o640 if keeps_group else 0o600)) | 0o600)
+
+
+def _warn_if_access_changed(fd: int, old: os.stat_result | None) -> None:
+    """Say so when the rewritten token file could not keep the owner, or the group
+    it was read through: the edit succeeded and the server may now be shut out."""
+    if old is None or not hasattr(os, "geteuid"):
+        return
+    st = os.fstat(fd)
+    if st.st_uid != old.st_uid or (old.st_mode & 0o040 and st.st_gid != old.st_gid):
+        print(f"warning: the token file now belongs to uid {st.st_uid}, gid {st.st_gid} "
+              f"(it was uid {old.st_uid}, gid {old.st_gid}); a server that runs as "
+              "another user may no longer be able to read it. Restore the old owner "
+              "and group, or make the edit as root.", file=sys.stderr)
 
 
 @contextlib.contextmanager
@@ -552,7 +573,12 @@ def _token_file_locked(path: Path) -> Iterator[dict[str, str]]:
         import fcntl
     except ImportError:
         fcntl = None  # type: ignore[assignment]
-    lock_fd = os.open(path.with_name(path.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    flags = os.O_RDWR | os.O_CREAT
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        # Root hands this file to the token file's owner: through a symlink there
+        # it would hand over the link's target instead.
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+    lock_fd = os.open(path.with_name(path.name + ".lock"), flags, 0o600)
     try:
         try:
             old = os.stat(path)
@@ -571,6 +597,7 @@ def _token_file_locked(path: Path) -> Iterator[dict[str, str]]:
                 f.write(body)
                 f.flush()
                 os.fsync(f.fileno())
+                _warn_if_access_changed(f.fileno(), old)
             os.replace(tmp, path)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)

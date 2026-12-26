@@ -88,3 +88,62 @@ def test_without_geteuid_fchown_or_fchmod_a_token_is_still_added(tmp_path: Path,
         monkeypatch.delattr(remote.os, name, raising=False)
     remote.token_add(tokens, "second")
     assert set(remote.load_tokens(tokens)) == {"first", "second"}
+
+
+def _old_with(path: Path, *, gid: int) -> os.stat_result:
+    fields = list(os.stat(path))
+    fields[5] = gid  # st_gid
+    return os.stat_result(fields)
+
+
+@posix
+def test_an_editor_in_the_token_files_group_keeps_that_group(tmp_path: Path, capsys):
+    tokens = tmp_path / "tokens"
+    remote.token_add(tokens, "first")
+    others = [g for g in os.getgroups() if g != tokens.stat().st_gid]
+    if not others:
+        pytest.skip("needs a second group")
+    os.chown(tokens, -1, others[0])
+    tokens.chmod(0o640)
+    remote.token_add(tokens, "second")
+    assert (tokens.stat().st_gid, tokens.stat().st_mode & 0o777) == (others[0], 0o640)
+    assert capsys.readouterr().err == ""
+
+
+@posix
+def test_a_group_the_editor_cannot_keep_gets_no_read_and_is_said(
+        tmp_path: Path, monkeypatch, capsys):
+    tokens = tmp_path / "tokens"
+    remote.token_add(tokens, "first")
+    tokens.chmod(0o640)
+    old = _old_with(tokens, gid=tokens.stat().st_gid + 1)
+    real_stat = os.stat
+    monkeypatch.setattr(remote.os, "stat",
+                        lambda p, *a, **k: old if Path(p) == tokens else real_stat(p, *a, **k))
+
+    def refused(fd, uid, gid):
+        raise PermissionError("not a member")
+
+    monkeypatch.setattr(remote.os, "fchown", refused)
+    remote.token_add(tokens, "second")
+    monkeypatch.undo()
+    # Group read on the editor's own group would be a new reader, not the server.
+    assert tokens.stat().st_mode & 0o777 == 0o600
+    assert "may no longer be able to read" in capsys.readouterr().err
+
+
+@posix
+def test_run_as_root_a_symlinked_lock_file_is_not_followed(tmp_path: Path, monkeypatch):
+    tokens = tmp_path / "tokens"
+    remote.token_add(tokens, "first")
+    victim = tmp_path / "victim"
+    victim.write_text("x")
+    (tmp_path / "tokens.lock").unlink()
+    (tmp_path / "tokens.lock").symlink_to(victim)
+    chowned = []
+    monkeypatch.setattr(remote.os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setattr(remote.os, "fchown", lambda fd, uid, gid: chowned.append(fd),
+                        raising=False)
+    with pytest.raises(OSError):
+        remote.token_add(tokens, "second")
+    assert chowned == []

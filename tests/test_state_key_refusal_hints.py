@@ -17,8 +17,16 @@ from anneal_memory import Store
 from anneal_memory.store import SupersessionError
 
 
+def _split(cmd: str, nt: bool = os.name == "nt") -> list[str]:
+    # As the printing platform's shell splits it (as tests/test_cancel_texts.py does):
+    # a Windows path prints with list2cmdline's bare backslashes, which a POSIX split eats.
+    if nt:
+        return [a.strip('"') for a in shlex.split(cmd, posix=False)]
+    return shlex.split(cmd)
+
+
 def _commands(message: str) -> list[list[str]]:
-    return [shlex.split(c)[1:] for c in re.findall(r"`(anneal-memory [^`]*)`", message)]
+    return [_split(c)[1:] for c in re.findall(r"`(anneal-memory [^`]*)`", message)]
 
 
 def _run(argv: list[str]) -> subprocess.CompletedProcess:

@@ -2,7 +2,7 @@
 
 anneal-memory integrates with LangGraph through **middleware** — the recommended extension mechanism in LangChain 1.0+. Middleware hooks fire at agent and model lifecycle boundaries, giving you full control over when to record, recall, and compress memory.
 
-> The middleware wiring was checked against `langchain` 1.2.15 and `langgraph` 1.1.6 in April 2026 (all four lifecycle hooks fire). The anneal-memory calls were updated for 4.0 and not re-run against them.
+> Both examples were run in December 2026 against `langchain` 1.7.1, `langgraph` 1.3.6 and `langchain-anthropic` 1.9.3, with `ChatAnthropic` talking to a scripted stand-in for the API: all four lifecycle hooks fire, and the second session's model call carries the memory file.
 
 ## Install
 
@@ -27,11 +27,21 @@ LangGraph's `AgentMiddleware` provides four lifecycle hooks:
 from anneal_memory import Store, EpisodeType, prepare_wrap, validated_save_continuity
 from langchain.agents.middleware import AgentMiddleware, AgentState
 from langchain.agents import create_agent
+from langchain_core.messages import SystemMessage
 from langgraph.runtime import Runtime
+from typing_extensions import NotRequired
+
+
+class MemoryState(AgentState):
+    # The graph keeps only declared keys: an undeclared one returned by a hook is dropped.
+    memory_context: NotRequired[str]
+    recalled_context: NotRequired[str]
 
 
 class AnnealMemoryMiddleware(AgentMiddleware):
     """Lifecycle middleware that gives LangGraph agents persistent memory."""
+
+    state_schema = MemoryState
 
     def __init__(self, db_path: str, project_name: str):
         self.store = Store(db_path, project_name=project_name)
@@ -59,12 +69,21 @@ class AnnealMemoryMiddleware(AgentMiddleware):
                 return {"recalled_context": context}
         return None
 
+    def wrap_model_call(self, request, handler):
+        """Put the memory in the system prompt: state alone never reaches the model."""
+        memory = [request.state[k] for k in ("memory_context", "recalled_context") if request.state.get(k)]
+        if memory:
+            prompt = "\n\n".join(([request.system_prompt] if request.system_prompt else []) + memory)
+            request = request.override(system_message=SystemMessage(content=prompt))
+        return handler(request)
+
     def after_model(self, state: AgentState, runtime: Runtime) -> dict | None:
         """Record the agent's response as an episode."""
         messages = state.get("messages", [])
         if messages:
             last = messages[-1]
-            content = last.content if hasattr(last, "content") else str(last)
+            # .text, not .content: a tool-calling reply's content is a list of blocks
+            content = last.text if hasattr(last, "text") else str(last)
             if content and content.strip():
                 # Determine episode type from content
                 self.store.record(content[:500], EpisodeType.OBSERVATION)
@@ -113,7 +132,8 @@ from anneal_memory import Store, EpisodeType
 
 class AnnealMemoryCallback(BaseCallbackHandler):
     def __init__(self, db_path: str, project_name: str):
-        self.store = Store(db_path, project_name=project_name)
+        self.db_path = db_path
+        self.project_name = project_name
 
     def on_chain_start(self, serialized, inputs, *, run_id, **kwargs):
         """Load memory context when graph starts."""
@@ -121,7 +141,10 @@ class AnnealMemoryCallback(BaseCallbackHandler):
 
     def on_tool_end(self, output, *, run_id, **kwargs):
         """Record tool results as episodes."""
-        self.store.record(str(output)[:500], EpisodeType.OUTCOME)
+        # Fires on the tool's worker thread, and a Store works only on the
+        # thread that opened it: open one here.
+        with Store(self.db_path, project_name=self.project_name) as store:
+            store.record(str(output)[:500], EpisodeType.OUTCOME)
 
     def on_chain_end(self, outputs, *, run_id, parent_run_id, **kwargs):
         """Record graph node outputs."""
@@ -137,7 +160,7 @@ graph.invoke(input, config={"callbacks": [AnnealMemoryCallback("./memory.db", "m
 ## Key Considerations
 
 - **Middleware vs Callbacks:** Middleware can mutate state and control execution flow. Callbacks are read-only observers. Use middleware for full integration, callbacks for logging-only.
-- **Store thread safety:** Each `Store` instance is safe for single-threaded use. For concurrent LangGraph nodes, create one Store per thread or use locks.
+- **Threads:** a `Store` works only on the thread that opened it; from any other thread every call is refused, and a lock does not change that. With `agent.invoke`, the middleware hooks run on the calling thread, so one Store opened in `__init__` serves them. Tools, and callbacks such as `on_tool_end`, run on a worker thread: open a Store inside them, as the callback above does.
 - **Wrap timing:** The `after_agent` hook fires once per `create_agent` invocation — this is the natural session boundary for wraps.
 - **The wrap is a separate model call.** Don't run the wrap prompt inside the agent's conversation. It is built to run with nothing but the memory file and one day's log, so give it its own call, as above. The model can be the same one the agent uses.
 - **Baton.** On a store made by `anneal-memory init`, pass `session_id=` to both calls (see the [library quickstart](../library-quickstart.md#the-baton)).

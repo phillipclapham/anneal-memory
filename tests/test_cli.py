@@ -494,7 +494,8 @@ def test_a_partial_json_import_whose_report_is_lost_fails(sink, tmp_path):
         {"id": "abcdef12", "content": "good", "type": "observation"},
         {"id": "abcdef13", "content": "no type"}]}))
     run = _run_with_dead_stdout(sink, db, "import", str(export), "--json")
-    assert run.returncode != 0
+    assert run.returncode == 3, run.stderr
+    assert "abcdef13" in run.stderr
 
 
 @pytest.mark.parametrize("sink", ["pipe", "full"])

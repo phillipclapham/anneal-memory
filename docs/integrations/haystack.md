@@ -68,8 +68,10 @@ class AnnealMemoryTracer:
                 # works on the thread that opened it: open one per record.
                 with Store(DB, project_name=PROJECT) as s:
                     # A tool's output is relayed content, not the agent's own claim.
-                    s.record(content, episode_type,
-                             trust="tool" if "tool" in operation_name.lower() else "agent")
+                    # A component span (ToolInvoker) names its class in a tag.
+                    component = (tags or {}).get("haystack.component.type", "")
+                    is_tool = "tool" in f"{operation_name} {component}".lower()
+                    s.record(content, episode_type, trust="tool" if is_tool else "agent")
 
     def current_span(self):
         return self._current_span

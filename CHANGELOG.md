@@ -4,12 +4,14 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+- `recall`, `keyword_candidates`, the replacement recall serves for a superseded episode, the replaced matches it lists (heads and their old episodes), the word-by-word fallback of the MCP `recall` and of `search` asked newest first, a tie in a word-ranked score, and the episodes a wrap is shown ordered episodes by their text, so on a store a release before 4.3.0 wrote, an episode stored with an offset, with whole seconds or with a date alone could sort out of place, and a `limit` could leave out the newest (anneal-memory#69). They order by the time each names now, to the microsecond; in a newest-first `recall` equal times page in one fixed order, the later written first, and a wrap lists them in the order written. A date alone is the start of its UTC day, so `since` at that midnight keeps it, and `until` a date alone leaves it out as it leaves out a midnight episode. No row is rewritten and the store format is unchanged; with no such rows, recall reads the same index as before.
+
 ## [4.3.1] - 2026-12-27
 
 ### Fixed
 - `prune` and retention could delete an episode before its time. An episode that a release before 4.3.0 stored with a UTC offset was compared as text, so one written as `-05:00` went up to five hours early and one written as `+09:00` stayed up to nine hours late. They compare times now, as `since`/`until` do, and so does `prune --dry-run`.
 - `audit --since` with an offset compared it as text: an hour ago written as `+09:00` showed no entries. An offset such as "-05:60" on any `--since` or `--until` is a one-line error, not a traceback.
-- `recall`, `keyword_candidates`, the replacement recall serves for a superseded episode, the replaced matches it lists (heads and their old episodes), the word-by-word fallback of the MCP `recall` and of `search` asked newest first, a tie in a word-ranked score, and the episodes a wrap is shown ordered episodes by their text, so on a store a release before 4.3.0 wrote, an episode stored with an offset, with whole seconds or with a date alone could sort out of place, and a `limit` could leave out the newest (anneal-memory#69). They order by the time each names now, to the microsecond; in a newest-first `recall` equal times page in one fixed order, the later written first, and a wrap lists them in the order written. A date alone is the start of its UTC day, so `since` at that midnight keeps it, and `until` a date alone leaves it out as it leaves out a midnight episode. No row is rewritten and the store format is unchanged; with no such rows, recall reads the same index as before.
 - A remote server's `recall` compared `since`/`until` with captures waiting to sync as text, so a cutoff with an offset could leave one out.
 - `import --json` with some episodes refused and a stdout that cannot be written exits 3, as it does with its output intact. It exited 1 or 120.
 - Docs: the Haystack tracer and the DSPy, OpenAI Agents, pydantic-ai and smolagents guides recorded tool output as the agent's own words, so recall did not mark it. They record it with trust `tool`.

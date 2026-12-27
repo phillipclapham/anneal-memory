@@ -25,7 +25,7 @@ from math import log
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from .store import Store, _keyword_found, _lowered
+from .store import Store, _instant_sort_key, _keyword_found, _lowered
 from .types import Episode, EpisodeType, ScoredEpisode
 
 RetrievalMode = Literal["prompt", "query"]
@@ -424,7 +424,7 @@ def _score_candidate_episodes(
         )
     # Best score first; recency then id break ties (a total order → deterministic
     # selection under the caller's cap).
-    scored.sort(key=lambda e: (e.score, e.timestamp, e.id), reverse=True)
+    scored.sort(key=lambda e: (e.score, _instant_sort_key(e.timestamp), e.id), reverse=True)
     return scored
 
 

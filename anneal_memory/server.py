@@ -55,6 +55,7 @@ from .retrieval import EpisodeMatch, extract_keywords, search_episodes_counted
 from .store import (
     RECALL_ORDERS,
     _RANK_LEAD_CHARS,
+    _instant_sort_key,
     _model_label,
     _tag_filter,
     StorePathError,
@@ -1074,7 +1075,8 @@ class Server:
             return None
         newest = _recall_order(args) == "newest"
         if newest:
-            matches = sorted(matches, key=lambda m: (m.episode.timestamp, m.episode.id),
+            matches = sorted(matches, key=lambda m: (_instant_sort_key(m.episode.timestamp),
+                                                      m.episode.id),
                              reverse=True)
         shown = matches[:cap]
         if "limit" not in args:

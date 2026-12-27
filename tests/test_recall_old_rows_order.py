@@ -116,31 +116,41 @@ def test_redirectable_ids_head_is_the_newest_by_instant(tmp_path: Path):
 
 
 def test_odd_rows_mixed_with_many_stored_ones(tmp_path: Path):
-    """Random old forms among stored rows: every page equals a sort by instant."""
+    """Random old forms among stored rows: every page equals a sort by instant. The
+    check knows each row's instant to the nanosecond from how it was made, not from
+    the store's own parser (which keeps six digits)."""
     rng = random.Random(69)
     base = datetime(2026, 3, 1, tzinfo=timezone.utc)
-    rows = {}
+    rows, true = {}, {}
+    ns_of = lambda dt: int(dt.timestamp()) * 10**9  # noqa: E731 (whole seconds here)
     for i in range(300):
         at = base + timedelta(minutes=rng.randrange(0, 60 * 24 * 10), seconds=rng.randrange(60))
-        kind = rng.random()
-        if kind < 0.7:
+        kind, ns = rng.random(), ns_of(at)
+        if kind < 0.65:
             ts = store_mod._stored_form(at)
-        elif kind < 0.8:
+        elif kind < 0.75:
             ts = at.strftime("%Y-%m-%dT%H:%M:%SZ")
-        elif kind < 0.9:
+        elif kind < 0.85:
             ts = at.astimezone(timezone(timedelta(hours=rng.choice([-11, -5, 5, 13])))).isoformat()
-        elif kind < 0.95:
+        elif kind < 0.9:
             ts = at.strftime("%Y-%m-%d")
-        else:
+            ns = ns_of(at.replace(hour=0, minute=0, second=0))
+        elif kind < 0.95:
             ts = at.astimezone(timezone(timedelta(hours=-3))).strftime("%G-W%V-%uT%H:%M%z")
-        rows[f"row {i}"] = ts
+            ns = ns_of(at.replace(second=0))
+        else:  # an import keeps digits past the microsecond: two in one microsecond
+            fracs = [123456100, 123456900]
+            rng.shuffle(fracs)
+            for twin, frac in zip(("", " twin"), fracs):
+                rows[f"row {i}{twin}"] = at.strftime("%Y-%m-%dT%H:%M:%S") + f".{frac:09d}Z"
+                true[f"row {i}{twin}"] = ns + frac
+            continue
+        rows[f"row {i}"], true[f"row {i}"] = ts, ns
     with Store(tmp_path / "m.db") as s:
         _plant(s, rows)
-        want = sorted(rows, key=lambda c: store_mod._stored_instant(rows[c]), reverse=True)
         whole = _order(s.recall(limit=1000))
-        assert [store_mod._stored_instant(rows[c]) for c in whole] == [
-            store_mod._stored_instant(rows[c]) for c in want]
-        for limit, offset in ((1, 0), (10, 0), (10, 37), (25, 250), (7, 296)):
+        assert [true[c] for c in whole] == sorted(true.values(), reverse=True)
+        for limit, offset in ((1, 0), (10, 0), (10, 37), (25, 250), (7, len(rows) - 4)):
             got = _order(s.recall(limit=limit, offset=offset))
             assert got == whole[offset:offset + limit], (limit, offset)
 
@@ -158,7 +168,7 @@ def test_an_unfiltered_recall_walks_the_timestamp_index(store):
             return getattr(real, name)
 
         def execute(self, sql, params=()):
-            if sql.lstrip().upper().startswith(("SELECT *", "SELECT TIMESTAMP")):
+            if sql.lstrip().upper().startswith(("SELECT *", "SELECT TIMESTAMP", "SELECT ROWID")):
                 plans.append(" | ".join(r[3] for r in real.execute(
                     "EXPLAIN QUERY PLAN " + sql, params)))
             return real.execute(sql, params)
@@ -211,3 +221,166 @@ def test_the_floor_never_passes_its_instant():
         assert store_mod._odd_floor(t) <= t
         later = store_mod._stored_form(at + timedelta(seconds=rng.randrange(86400 * 30)))
         assert store_mod._odd_floor(t) <= store_mod._odd_floor(later)
+
+
+# Round 2 (codex on 8c52ae9).
+
+TIES = {
+    "stored 01:00": "2026-01-02T01:00:00.000000Z",
+    "whole 00:00": "2026-01-02T00:00:00Z",
+    "date 01-02": "2026-01-02",
+    "stored 00:00": "2026-01-02T00:00:00.000000Z",
+    "west 00:00 (19:00-05)": "2026-01-01T19:00:00-05:00",
+    "stored 23:00": "2026-01-01T23:00:00.000000Z",
+    "stored 22:00 a": "2026-01-01T22:00:00.000000Z",
+    "stored 22:00 b": "2026-01-01T22:00:00.000000Z",
+}
+
+
+def test_pages_with_equal_instants_agree_with_the_whole_list(tmp_path: Path):
+    """Item 1: rows naming one instant page in one fixed order, whether the odd rows
+    come by the index (a floor) or by a scan (past the last stored row)."""
+    with Store(tmp_path / "m.db") as s:
+        _plant(s, TIES)
+        whole = _order(s.recall(limit=-1))
+        assert sorted(whole) == sorted(TIES)
+        for limit in (1, 2, 3):
+            pages: list[str] = []
+            for offset in range(0, len(TIES), limit):
+                pages += _order(s.recall(limit=limit, offset=offset))
+            assert pages == whole, limit
+    with Store(tmp_path / "three.db") as s:  # the codex case
+        _plant(s, {"whole": "2026-01-02T00:00:00Z", "date": "2026-01-02",
+                   "stored": "2026-01-01T23:00:00.000000Z"})
+        pages = [_order(s.recall(limit=1, offset=o))[0] for o in range(3)]
+        assert sorted(pages) == ["date", "stored", "whole"]
+
+
+def test_equal_stored_rows_keep_the_order_the_index_gave():
+    """Item 1: among rows in the stored form with one text, the later written comes
+    first, as the base's index walk gave."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as d, Store(Path(d) / "m.db") as s:
+        _plant(s, {"first": "2026-01-02T00:00:00.000000Z",
+                   "second": "2026-01-02T00:00:00.000000Z",
+                   "odd": "2026-01-01"})
+        assert _order(s.recall()) == ["second", "first", "odd"]
+        assert [_order(s.recall(limit=1, offset=o))[0] for o in range(3)] == [
+            "second", "first", "odd"]
+
+
+def _import(s: Store, content: str, ts: str, supersedes: list[str] | None = None) -> str:
+    return s._import_record(None, content=content, episode_type="observation",
+                            timestamp=ts, supersedes=supersedes).id
+
+
+@pytest.mark.parametrize("swap", [False, True])
+def test_digits_past_the_microsecond_still_order(tmp_path: Path, swap: bool):
+    """Item 2: an import keeps "…123456100Z" and "…123456900Z" as given; the second is
+    the newer, as recall and the replacement head see it, in either id order."""
+    newer, older = "2026-01-02T03:00:00.123456900Z", "2026-01-02T03:00:00.123456100Z"
+    if swap:
+        newer, older = older, newer
+    with Store(tmp_path / "m.db") as s:
+        old = _import(s, "the plan for the garden shed roof", "2026-01-01T00:00:00.000000Z")
+        a = _import(s, "the plan for the garden shed roof, fork a", newer, [old])
+        b = _import(s, "the plan for the garden shed roof, fork b", older, [old])
+        top = ("the plan for the garden shed roof, fork b" if swap
+               else "the plan for the garden shed roof, fork a")
+        assert _order(s.recall(limit=1)) == [top]
+        assert _order(s.recall(limit=1, offset=0, include_superseded=True)) == [top]
+        head = s.redirectable_ids([old])[old].id
+        assert head == (b if swap else a)
+
+
+def test_a_page_with_no_floor_does_not_load_every_odd_row(tmp_path: Path):
+    """Item 3: with too few stored rows for a floor, the odd rows are picked by id and
+    timestamp; only the page's rows are read whole."""
+    import tracemalloc
+    body = "x" * 4096
+    with Store(tmp_path / "m.db") as s:
+        s._conn.executemany(
+            "INSERT INTO episodes (id, timestamp, type, content, source) VALUES (?,?,?,?,?)",
+            [(f"m{i:06d}", f"2026-01-{1 + i % 28:02d}T00:00:{i % 60:02d}Z", "observation",
+              body, "agent") for i in range(2048)])
+        s._conn.commit()
+        s.recall(limit=1)
+        tracemalloc.start()
+        try:
+            got = s.recall(limit=1)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert len(got.episodes) == 1
+        assert peak < 1_000_000, peak
+
+
+def test_replaced_matches_rank_heads_and_olds_by_instant(tmp_path: Path):
+    """Item 4: five heads at 00:00 to 04:00 UTC and one at 00:00-05:00 (05:00 UTC,
+    the newest): max_heads=5 keeps the newest; a head's olds are newest first."""
+    with Store(tmp_path / "m.db") as s:
+        heads = {f"head {h}": f"2026-01-02T0{h}:00:00.000000Z" for h in range(5)}
+        heads["head west"] = "2026-01-02T00:00:00-05:00"
+        olds = {f"tea for {h}": "2026-01-01T00:00:00.000000Z" for h in heads}
+        olds["tea for head west (2)"] = "2025-12-31T23:30:00-05:00"   # 04:30Z, newest
+        olds["tea for head west (3)"] = "2026-01-01T03:00:00.000000Z"
+        ids = _plant(s, {**heads, **olds})
+        s._conn.executemany(
+            "INSERT INTO supersessions (old_id, new_id) VALUES (?, ?)",
+            [(ids[o], ids[o[len("tea for "):].split(" (")[0]]) for o in olds])
+        s._conn.commit()
+        got = s.replaced_matches("tea", max_heads=5, max_olds=1)
+        assert ids["head west"] in got.heads, sorted(e.content for e in got.heads.values())
+        assert "head 0" not in [e.content for e in got.heads.values()]
+        west = [e.content for e in got.episodes if e.superseded_by == ids["head west"]]
+        assert west == ["tea for head west (2)"]
+
+
+def test_the_word_fallback_lists_newest_by_instant(tmp_path: Path):
+    """Item 4: the MCP recall's word-by-word fallback, asked newest first."""
+    from anneal_memory.server import Server
+    with Store(tmp_path / "m.db") as s:
+        _plant(s, {"tea at three": "2026-01-02T03:00:00.000000Z",
+                   "tea at five": "2026-01-02T00:00:00-05:00"})
+        text = Server(s)._tool_recall({"keyword": "tea cakes", "order": "newest"})[
+            "content"][0]["text"]
+        assert text.index("tea at five") < text.index("tea at three"), text
+
+
+def test_a_huge_limit_with_an_offset_and_odd_rows(store):
+    """Item 5: limit=sys.maxsize with an offset is clamped to the total."""
+    import sys
+    assert _order(store.recall(limit=sys.maxsize, offset=1)) == NEWEST_FIRST[1:]
+    assert _order(store.recall(limit=sys.maxsize, offset=sys.maxsize)) == []
+
+
+def test_episodes_since_wrap_reads_by_instant(store):
+    """Item 4, the other callers: the wrap window lists oldest instant first."""
+    assert [e.content for e in store.episodes_since_wrap()] == NEWEST_FIRST[::-1]
+
+
+def test_the_cli_word_search_lists_newest_by_instant(tmp_path: Path, capsys):
+    """Item 4, the other callers: `search --order newest` falling back to words."""
+    from anneal_memory import cli
+    with Store(tmp_path / "m.db") as s:
+        _plant(s, {"tea at three": "2026-01-02T03:00:00.000000Z",
+                   "tea at five": "2026-01-02T00:00:00-05:00"})
+    args = cli.build_parser().parse_args(
+        ["--db", str(tmp_path / "m.db"), "search", "tea cakes", "--order", "newest"])
+    capsys.readouterr()
+    cli.cmd_search(args)
+    out = capsys.readouterr().out
+    assert out.index("tea at five") < out.index("tea at three"), out
+
+
+def test_equal_scores_rank_the_newer_instant_first(tmp_path: Path):
+    """Item 4, the other callers: retrieval breaks a score tie by instant."""
+    from anneal_memory import retrieval
+    with Store(tmp_path / "m.db") as s:
+        ids = _plant(s, {"tea cakes on the lawn at three": "2026-01-02T03:00:00.000000Z",
+                         "tea cakes on the lawn at fives": "2026-01-02T00:00:00-05:00"})
+        eps = {i: s.get(i) for i in ids.values()}
+    got = retrieval._score_candidate_episodes(
+        eps, ["tea", "cakes"], {"tea": 1.0, "cakes": 1.0}, score_threshold=0.0, min_len=0)
+    assert got[0].score == got[1].score
+    assert got[0].id == ids["tea cakes on the lawn at fives"]

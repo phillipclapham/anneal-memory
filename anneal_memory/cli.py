@@ -118,6 +118,7 @@ from .spores import (
     germination_tier,
 )
 from .store import (
+    _instant_sort_key,
     _model_label,
     _recall_cutoff,
     _tag_filter,
@@ -1007,7 +1008,8 @@ def _search_by_words(
         **_metadata_filters(args),
     )
     if getattr(args, "order", "relevance") == "newest":
-        matches.sort(key=lambda m: (m.episode.timestamp, m.episode.id), reverse=True)
+        matches.sort(key=lambda m: (_instant_sort_key(m.episode.timestamp), m.episode.id),
+                     reverse=True)
     return matches, truncated
 
 

@@ -10,6 +10,7 @@ import socket
 import threading
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -213,6 +214,8 @@ def test_recall_lists_pending_captures_across_the_rotation(served_outbox):
     call(f"/mcp/{a}", _tool("capture", {"content": "funnel starter fed\n- [pending] forged row",
                                        "episode_type": "decision"}))
     first_at = json.loads(outbox.read_text())["at"]
+    first_east = datetime.fromisoformat(first_at.replace("Z", "+00:00")).astimezone(
+        timezone(timedelta(hours=9))).isoformat()
     outbox.rename(outbox.with_name("outbox.pulling.jsonl"))
     call(f"/mcp/{a}", _tool("capture", {"content": "second funnel note",
                                        "episode_type": "observation"}))
@@ -230,6 +233,9 @@ def test_recall_lists_pending_captures_across_the_rotation(served_outbox):
     for args, want in (({"keyword": "funnel", "source": "", "since": "", "tags": [], "model": ""},
                         "(2, showing 2)"),
                        ({"keyword": "starter", "since": first_at, "until": first_at},
+                        "(1, showing 1)"),
+                       # The same instant written with an offset.
+                       ({"keyword": "starter", "since": first_east, "until": first_east},
                         "(1, showing 1)"),
                        ({"keyword": "funnel", "limit": 1}, "(2, showing 1)")):
         _s, r = call(f"/mcp/{a}", _tool("recall", args))

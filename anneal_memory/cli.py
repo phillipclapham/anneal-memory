@@ -119,6 +119,7 @@ from .spores import (
 )
 from .store import (
     _model_label,
+    _recall_cutoff,
     _tag_filter,
     AnnealMemoryError,
     StorePathError,
@@ -188,21 +189,24 @@ def _quoted_for_error(value: str) -> str:
 def parse_duration(value: str) -> str:
     """Parse a human duration like '3d', '24h', '1w' into ISO 8601 UTC timestamp.
 
-    Returns an ISO timestamp representing (now - duration). A value that is
-    neither a duration nor an ISO timestamp raises ValueError, and so does a
-    duration too large to represent.
+    Returns an ISO timestamp representing (now - duration), or the ISO timestamp given
+    in the store's UTC form (a date alone as it is), since ``audit --since`` compares it
+    as text. A value that is neither a duration nor an ISO timestamp raises ValueError,
+    and so does a duration too large to represent.
     """
     match = _TIME_PATTERN.match(value.strip().lower())
     if not match:
         # Try parsing as ISO timestamp directly
         try:
-            datetime.fromisoformat(value.replace("Z", "+00:00"))
-            return value
+            cutoff = _recall_cutoff(value, "time")
         except ValueError:
+            cutoff = None
+        if not cutoff:
             raise ValueError(
                 f"Invalid duration: {_quoted_for_error(value)}. "
                 f"Use format like '3d', '24h', '1w', or an ISO 8601 timestamp."
             )
+        return cutoff
 
     try:
         # The pattern matched digits, so int() refuses only a string past Python's

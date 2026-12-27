@@ -3404,7 +3404,9 @@ _PROTECTED_TEAM_EPISODES = (
 )
 
 # The one selection prune() deletes by and prune --dry-run counts by (one bind: the cutoff).
-_PRUNABLE_WHERE = f"timestamp < ? AND id NOT IN ({_PROTECTED_TEAM_EPISODES})"
+# By instant, as recall's since/until: as text, an episode stored with an offset by a
+# release before 4.3.0 was deleted up to that offset early.
+_PRUNABLE_WHERE = f"{_INSTANT_FUNCTION}(timestamp) < ? AND id NOT IN ({_PROTECTED_TEAM_EPISODES})"
 
 
 def connect(

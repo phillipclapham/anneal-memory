@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -221,3 +222,33 @@ def test_an_older_row_stored_with_an_offset_cannot_replace_a_newer_one(tmp_path:
         with pytest.raises(store_mod.SupersessionError):
             s.record("I live in Paris now", "observation",
                      timestamp="2026-01-02T12:00:00Z", supersedes=[old.id])
+
+
+def test_prune_reads_an_older_row_as_the_instant_it_names(tmp_path: Path):
+    """As text, a row an earlier release stored with an offset was pruned up to that
+    offset early (or late), and the dry run counted it the same way."""
+    now = datetime.now(timezone.utc)
+    west, east = timezone(timedelta(hours=-5)), timezone(timedelta(hours=9))
+    rows = {"29 days, west": (now - timedelta(days=30) + timedelta(hours=3)).astimezone(west),
+            "30 days, east": (now - timedelta(days=30) - timedelta(hours=3)).astimezone(east)}
+    with Store(tmp_path / "m.db") as s:
+        for content, when in rows.items():
+            ep = s.record(content, "observation")
+            s._conn.execute("UPDATE episodes SET timestamp = ? WHERE id = ?",
+                            (when.isoformat(), ep.id))
+        s._conn.commit()
+        assert s._count_prunable(30) == 1
+        assert s.prune(older_than_days=30) == 1
+        assert _got(s.recall()) == ["29 days, west"]
+
+
+def test_audit_since_with_an_offset_is_the_instant_it_names(tmp_path: Path, capsys, monkeypatch):
+    from anneal_memory import cli
+    with Store(tmp_path / "m.db") as s:
+        s.record("one", "observation")
+    hour_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).astimezone(
+        timezone(timedelta(hours=9))).isoformat()
+    monkeypatch.setattr(sys, "argv", ["anneal-memory", "--db", str(tmp_path / "m.db"),
+                                      "audit", "--json", "--since", hour_ago])
+    cli.main()
+    assert json.loads(capsys.readouterr().out)["total"] >= 1

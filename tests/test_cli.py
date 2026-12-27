@@ -133,9 +133,15 @@ class TestParseDuration:
         delta = now - ts
         assert abs(delta.days - 7) <= 1
 
-    def test_iso_timestamp_passthrough(self):
-        ts = "2026-04-01T12:00:00Z"
-        assert parse_duration(ts) == ts
+    def test_iso_timestamp_is_put_in_the_stored_form(self):
+        for ts in ("2026-04-01T12:00:00Z", "2026-04-01T21:00:00+09:00"):
+            assert parse_duration(ts) == "2026-04-01T12:00:00.000000Z"
+        assert parse_duration("2026-04-01") == "2026-04-01"
+
+    def test_an_offset_out_of_range_is_refused(self):
+        for ts in ("2026-04-01T12:00:00-05:60", "0001-01-01T00:00:00+05:00", ""):
+            with pytest.raises(ValueError, match="Invalid duration"):
+                parse_duration(ts)
 
     def test_invalid_format(self):
         with pytest.raises(ValueError, match="Invalid duration"):

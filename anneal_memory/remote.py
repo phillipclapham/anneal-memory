@@ -105,7 +105,7 @@ from .origin import strip_hidden_controls
 from .server import _RELAYED_LABEL, Server, _tool_result
 from .remote_oauth import (MAX_FORM_BYTES, MAX_REGISTER_BYTES, MAX_WINDOW_S, PAGE_HEADERS,
                            UNAVAILABLE, OAuth, path_for_log)
-from .store import Store, _model_label, _tag_filter
+from .store import Store, _model_label, _recall_cutoff, _stored_instant, _tag_filter
 from .types import EpisodeType
 
 logger = logging.getLogger("anneal-memory.remote")
@@ -418,9 +418,9 @@ def _valid_pending(raw: bytes) -> dict[str, Any] | None:
 
 def _pending_matches(rec: dict[str, Any], args: dict[str, Any]) -> bool:
     """Whether a pending capture passes recall's filters, read as the store reads
-    them: an empty filter is no filter, and since/until compare the timestamp
-    strings, bound included (``Store._recall_conditions``: ``timestamp >= ?``). A
-    filter that is not a string excludes it. Keyword matching is an approximation
+    them: an empty filter is no filter, and since/until are times
+    (``store._recall_cutoff``), bound included. A filter that is not a string, or a
+    since/until that is not a time, excludes it. Keyword matching is an approximation
     of the store's (the phrase, or every word of it), shown in its own block. A
     capture carries no tags and no model label, so either filter excludes it."""
     if _tag_filter(args.get("tags")) or _model_label(args.get("model")):
@@ -435,7 +435,12 @@ def _pending_matches(rec: dict[str, Any], args: dict[str, Any]) -> bool:
         bound = args.get(name)
         if not bound:
             continue
-        if not isinstance(bound, str) or (rec["at"] < bound if after else rec["at"] > bound):
+        try:
+            cut = _recall_cutoff(bound, name)
+        except ValueError:
+            return False
+        at = _stored_instant(rec["at"])
+        if cut and (at < cut if after else at > cut):
             return False
     keyword = args.get("keyword")
     if keyword:

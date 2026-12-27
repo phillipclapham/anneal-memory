@@ -4,6 +4,11 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+- `prune` and retention could delete an episode before its time. An episode that a release before 4.3.0 stored with a UTC offset was compared as text, so one written as `-05:00` went up to five hours early and one written as `+09:00` stayed up to nine hours late. They compare times now, as `since`/`until` do, and so does `prune --dry-run`.
+- `audit --since` with an offset compared it as text: an hour ago written as `+09:00` showed no entries. An offset out of range ("-05:60") on any `--since` or `--until` is a one-line error, not a traceback.
+- A remote server's `recall` compared `since`/`until` with captures waiting to sync as text, so a cutoff with an offset could leave one out.
+
 ## [4.3.0] - 2026-12-26
 
 ### Changed: read this before upgrading

@@ -115,17 +115,27 @@ def test_redirectable_ids_head_is_the_newest_by_instant(tmp_path: Path):
         assert s.superseded_by_map([ids["old"]]) == {ids["old"]: ids["west 00:00 (05:00Z)"]}
 
 
+def _reads_week_dates() -> bool:
+    try:
+        datetime.fromisoformat("2026-W01-1")
+    except ValueError:  # Python 3.10
+        return False
+    return True
+
+
 def test_odd_rows_mixed_with_many_stored_ones(tmp_path: Path):
-    """Random old forms among stored rows: every page equals a sort by instant. The
-    check knows each row's instant to the nanosecond from how it was made, not from
-    the store's own parser (which keeps six digits)."""
+    """Random old forms among stored rows: every page equals a sort by instant, to
+    the microsecond, equal instants the later written first. The check knows each
+    row's instant from how it was made, not from the store's own parser. A form this
+    Python cannot read (a week date before 3.11) is not a time: it sorts as its own
+    text."""
     rng = random.Random(69)
     base = datetime(2026, 3, 1, tzinfo=timezone.utc)
-    rows, true = {}, {}
-    ns_of = lambda dt: int(dt.timestamp()) * 10**9  # noqa: E731 (whole seconds here)
+    weeks = _reads_week_dates()
+    rows, key = {}, {}
     for i in range(300):
         at = base + timedelta(minutes=rng.randrange(0, 60 * 24 * 10), seconds=rng.randrange(60))
-        kind, ns = rng.random(), ns_of(at)
+        kind, true = rng.random(), at
         if kind < 0.65:
             ts = store_mod._stored_form(at)
         elif kind < 0.75:
@@ -134,22 +144,23 @@ def test_odd_rows_mixed_with_many_stored_ones(tmp_path: Path):
             ts = at.astimezone(timezone(timedelta(hours=rng.choice([-11, -5, 5, 13])))).isoformat()
         elif kind < 0.9:
             ts = at.strftime("%Y-%m-%d")
-            ns = ns_of(at.replace(hour=0, minute=0, second=0))
+            true = at.replace(hour=0, minute=0, second=0)
         elif kind < 0.95:
             ts = at.astimezone(timezone(timedelta(hours=-3))).strftime("%G-W%V-%uT%H:%M%z")
-            ns = ns_of(at.replace(second=0))
-        else:  # an import keeps digits past the microsecond: two in one microsecond
-            fracs = [123456100, 123456900]
-            rng.shuffle(fracs)
-            for twin, frac in zip(("", " twin"), fracs):
-                rows[f"row {i}{twin}"] = at.strftime("%Y-%m-%dT%H:%M:%S") + f".{frac:09d}Z"
-                true[f"row {i}{twin}"] = ns + frac
+            true = at.replace(second=0) if weeks else None
+        else:  # an import keeps digits past the microsecond: two in one microsecond tie
+            for twin, frac in (("", 123456900), (" twin", 123456100)):
+                name = f"row {i}{twin}"
+                rows[name] = at.strftime("%Y-%m-%dT%H:%M:%S") + f".{frac:09d}Z"
+                key[name] = (store_mod._stored_form(at.replace(microsecond=frac // 1000)),
+                             len(key))
             continue
-        rows[f"row {i}"], true[f"row {i}"] = ts, ns
+        rows[f"row {i}"] = ts
+        key[f"row {i}"] = (store_mod._stored_form(true) if true else ts, len(key))
     with Store(tmp_path / "m.db") as s:
         _plant(s, rows)
         whole = _order(s.recall(limit=1000))
-        assert [true[c] for c in whole] == sorted(true.values(), reverse=True)
+        assert whole == sorted(rows, key=key.__getitem__, reverse=True)
         for limit, offset in ((1, 0), (10, 0), (10, 37), (25, 250), (7, len(rows) - 4)):
             got = _order(s.recall(limit=limit, offset=offset))
             assert got == whole[offset:offset + limit], (limit, offset)
@@ -274,23 +285,41 @@ def _import(s: Store, content: str, ts: str, supersedes: list[str] | None = None
                             timestamp=ts, supersedes=supersedes).id
 
 
-@pytest.mark.parametrize("swap", [False, True])
-def test_digits_past_the_microsecond_still_order(tmp_path: Path, swap: bool):
-    """Item 2: an import keeps "…123456100Z" and "…123456900Z" as given; the second is
-    the newer, as recall and the replacement head see it, in either id order."""
-    newer, older = "2026-01-02T03:00:00.123456900Z", "2026-01-02T03:00:00.123456100Z"
-    if swap:
-        newer, older = older, newer
+TEA_A, TEA_B = "2026-01-02T03:00:00.123456Z", "2026-01-02T03:00:00.123456900Z"
+
+
+def _teas(s: Store) -> None:
+    _import(s, "tea A", TEA_A)
+    _import(s, "tea B", TEA_B)  # an import keeps the digits as given
+
+
+def test_one_microsecond_is_one_instant_for_cutoffs_and_order(tmp_path: Path):
+    """The store's time has six digits everywhere: until=.123456Z keeps both teas, and
+    they tie, the later written first; a page of one is inside the cutoff."""
     with Store(tmp_path / "m.db") as s:
-        old = _import(s, "the plan for the garden shed roof", "2026-01-01T00:00:00.000000Z")
-        a = _import(s, "the plan for the garden shed roof, fork a", newer, [old])
-        b = _import(s, "the plan for the garden shed roof, fork b", older, [old])
-        top = ("the plan for the garden shed roof, fork b" if swap
-               else "the plan for the garden shed roof, fork a")
-        assert _order(s.recall(limit=1)) == [top]
-        assert _order(s.recall(limit=1, offset=0, include_superseded=True)) == [top]
-        head = s.redirectable_ids([old])[old].id
-        assert head == (b if swap else a)
+        _teas(s)
+        assert _order(s.recall(until=TEA_A)) == ["tea B", "tea A"]
+        assert _order(s.recall(until=TEA_A, limit=1)) == ["tea B"]
+        assert _order(s.recall(since=TEA_B)) == ["tea B", "tea A"]
+        assert _order(s.recall()) == ["tea B", "tea A"]
+
+
+def test_the_wrap_prompt_lists_ties_as_episodes_since_wrap(tmp_path: Path):
+    """The prepared prompt's log keeps the order episodes_since_wrap gives equal
+    instants (written order), whatever their text. Python 3.10's fromisoformat, the
+    wrap's reader, takes no ninth digit: there tea B is no time and goes last."""
+    from anneal_memory import rolling
+    from anneal_memory.continuity import prepare_wrap
+    with Store(tmp_path / "m.db") as s:
+        _teas(s)
+        _plant(s, {"whole Z": "2026-01-02T04:00:00Z",
+                   "stored": "2026-01-02T04:00:00.000000Z"})
+        window = [e.content for e in s.episodes_since_wrap()]
+        assert window == ["tea A", "tea B", "whole Z", "stored"]
+        prompt = prepare_wrap(s, tz="UTC")["step"]["prompt"]
+        if rolling._instant(TEA_B) is None:
+            window = ["tea A", "whole Z", "stored", "tea B"]
+        assert sorted(window, key=prompt.index) == window
 
 
 def test_a_page_with_no_floor_does_not_load_every_odd_row(tmp_path: Path):
@@ -384,3 +413,20 @@ def test_equal_scores_rank_the_newer_instant_first(tmp_path: Path):
         eps, ["tea", "cakes"], {"tea": 1.0, "cakes": 1.0}, score_threshold=0.0, min_len=0)
     assert got[0].score == got[1].score
     assert got[0].id == ids["tea cakes on the lawn at fives"]
+
+
+def test_a_ranked_recall_takes_a_limit_or_offset_past_sqlite_integers(store):
+    """Item 5 (codex): 2**63 does not fit SQLite's integer; both orders clamp it."""
+    for order in ("relevance", "newest"):
+        got = _order(store.recall(keyword="0", order=order, limit=2**63))
+        assert sorted(got) == sorted(c for c in ROWS if "0" in c)
+        assert _order(store.recall(keyword="0", order=order, offset=2**63)) == []
+        assert _order(store.recall(keyword="0", order=order, limit=2**63, offset=2**63)) == []
+
+
+def test_the_cli_prints_a_time_with_an_offset_in_utc():
+    """Item 4 (codex): "00:00-05:00" is 05:00 UTC; a time with no zone is UTC."""
+    from anneal_memory.cli import _format_timestamp
+    assert _format_timestamp("2026-01-02T00:00:00-05:00").endswith("(2026-01-02 05:00 UTC)")
+    assert _format_timestamp("2026-01-02T00:00:00").endswith("(2026-01-02 00:00 UTC)")
+    assert _format_timestamp("2999-01-02T00:00:00+09:00") == "in the future (2999-01-01 15:00 UTC)"

@@ -2999,7 +2999,8 @@ def _stored_instant(ts: object) -> object:
     compares the two as instants. Releases before 4.2.3 kept the caller's own form,
     and as text "…00Z" sorts after "…00.000000Z". The rows are not rewritten. A date
     alone is the start of its UTC day (midnight, the meaning a cutoff of a date alone
-    has); a value that does not parse compares as it is. A string gives a string; any
+    has); a value that does not parse on this Python (a week date before 3.11)
+    compares as it is. A string gives a string; any
     other value (the SQL function can be handed what a damaged row holds) comes back
     as it is."""
     if not isinstance(ts, str):
@@ -3040,24 +3041,8 @@ def _odd_floor(instant: str) -> str:
     return min(f"{two.year:04d}" + two.strftime("-%m-%d"), f"{week.year:04d}-W")
 
 
-_FINER_DIGITS = re.compile(r"[.,]\d{6}(\d+)")
-
-
-def _order_instant(ts: object) -> object:
-    """:func:`_stored_instant` for ORDER BY: a parsed instant without its "Z" and with
-    the fraction digits an import kept past the microsecond (trailing zeros dropped),
-    so "…00.123456900Z" sorts after "…00.123456100Z" and after "…00.123456Z"; text
-    order of these keys is instant order. Anything else is as :func:`_stored_instant`
-    gives it."""
-    inst = _stored_instant(ts)
-    if isinstance(ts, str) and isinstance(inst, str) and _STORED_FORM.fullmatch(inst):
-        finer = _FINER_DIGITS.search(ts)
-        return inst[:-1] + (finer[1].rstrip("0") if finer else "")
-    return inst
-
-
 def _instant_sort_key(value: object) -> tuple[int, Any]:
-    """``ORDER BY anneal_order(timestamp)`` in Python: SQLite orders NULL, then
+    """``ORDER BY anneal_instant(timestamp)`` in Python: SQLite orders NULL, then
     numbers, then text, then blobs; text by its bytes, which for str is code point
     order."""
     if value is None:
@@ -3065,12 +3050,11 @@ def _instant_sort_key(value: object) -> tuple[int, Any]:
     if isinstance(value, (int, float)):
         return (1, value)
     if isinstance(value, str):
-        return (2, _order_instant(value))
+        return (2, _stored_instant(value))
     return (3, bytes(value))  # type: ignore[call-overload]
 
 
 _INSTANT_FUNCTION = "anneal_instant"
-_ORDER_FUNCTION = "anneal_order"
 
 
 def _recall_cutoff(value: object, name: str) -> str | None:
@@ -3530,7 +3514,6 @@ def connect(
                          deterministic=True)
     conn.create_function(_LOWER_FUNCTION, 2, _lowered_content, deterministic=True)
     conn.create_function(_INSTANT_FUNCTION, 1, _stored_instant, deterministic=True)
-    conn.create_function(_ORDER_FUNCTION, 1, _order_instant, deterministic=True)
     # Deleted content is overwritten with zeros, not left in freed space (W3
     # erasure, ruled "fix both" 10-13). Per connection, not stored in the file: a
     # host writing with its own sqlite3 connection does not get it.
@@ -7046,7 +7029,7 @@ class Store:
                     JOIN episodes r ON r.id = c.cur
                     WHERE r.id != c.old_id{cut}
                     ORDER BY (c.cur IN ({hide_sql})) DESC,
-                        {_ORDER_FUNCTION}(r.timestamp) ASC, r.id ASC""",
+                        {_INSTANT_FUNCTION}(r.timestamp) ASC, r.id ASC""",
                 [*chunk, *([until] if until else []), *hide_params],
             ).fetchall()
             # Written in order, last wins: a replacement that is NOT itself
@@ -8152,18 +8135,22 @@ class Store:
             ).fetchone()
             total = count_row[0]
 
+            # Past the total a limit or offset means nothing, and 2**63 does not fit
+            # SQLite's integer.
+            skip = min(max(offset, 0), total)
+            take = -1 if limit < 0 else min(limit, total)
             ranked = order == "relevance" and bool(keyword)
             if ranked and total and keyword:
                 rank_sql, rank_params = _keyword_rank_sql(keyword)
                 # id last: equal score and timestamp still page in one fixed order.
                 rows = self._conn.execute(
                     f"""SELECT * FROM episodes WHERE {where}
-                        ORDER BY {rank_sql} DESC, {_ORDER_FUNCTION}(timestamp) DESC, id
+                        ORDER BY {rank_sql} DESC, {_INSTANT_FUNCTION}(timestamp) DESC, id
                         LIMIT ? OFFSET ?""",
-                    [*params, *rank_params, limit, offset],
+                    [*params, *rank_params, take, skip],
                 ).fetchall()
             else:
-                rows = self._newest_page(where, params, limit, offset, total)
+                rows = self._newest_page(where, params, take, skip, total)
 
             replaced_by: dict[str, str] = {}
             if has_links and include_superseded and rows:
@@ -8231,7 +8218,8 @@ class Store:
             return self._conn.execute(
                 f"SELECT * {stored} LIMIT ? OFFSET ?",
                 [*params, want - offset, offset]).fetchall()
-        # Streamed: the odd rows' ids and timestamps are never all held at once.
+        # Streamed: the merge holds at most offset + limit rowids, timestamps and ids,
+        # so a page near the top never holds every odd row (a deep offset can).
         picks = self._conn.execute(
             f"SELECT rowid, timestamp, id {stored} LIMIT ?", [*params, want]).fetchall()
         page = [r[2] for r in heapq.nlargest(
@@ -8392,7 +8380,7 @@ class Store:
                 hits = self._conn.execute(
                     f"""SELECT id, timestamp, {flags}{content} FROM episodes
                         WHERE {base} AND ({any_kw})
-                        ORDER BY {_ORDER_FUNCTION}(timestamp) DESC""",
+                        ORDER BY {_INSTANT_FUNCTION}(timestamp) DESC""",
                     [*patterns, *params, *patterns],
                 )
                 for row in hits:
@@ -8567,13 +8555,13 @@ class Store:
                 rows = self._conn.execute(
                     f"""SELECT * FROM episodes
                        WHERE CAST(session_id AS INTEGER) > ? OR session_id IS NULL
-                       ORDER BY {_ORDER_FUNCTION}(timestamp) ASC, rowid ASC""",
+                       ORDER BY {_INSTANT_FUNCTION}(timestamp) ASC, rowid ASC""",
                     (last_wrap["id"],),
                 ).fetchall()
             else:
                 # No wraps yet — all episodes are in the compression window
                 rows = self._conn.execute(
-                    f"SELECT * FROM episodes ORDER BY {_ORDER_FUNCTION}(timestamp) ASC, rowid ASC"
+                    f"SELECT * FROM episodes ORDER BY {_INSTANT_FUNCTION}(timestamp) ASC, rowid ASC"
                 ).fetchall()
 
         return [self._row_to_episode(row) for row in rows]

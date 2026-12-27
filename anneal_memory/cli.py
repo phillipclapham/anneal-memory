@@ -293,6 +293,7 @@ def _format_timestamp(ts: str | None) -> str:
         return "never"
     try:
         dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        dt = (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
         now = datetime.now(timezone.utc)
         delta = now - dt
         total_sec = delta.total_seconds()

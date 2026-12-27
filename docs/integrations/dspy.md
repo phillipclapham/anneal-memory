@@ -76,6 +76,7 @@ class AnnealMemoryCallback(BaseCallback):
                 store.record(
                     f"Tool result: {str(outputs)[:400]}",
                     EpisodeType.OUTCOME,
+                    trust="tool",  # relayed content, not the agent's own claim
                 )
 
 

@@ -67,7 +67,9 @@ class AnnealMemoryTracer:
                 # Tool spans end on the Agent's tool threads, and a Store only
                 # works on the thread that opened it: open one per record.
                 with Store(DB, project_name=PROJECT) as s:
-                    s.record(content, episode_type)
+                    # A tool's output is relayed content, not the agent's own claim.
+                    s.record(content, episode_type,
+                             trust="tool" if "tool" in operation_name.lower() else "agent")
 
     def current_span(self):
         return self._current_span

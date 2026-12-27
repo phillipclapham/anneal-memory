@@ -107,6 +107,7 @@ class AnnealMemoryHooks(RunHooks):
             f"Tool '{tool_name}': {result[:400]}",
             EpisodeType.OUTCOME,
             source=agent.name,
+            trust="tool",  # relayed content, not the agent's own claim
         )
 
     async def on_handoff(

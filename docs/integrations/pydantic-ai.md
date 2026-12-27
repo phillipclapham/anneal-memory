@@ -67,6 +67,7 @@ async def record_tool_result(
     ctx.deps.memory.record(
         f"Tool '{tool_def.name}': {str(result)[:400]}",
         EpisodeType.OUTCOME,
+        trust="tool",  # relayed content, not the agent's own claim
     )
     return result  # Pass through unchanged
 

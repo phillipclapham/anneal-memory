@@ -38,6 +38,7 @@ def record_action(memory_step: ActionStep, agent: CodeAgent) -> None:
             memory_step.observations[:500],
             EpisodeType.OUTCOME,
             source=agent.name or "agent",
+            trust="tool",  # relayed content, not the agent's own claim
         )
     if memory_step.error:
         store.record(

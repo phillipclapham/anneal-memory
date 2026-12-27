@@ -55,7 +55,9 @@ from .retrieval import EpisodeMatch, extract_keywords, search_episodes_counted
 from .store import (
     RECALL_ORDERS,
     _RANK_LEAD_CHARS,
+    _instant_sort_key,
     _model_label,
+    _parsed_utc,
     _tag_filter,
     StorePathError,
     Store,
@@ -238,13 +240,10 @@ def _truncate(text: str, max_len: int = 100) -> str:
 
 
 def _instant(ts: object) -> datetime | None:
-    """A stored timestamp as an aware UTC instant, or None when it is not ISO 8601
-    (``Z`` read as UTC; a naive one read as UTC)."""
-    try:
-        parsed = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    """A stored timestamp as an aware UTC instant, read as the store reads it
+    (:func:`~anneal_memory.store._parsed_utc`), or None when it does not parse."""
+    parsed = _parsed_utc(ts)
+    return None if parsed is None else datetime.fromisoformat(parsed[:-1] + "+00:00")
 
 
 def _is_later(a: object, b: object) -> bool:
@@ -1074,7 +1073,8 @@ class Server:
             return None
         newest = _recall_order(args) == "newest"
         if newest:
-            matches = sorted(matches, key=lambda m: (m.episode.timestamp, m.episode.id),
+            matches = sorted(matches, key=lambda m: (_instant_sort_key(m.episode.timestamp),
+                                                      m.episode.id),
                              reverse=True)
         shown = matches[:cap]
         if "limit" not in args:

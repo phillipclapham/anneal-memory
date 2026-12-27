@@ -206,12 +206,13 @@ def plan_steps(
     that size (a single episode longer than the bound is a slice of its own).
 
     Within a day the log is in time order (the parsed instant, so mixed spellings of the
-    same moment sort right); an episode whose timestamp cannot be read goes last in its
-    day (see :func:`episode_day` for the day it lands on). This never raises on a timestamp.
+    same moment sort right); equal instants keep the order they are given in. An episode
+    whose timestamp cannot be read goes last in its day (see :func:`episode_day` for the
+    day it lands on). This never raises on a timestamp.
     """
-    def order(row: tuple[str, str, str, str]) -> tuple[bool, datetime, str, str]:
+    def order(row: tuple[str, str, str, str]) -> tuple[bool, datetime]:
         instant = _instant(row[1])
-        return (instant is None, instant or _NO_INSTANT, row[1], row[0])
+        return (instant is None, instant or _NO_INSTANT)
 
     rows = sorted(episodes, key=order)
     by_day: dict[str, list[tuple[str, str, bool]]] = {}

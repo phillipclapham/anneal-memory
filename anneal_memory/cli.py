@@ -118,6 +118,7 @@ from .spores import (
     germination_tier,
 )
 from .store import (
+    _instant_sort_key,
     _model_label,
     _recall_cutoff,
     _tag_filter,
@@ -292,6 +293,7 @@ def _format_timestamp(ts: str | None) -> str:
         return "never"
     try:
         dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        dt = (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
         now = datetime.now(timezone.utc)
         delta = now - dt
         total_sec = delta.total_seconds()
@@ -1007,7 +1009,8 @@ def _search_by_words(
         **_metadata_filters(args),
     )
     if getattr(args, "order", "relevance") == "newest":
-        matches.sort(key=lambda m: (m.episode.timestamp, m.episode.id), reverse=True)
+        matches.sort(key=lambda m: (_instant_sort_key(m.episode.timestamp), m.episode.id),
+                     reverse=True)
     return matches, truncated
 
 

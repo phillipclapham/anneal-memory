@@ -151,3 +151,17 @@ def test_a_run_of_newer_relayed_episodes_inside_the_scan_is_silent_not_exhausted
         store.record(f"The export job page said {i}.", "observation",
                      timestamp=f"2026-11-19T13:{i:02d}:00Z", trust="external")
     assert "Hint:" not in _text(store, keyword="export job")
+
+
+def test_a_lowercase_z_is_read_as_utc_for_the_hint(store):
+    """Equal-ranking matches stored as earlier releases kept them: "…00:00:00z" is
+    00:00Z, "…08:00:00+09:00" is 23:00Z the day before. The first listed is the newer,
+    so no hint; a "z" read as no time named the older one newer."""
+    a = store.record("export job ran", "observation")
+    b = store.record("export job ran", "observation")
+    for ep, ts in ((a, "2026-01-02T00:00:00z"), (b, "2026-01-02T08:00:00+09:00")):
+        store._conn.execute("UPDATE episodes SET timestamp = ? WHERE id = ?", (ts, ep.id))
+    store._conn.commit()
+    text = _text(store, keyword="export job")
+    assert text.index(f"({a.id})") < text.index(f"({b.id})")
+    assert HINT not in text

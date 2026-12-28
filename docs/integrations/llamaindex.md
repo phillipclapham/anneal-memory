@@ -1,6 +1,6 @@
 # LlamaIndex Integration
 
-> The Complete Example, the span handler and the memory block were run against `llama-index-core` 0.14.26 (Python 3.13) and 0.14.25 (Python 3.10) in December 2026, with a scripted `MockFunctionCallingLLM` calling the recall tool; the wrap loop was run with no step cap on both (a scripted `CustomLLM` answering each step) and drains. The recall tool's marks for relayed episodes were added later and run on 0.14.26 (Python 3.13) only.
+> The Complete Example, the span handler and the memory block were run against `llama-index-core` 0.14.26 (Python 3.13) and 0.14.25 (Python 3.10) in December 2026, with a scripted `MockFunctionCallingLLM` calling the recall tool; the wrap loop was run with no step cap on both (a scripted `CustomLLM` answering each step) and drains. The recall tool's marks for relayed episodes were added later and run on 0.14.26 (Python 3.13) only, and so were the tool trust of the span handler (beside the Complete Example, with a stand-in tool) and of the memory block (through a real `Memory` flushing a turn with a tool reply).
 
 anneal-memory integrates with LlamaIndex through the **instrumentation system** — event handlers and span handlers that wrap every component execution. LlamaIndex also offers a `BaseMemoryBlock` interface for deeper memory pipeline integration.
 
@@ -153,6 +153,7 @@ For more granular control, use a span handler that captures the full execution t
 
 ```python
 from llama_index.core.instrumentation.span_handlers import BaseSpanHandler
+from llama_index.core.tools import ToolOutput
 
 
 class AnnealMemorySpanHandler(BaseSpanHandler):
@@ -161,7 +162,14 @@ class AnnealMemorySpanHandler(BaseSpanHandler):
 
     def prepare_to_exit_span(self, id_, bound_args, instance=None, result=None):
         """Record episodes when spans complete."""
-        if result and isinstance(result, str):
+        if isinstance(result, ToolOutput) and result.content:
+            # A tool's reply (FunctionTool.call/acall) is relayed content,
+            # not the agent's own claim.
+            store.record(result.content[:500], EpisodeType.OUTCOME, trust="tool")
+        elif result and isinstance(result, str):
+            # Model text (LLM.predict and the like). It may repeat a tool's or
+            # a document's text, which this handler cannot see: see
+            # "What the span handler cannot label" below.
             store.record(result[:500], EpisodeType.OBSERVATION)
 
     def prepare_to_drop_span(self, id_, bound_args, instance=None, err=None):
@@ -216,13 +224,19 @@ class AnnealMemoryBlock(BaseMemoryBlock):
 
         LlamaIndex calls ``_aput`` with a *list* of ``ChatMessage``
         objects (the messages flushing out of short-term memory), not a
-        single message. Record each one as an episode.
+        single message. Record each one as an episode; a tool's reply
+        is relayed content, not the agent's own claim.
         """
+        from llama_index.core.llms import MessageRole
+
         store = self._get_store()
         try:
             for message in messages:
                 if hasattr(message, "content") and message.content:
-                    store.record(message.content[:500], EpisodeType.OBSERVATION)
+                    trust = "tool" if message.role == MessageRole.TOOL else "agent"
+                    store.record(
+                        message.content[:500], EpisodeType.OBSERVATION, trust=trust,
+                    )
         finally:
             store.close()
 
@@ -247,4 +261,5 @@ memory = Memory.from_defaults(
 - **Instrumentation vs legacy callbacks:** The instrumentation system (`BaseEventHandler`, `BaseSpanHandler`) is the current recommended approach. The legacy `CallbackManager` still works but is deprecated.
 - **Async-first:** LlamaIndex's workflow agents are async. The instrumentation handlers receive events synchronously but can trigger async operations.
 - **AgentWorkflow:** For multi-agent setups with handoffs, the `AgentWorkflow` class coordinates agents. Each agent can have its own memory context via different system prompts, while sharing the same anneal-memory store with different `source` values.
+- **What the span handler cannot label:** it records a tool's reply (a `ToolOutput`) with trust `tool`, and any other span that ends with a string as `agent`. Such a string is model text (`LLM.predict`, a response synthesizer's answer), and it may repeat a tool's or a retrieved document's text: a `predict` asked to sum up a page a tool fetched carries that page's words in as the agent's. The handler cannot tell. Where model calls run over a tool's or a document's text, record their results yourself with `trust="tool"` (or `"external"`) and skip those spans in the handler.
 - **The wrap:** The event handler records episodes automatically. Run the wrap after the agent run completes, one fresh `achat` call per step, as above, with `in_wrap` set: the wrap's own replies are `LLMChatEndEvent`s too, and recorded they keep the wrap from ever finishing.

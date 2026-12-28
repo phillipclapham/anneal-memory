@@ -4,6 +4,8 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [4.3.2] - 2026-12-28
+
 ### Fixed
 - `sessions.claim_baton` on a memory file whose directory is a file, or lies below one (as `os.devnull` does for an in-memory store with no temporary directory), raised the bare "Not a directory". It now says the memory file's directory is not a directory, so no store is there to claim the baton for, as it says when the directory does not exist. The error keeps its type and errno (`NotADirectoryError`, or `FileNotFoundError` on Windows), and nothing is written. On Windows, which answers "not found" for a folder below a file, it looks up to the nearest part of the path that exists to tell the two cases apart.
 - `import` with a stdout that cannot be written exits as it does with its output intact when the file's episodes are already there (0, or 3 with refusals) or all refused (3). It exited 1 or 120.

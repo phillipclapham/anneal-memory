@@ -61,3 +61,45 @@ def test_a_missing_directory_is_refused_as_before(tmp_path):
         "a new one prints its own claim)")
     assert raised.value.filename == str((tmp_path / "gone").resolve())
     assert _tree(tmp_path) == before
+
+
+def _windows_stat(real_stat):
+    """``os.stat`` as Windows answers it: a path that runs through a file is not found
+    (ERROR_PATH_NOT_FOUND, ``FileNotFoundError``/ENOENT), not "not a directory"."""
+    def stat(path, *args, **kwargs):
+        try:
+            return real_stat(path, *args, **kwargs)
+        except NotADirectoryError:
+            raise FileNotFoundError(
+                errno.ENOENT, "The system cannot find the path specified", str(path)) from None
+    return stat
+
+
+@pytest.mark.parametrize("take", [False, True])
+@pytest.mark.parametrize("parts", [("f",), ("f", "sub"), ("f", "sub", "deeper")],
+                         ids=["directory-is-a-file", "directory-below-a-file",
+                              "two-below-a-file"])
+def test_under_a_file_with_the_windows_error_mapping(tmp_path, monkeypatch, parts, take):
+    # The public CI runs Windows, where every check of f/sub raises FileNotFoundError:
+    # the refusal walks up to the nearest part that exists before it says which it is.
+    (tmp_path / "f").write_text("")
+    before = _tree(tmp_path)
+    path = tmp_path.joinpath(*parts, "memory.continuity.md")
+    monkeypatch.setattr(os, "stat", _windows_stat(os.stat))
+    with pytest.raises(FileNotFoundError) as raised:
+        sessions.claim_baton(path, "desk", take=take)
+    monkeypatch.undo()
+    message = str(raised.value)
+    assert raised.value.errno == errno.ENOENT
+    assert "claim_baton: the memory file's directory is not a directory" in message, message
+    assert "does not exist" not in message, message
+    assert _tree(tmp_path) == before
+
+
+def test_a_missing_directory_with_the_windows_error_mapping(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "stat", _windows_stat(os.stat))
+    with pytest.raises(FileNotFoundError) as raised:
+        sessions.claim_baton(tmp_path / "gone" / "deeper" / "memory.continuity.md", "desk")
+    monkeypatch.undo()
+    assert raised.value.errno == errno.ENOENT
+    assert "the memory file's directory does not exist" in str(raised.value)

@@ -588,13 +588,31 @@ def claim_baton(
                 not_a_folder = NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR))
             except OSError as e:
                 not_a_folder = e
-    except FileNotFoundError:
-        raise FileNotFoundError(
-            errno.ENOENT,
-            "claim_baton: the memory file's directory does not exist, so no store is there "
-            "to claim the baton for (an in-memory store's folder is removed when it closes; "
-            "a new one prints its own claim)",
-            str(path.parent)) from None
+    except FileNotFoundError as e:
+        # Windows says "not found" for a path that runs through a file: the nearest part
+        # that exists tells a folder under a file from one that is gone.
+        ancestor = path.parent.parent
+        while True:
+            try:
+                under_a_file = not stat.S_ISDIR(os.stat(ancestor).st_mode)
+                break
+            except (FileNotFoundError, NotADirectoryError):
+                if ancestor.parent == ancestor:
+                    under_a_file = False
+                    break
+                ancestor = ancestor.parent
+            except OSError:
+                under_a_file = False
+                break
+        if under_a_file:
+            not_a_folder = e
+        else:
+            raise FileNotFoundError(
+                errno.ENOENT,
+                "claim_baton: the memory file's directory does not exist, so no store is "
+                "there to claim the baton for (an in-memory store's folder is removed when "
+                "it closes; a new one prints its own claim)",
+                str(path.parent)) from None
     except NotADirectoryError as e:
         not_a_folder = e
     if not_a_folder is not None:

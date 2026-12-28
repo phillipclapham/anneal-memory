@@ -309,10 +309,12 @@ def test_a_late_heartbeat_does_not_bring_back_a_closed_in_memory_store(tmp_path)
 
 
 def test_a_claim_under_a_file_keeps_its_own_error(tmp_path):
-    # Windows reports a path under a file as not found: the error is still the OS's own,
-    # not the claim's "no store is there".
+    # Windows reports a path under a file as not found: the error is still the OS's own
+    # type. Since anneal-memory#71 it carries the claim's refusal for a directory that is
+    # not a directory, never the one for a directory that does not exist.
     (tmp_path / "f").write_text("")
     expected = FileNotFoundError if sys.platform == "win32" else NotADirectoryError
     with pytest.raises(expected) as raised:
         sessions.claim_baton(tmp_path / "f" / "memory.continuity.md", "desk")
-    assert "no store is there" not in str(raised.value)
+    assert "directory is not a directory" in str(raised.value)
+    assert "does not exist" not in str(raised.value)

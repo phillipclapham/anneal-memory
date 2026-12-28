@@ -77,6 +77,7 @@ import hashlib
 import json
 import math
 import os
+import stat
 import tempfile
 import logging
 import time
@@ -576,14 +577,32 @@ def claim_baton(
     # A baton beside no store is read by nobody: the claim an in-memory store printed,
     # run after that store closed and its private folder went, would otherwise make the
     # folder again and report success.
+    not_a_folder: OSError | None = None
     try:
-        os.stat(path.parent)
+        folder = os.stat(path.parent)
+        if not stat.S_ISDIR(folder.st_mode):
+            # The OS's own error for a path under a file: NotADirectoryError here,
+            # FileNotFoundError on Windows. Its type and errno are what the caller gets.
+            try:
+                os.stat(path)
+                not_a_folder = NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR))
+            except OSError as e:
+                not_a_folder = e
     except FileNotFoundError:
         raise FileNotFoundError(
             errno.ENOENT,
             "claim_baton: the memory file's directory does not exist, so no store is there "
             "to claim the baton for (an in-memory store's folder is removed when it closes; "
             "a new one prints its own claim)",
+            str(path.parent)) from None
+    except NotADirectoryError as e:
+        not_a_folder = e
+    if not_a_folder is not None:
+        raise type(not_a_folder)(
+            not_a_folder.errno,
+            "claim_baton: the memory file's directory is not a directory (a part of its path "
+            "is a file), so no store is there to claim the baton for (an in-memory store "
+            "with no temporary directory keeps its files below os.devnull and has no baton)",
             str(path.parent)) from None
     with _baton_lock(continuity_path) as locked:
         for _attempt in range(3):

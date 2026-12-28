@@ -2,7 +2,7 @@
 
 anneal-memory integrates with LangGraph through **middleware** — the recommended extension mechanism in LangChain 1.0+. Middleware hooks fire at agent and model lifecycle boundaries, giving you full control over when to record, recall, and compress memory.
 
-> Both examples were run in December 2026 against `langchain` 1.7.1 / `langgraph` 1.3.6 / `langchain-core` 1.9.6 (Python 3.14) and `langchain` 1.4.10 / `langgraph` 1.2.25 (Python 3.10), with a scripted fake chat model in place of `ChatAnthropic`: a tool-trust episode stays out of the system prompt, a miss clears the last match, block-list user content recalls, a tool-only reply records its calls, and the callback records the tool's content. The class check by origin was added later and run on `langchain` 1.7.1 / `langgraph` 1.3.6 (Python 3.13) only: an agent summary of an external page stays out too.
+> Both examples were run in December 2026 against `langchain` 1.7.1 / `langgraph` 1.3.6 / `langchain-core` 1.9.6 (Python 3.14) and `langchain` 1.4.10 / `langgraph` 1.2.25 (Python 3.10), with a scripted fake chat model in place of `ChatAnthropic`: a tool-trust episode stays out of the system prompt, a miss clears the last match, block-list user content recalls, a tool-only reply records its calls, and the callback records the tool's content. The class check by origin was added later and run on `langchain` 1.7.1 / `langgraph` 1.3.6 (Python 3.13) only: an agent summary of an external page stays out too. The cap on a reply that follows a tool's result, and the reading of an episode deleted between the recall and the class check, were added after that and run on both versions above: a model's summary of a tool's result stays out of the system prompt, and so does an external episode deleted between the two reads. The cap covers a reply in the turn that read the tool's result; a summary written in a later turn of the same thread is recorded as the agent's own.
 
 ## Install
 
@@ -29,7 +29,7 @@ from anneal_memory import (
 )
 from langchain.agents.middleware import AgentMiddleware, AgentState
 from langchain.agents import create_agent
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langgraph.runtime import Runtime
 from typing_extensions import NotRequired
 
@@ -73,12 +73,14 @@ class AnnealMemoryMiddleware(AgentMiddleware):
         # lower of its effective trust and its origin, as `anneal-memory
         # recall` reads it: an agent summary of a web page reads "agent" by
         # effective trust when an operator note backs it, "external" by origin.
+        # origin_map lists every episode that exists: one with no origin was
+        # deleted after the recall, and reads "external" so it stays out.
         ids = [ep.id for ep in found]
         trust, origin = self.store.effective_trust_map(ids), self.store.origin_map(ids)
         context = "\n".join(
             f"[{ep.type.value}] {ep.content}"
             for ep in found
-            if trust_rank(min(trust.get(ep.id, DEFAULT_TRUST), origin.get(ep.id, DEFAULT_TRUST),
+            if trust_rank(min(trust.get(ep.id, DEFAULT_TRUST), origin.get(ep.id, "external"),
                               key=trust_rank)) >= trust_rank(DEFAULT_TRUST)
         )
         # "" on a miss: the state keeps the key, and the last match would
@@ -106,8 +108,15 @@ class AnnealMemoryMiddleware(AgentMiddleware):
                     f"{call['name']}({call['args']})" for call in last.tool_calls
                 )
             if content and content.strip():
-                # Determine episode type from content
-                self.store.record(content[:500], EpisodeType.OBSERVATION)
+                # A reply that follows a tool's result in this turn may repeat
+                # or sum it up: relayed content. Its origin is capped at
+                # "tool", so it stays out of the system prompt as the tool's
+                # own episodes do.
+                users = [i for i, m in enumerate(messages) if isinstance(m, HumanMessage)]
+                turn = messages[users[-1] + 1:] if users else messages
+                floor = "tool" if any(isinstance(m, ToolMessage) for m in turn) else None
+                with self.store.runtime_context(floor=floor):
+                    self.store.record(content[:500], EpisodeType.OBSERVATION)
         return None
 
     def after_agent(self, state: AgentState, runtime: Runtime) -> dict | None:

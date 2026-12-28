@@ -1,16 +1,16 @@
 # AutoGen / AG2 Integration
 
-> The hook wiring was checked against `ag2 0.11.5` in April 2026. In December 2026 the Complete Example's hooks (without the wrap) and the `ContextVariables` tool were run against `ag2 0.11.5` (Python 3.13) with a scripted OpenAI-compatible server and a stand-in tool: a tool reply is recorded with trust `tool`, and recalled episodes that are relayed carry the line `anneal-memory recall` prints under them. The tool was called directly with a `ContextVariables`, not through a group chat.
+> The hook wiring was checked against `ag2 0.11.5` in April 2026. In December 2026 the Complete Example's hooks (without the wrap) and the `ContextVariables` tool were run against `ag2 0.11.5` (Python 3.13) with a scripted OpenAI-compatible server and a stand-in tool: a tool reply is recorded with trust `tool`, and recalled episodes that are relayed carry the line `anneal-memory recall` prints under them. The tool was called directly with a `ContextVariables`, not through a group chat. The same two runs pass unchanged on `ag2 0.14.0` and `autogen 0.14.1` (Python 3.13); on `ag2 1.4.4` the first import fails (`No module named 'autogen'`).
 
 anneal-memory integrates with AutoGen/AG2 through **hooks** — four message lifecycle hooks registered via `register_hook()`. These fire during the reply generation process, giving you access to messages before and after they're sent between agents.
 
 ## Install
 
 ```
-pip install anneal-memory ag2
+pip install anneal-memory "ag2<1"
 ```
 
-(Also works with `pip install autogen` — same package.)
+The bound matters: `ag2` 1.0 and later is a different framework, with no `autogen` module and none of the hooks below, so this page's imports fail there (0.14.0 was the last release with them in December 2026). `pip install autogen` (0.14.1) installs the same 0.x code and works too.
 
 ## Integration Pattern
 

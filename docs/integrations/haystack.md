@@ -59,19 +59,23 @@ class AnnealMemoryTracer:
             # Record episode from span data
             if span.output_data:
                 content = f"{operation_name}: {str(span.output_data)[:400]}"
+                # A component span (ToolInvoker) names its class in a tag.
+                component = (tags or {}).get("haystack.component.type", "")
+                is_tool = "tool" in f"{operation_name} {component}".lower()
                 episode_type = EpisodeType.OBSERVATION
-                if "agent" in operation_name.lower():
-                    episode_type = EpisodeType.DECISION
-                elif "tool" in operation_name.lower():
+                # Tool first: "haystack.agent.step.tool" names the agent too.
+                if is_tool:
                     episode_type = EpisodeType.OUTCOME
+                elif "agent" in operation_name.lower():
+                    episode_type = EpisodeType.DECISION
                 # Tool spans end on the Agent's tool threads, and a Store only
                 # works on the thread that opened it: open one per record.
                 with Store(DB, project_name=PROJECT) as s:
                     # A tool's output is relayed content, not the agent's own claim.
-                    # A component span (ToolInvoker) names its class in a tag.
-                    component = (tags or {}).get("haystack.component.type", "")
-                    is_tool = "tool" in f"{operation_name} {component}".lower()
-                    s.record(content, episode_type, trust="tool" if is_tool else "agent")
+                    # A run span (agent, pipeline) dumps the message history, tool
+                    # results included: the whole record is then relayed content.
+                    relayed = is_tool or "ToolCallResult(" in str(span.output_data)
+                    s.record(content, episode_type, trust="tool" if relayed else "agent")
 
     def current_span(self):
         return self._current_span

@@ -2711,8 +2711,10 @@ def cmd_import(args: argparse.Namespace) -> None:
                 # On stderr under --json too: the report counts errors, never names them.
                 print(f"  Error importing episode {ep_data.get('id', '?') if isinstance(ep_data, dict) else '?'}: {e}", file=sys.stderr)
 
-        # A run that wrote nothing still fails on a lost report; a partial one exits 3.
-        if imported or lowered:
+        # An episode already there is done too, so a retry answers as the first run did.
+        # With refusals it exits 3, report lost or not. A run with nothing in it at all
+        # still fails on a lost report.
+        if imported or lowered or skipped or errors:
             _committed()
         if args.json:
             _print_json({"imported": imported, "skipped": skipped, "errors": errors,

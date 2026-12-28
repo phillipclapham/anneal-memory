@@ -486,7 +486,9 @@ def test_a_delete_whose_question_cannot_be_written_deletes_nothing(sink, tmp_pat
 
 
 @pytest.mark.parametrize("sink", ["pipe", "full"])
-def test_a_partial_json_import_whose_report_is_lost_fails(sink, tmp_path):
+def test_a_partial_json_import_whose_report_is_lost_fails(sink, tmp_path, monkeypatch):
+    # Unbuffered: a buffered lost report can exit 3 by luck of where the write fails.
+    monkeypatch.setenv("PYTHONUNBUFFERED", "1")
     db = tmp_path / "m.db"
     Store(db).close()
     export = tmp_path / "export.json"
@@ -496,6 +498,14 @@ def test_a_partial_json_import_whose_report_is_lost_fails(sink, tmp_path):
     run = _run_with_dead_stdout(sink, db, "import", str(export), "--json")
     assert run.returncode == 3, run.stderr
     assert "abcdef13" in run.stderr
+    # The retry imports nothing new and skips the good one: the same answer.
+    run = _run_with_dead_stdout(sink, db, "import", str(export), "--json")
+    assert run.returncode == 3, run.stderr
+    # And with every episode refused.
+    export.write_text(json.dumps({"anneal_memory_export": True,
+                                  "episodes": [{"id": "abcdef13", "content": "no type"}]}))
+    run = _run_with_dead_stdout(sink, db, "import", str(export), "--json")
+    assert run.returncode == 3, run.stderr
 
 
 @pytest.mark.parametrize("sink", ["pipe", "full"])

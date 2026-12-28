@@ -2,7 +2,7 @@
 
 anneal-memory integrates with LangGraph through **middleware** — the recommended extension mechanism in LangChain 1.0+. Middleware hooks fire at agent and model lifecycle boundaries, giving you full control over when to record, recall, and compress memory.
 
-> Both examples were run in December 2026 against `langchain` 1.7.1 / `langgraph` 1.3.6 / `langchain-core` 1.9.6 (Python 3.14) and `langchain` 1.4.10 / `langgraph` 1.2.25 (Python 3.10), with a scripted fake chat model in place of `ChatAnthropic`: a tool-trust episode stays out of the system prompt, a miss clears the last match, block-list user content recalls, a tool-only reply records its calls, and the callback records the tool's content.
+> Both examples were run in December 2026 against `langchain` 1.7.1 / `langgraph` 1.3.6 / `langchain-core` 1.9.6 (Python 3.14) and `langchain` 1.4.10 / `langgraph` 1.2.25 (Python 3.10), with a scripted fake chat model in place of `ChatAnthropic`: a tool-trust episode stays out of the system prompt, a miss clears the last match, block-list user content recalls, a tool-only reply records its calls, and the callback records the tool's content. The class check by origin was added later and run on `langchain` 1.7.1 / `langgraph` 1.3.6 (Python 3.13) only: an agent summary of an external page stays out too.
 
 ## Install
 
@@ -24,7 +24,9 @@ LangGraph's `AgentMiddleware` provides four lifecycle hooks:
 ## Complete Example
 
 ```python
-from anneal_memory import Store, EpisodeType, prepare_wrap, validated_save_continuity
+from anneal_memory import (
+    DEFAULT_TRUST, Store, EpisodeType, prepare_wrap, trust_rank, validated_save_continuity,
+)
 from langchain.agents.middleware import AgentMiddleware, AgentState
 from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -64,14 +66,20 @@ class AnnealMemoryMiddleware(AgentMiddleware):
         # keyword would return whatever is newest.
         found = self.store.recall(keyword=query, limit=5).episodes if query.strip() else []
         # Only the agent's and the operator's own episodes go into the
-        # system prompt. Episodes recorded with trust "tool" or "external"
-        # are relayed content: read as instructions they could steer the
-        # model, so they stay out (pass them as labelled data if you need them).
-        trust = self.store.effective_trust_map(ep.id for ep in found)
+        # system prompt. Episodes recorded with trust "tool" or "external",
+        # and those derived from one, are relayed content: read as
+        # instructions they could steer the model, so they stay out (pass
+        # them as labelled data if you need them). An episode's class is the
+        # lower of its effective trust and its origin, as `anneal-memory
+        # recall` reads it: an agent summary of a web page reads "agent" by
+        # effective trust when an operator note backs it, "external" by origin.
+        ids = [ep.id for ep in found]
+        trust, origin = self.store.effective_trust_map(ids), self.store.origin_map(ids)
         context = "\n".join(
             f"[{ep.type.value}] {ep.content}"
             for ep in found
-            if trust.get(ep.id, "agent") in ("agent", "operator")
+            if trust_rank(min(trust.get(ep.id, DEFAULT_TRUST), origin.get(ep.id, DEFAULT_TRUST),
+                              key=trust_rank)) >= trust_rank(DEFAULT_TRUST)
         )
         # "" on a miss: the state keeps the key, and the last match would
         # otherwise reach every later call.

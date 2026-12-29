@@ -92,6 +92,7 @@ class AnnealMemoryCallback(WorkforceCallback):
             f"Task {event.task_id} failed: {event.error_message}",
             EpisodeType.TENSION,
             source=event.worker_id or "workforce",
+            trust="tool",  # an error can carry a tool's text
         )
 
     def log_worker_created(self, event: WorkerCreatedEvent) -> None:

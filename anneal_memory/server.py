@@ -821,9 +821,9 @@ class Server:
         carries no episode text, so no relayed content rides on it, and an episode
         recorded from a tool or an outside source is never the one named (the
         :meth:`_label_relayed` test). "Newer" is strictly later by instant
-        (:func:`_is_later`); the exact path pages the store's newest-first order, which
-        is text order, so a store mixing UTC offsets can end the scan before a later
-        instant is reached: that can only drop the hint, never name a wrong episode. ``shown`` are the page's episodes in listed order;
+        (:func:`_is_later`); the exact path pages the store's newest-first order, where a
+        timestamp that does not parse sorts as its text and can end the scan early:
+        that can only drop the hint, never name a wrong episode. ``shown`` are the page's episodes in listed order;
         ``candidates`` are the matches to pick the newer one from (the exact path reads
         the newest first, a page at a time; the word path passes the matches it
         already has). Superseded episodes are not candidates unless the call asked for

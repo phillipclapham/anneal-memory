@@ -2,7 +2,7 @@
 
 anneal-memory integrates with LangGraph through **middleware** — the recommended extension mechanism in LangChain 1.0+. Middleware hooks fire at agent and model lifecycle boundaries, giving you full control over when to record, recall, and compress memory.
 
-> Both examples were run in December 2026 against `langchain` 1.7.1 / `langgraph` 1.3.6 / `langchain-core` 1.9.6 (Python 3.14) and `langchain` 1.4.10 / `langgraph` 1.2.25 (Python 3.10), with a scripted fake chat model in place of `ChatAnthropic`: a tool-trust episode stays out of the system prompt, a miss clears the last match, block-list user content recalls, a tool-only reply records its calls, and the callback records the tool's content. The class check by origin was added later and run on `langchain` 1.7.1 / `langgraph` 1.3.6 (Python 3.13) only: an agent summary of an external page stays out too. The cap on a reply that follows a tool's result, and the reading of an episode deleted between the recall and the class check, were added after that and run on both versions above: a model's summary of a tool's result stays out of the system prompt, and so does an external episode deleted between the two reads. The cap covers a reply in the turn that read the tool's result; a summary written in a later turn of the same thread is recorded as the agent's own.
+> Both examples were run in December 2026 against `langchain` 1.7.1 / `langgraph` 1.3.6 / `langchain-core` 1.9.6 (Python 3.14) and `langchain` 1.4.10 / `langgraph` 1.2.25 (Python 3.10), with a scripted fake chat model in place of `ChatAnthropic`: a tool-trust episode stays out of the system prompt, a miss clears the last match, block-list user content recalls, a tool-only reply records its calls, and the callback records the tool's content. The class check by origin was added later and run on `langchain` 1.7.1 / `langgraph` 1.3.6 (Python 3.13) only: an agent summary of an external page stays out too. The cap on a reply that follows a tool's result, and the reading of an episode deleted between the recall and the class check, were added after that and run on both versions above: a model's summary of a tool's result stays out of the recalled context, and so does an external episode deleted between the two reads. That is recall only: the wrap reads every episode, its prompt does not mark the relayed ones, and what it writes into the continuity goes into the system prompt at the next session (the README's Security section). The cap covers a reply in the turn that read the tool's result; a summary written in a later turn of the same thread is recorded as the agent's own.
 
 ## Install
 
@@ -110,8 +110,9 @@ class AnnealMemoryMiddleware(AgentMiddleware):
             if content and content.strip():
                 # A reply that follows a tool's result in this turn may repeat
                 # or sum it up: relayed content. Its origin is capped at
-                # "tool", so it stays out of the system prompt as the tool's
-                # own episodes do.
+                # "tool", so recall keeps it out of the system prompt as it
+                # does the tool's own episodes. The wrap still reads it, and
+                # the continuity it writes goes into the system prompt.
                 users = [i for i, m in enumerate(messages) if isinstance(m, HumanMessage)]
                 turn = messages[users[-1] + 1:] if users else messages
                 floor = "tool" if any(isinstance(m, ToolMessage) for m in turn) else None

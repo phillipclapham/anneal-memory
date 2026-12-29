@@ -4,6 +4,11 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+- `stats` left an episode an earlier release stored with no time zone out of "By age". A stored time near year 9999 with an offset no longer crashes the text output.
+- A wrap read a timestamp with more than six decimals (on Python 3.10) or a lowercase `z` differently from `recall`, so it could show those episodes out of order or under the wrong day. It reads them as the store does.
+- Docs: the AutoGen guide put recalled tool and external episodes, marked, in a system message; only the agent's own go there. The error records of the LlamaIndex, smolagents and CAMEL guides took the agent's trust; they are recorded with trust `tool`. The LangGraph guide now says that keeping a summary out of the system prompt covers recall only: the wrap reads every episode and its continuity is loaded into the system prompt. The LlamaIndex memory block records a `ReActAgent`'s `return_direct` result as the agent's own, and the guide now says so.
+
 ## [4.3.2] - 2026-12-28
 
 ### Fixed

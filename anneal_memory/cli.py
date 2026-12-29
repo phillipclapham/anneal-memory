@@ -120,6 +120,7 @@ from .spores import (
 from .store import (
     _instant_sort_key,
     _model_label,
+    _parsed_utc,
     _recall_cutoff,
     _tag_filter,
     AnnealMemoryError,
@@ -307,7 +308,7 @@ def _format_timestamp(ts: str | None) -> str:
             return f"{int(total_sec / 3600)}h ago"
         else:
             return f"{delta.days}d ago ({dt.strftime('%Y-%m-%d %H:%M')} UTC)"
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):  # a year-9999 offset leaves the range
         return ts or "unknown"
 
 
@@ -3300,8 +3301,10 @@ def cmd_stats(args: argparse.Namespace) -> None:
         now = datetime.now(timezone.utc)
         age_buckets = {"<1h": 0, "1-24h": 0, "1-7d": 0, "7-30d": 0, ">30d": 0}
         for ep in all_eps.episodes:
+            # Read as the store reads it: a stored time with no zone is UTC.
+            parsed = _parsed_utc(ep.timestamp)
             try:
-                dt = datetime.fromisoformat(ep.timestamp.replace("Z", "+00:00"))
+                dt = datetime.fromisoformat((parsed or ep.timestamp).replace("Z", "+00:00"))
                 age_secs = (now - dt).total_seconds()
                 if age_secs < 3600:
                     age_buckets["<1h"] += 1

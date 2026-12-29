@@ -45,6 +45,7 @@ def record_action(memory_step: ActionStep, agent: CodeAgent) -> None:
             f"Error: {memory_step.error}",
             EpisodeType.TENSION,
             source=agent.name or "agent",
+            trust="tool",  # an error can carry a tool's text
         )
 
 

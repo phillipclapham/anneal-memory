@@ -79,8 +79,13 @@ def enrich_with_recall(messages: list[dict]) -> list[dict]:
         last_content = messages[-1].get("content", "")
         if isinstance(last_content, str) and last_content:
             result = store.recall(keyword=last_content[:100], limit=3)
-            if result.episodes:
-                recall_text = recall_lines(result.episodes)
+            # A system message carries authority a label does not take away:
+            # only the agent's own episodes go in it. The recall tool returns
+            # the relayed ones, marked.
+            marks = relayed_marks(result.episodes)
+            own = [ep for ep in result.episodes if ep.id not in marks]
+            if own:
+                recall_text = recall_lines(own)
                 # Prepend memory context to messages
                 memory_msg = {
                     "role": "system",

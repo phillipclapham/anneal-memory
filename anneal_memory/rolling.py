@@ -20,6 +20,8 @@ from datetime import datetime, timezone, tzinfo
 from typing import Iterable, Sequence
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .store import _parsed_utc
+
 DEFAULT_MAX_CHARS = 26_000
 """The hard limit on the memory file, in characters. ``save`` refuses a longer reply."""
 
@@ -149,7 +151,10 @@ _NO_INSTANT = datetime(1, 1, 1, tzinfo=timezone.utc)
 
 def _instant(timestamp: str) -> datetime | None:
     """The timestamp as an aware datetime (a naive one is read as UTC), or ``None``."""
+    # The store's reading first: it takes forms fromisoformat does not on every Python
+    # (nine digits on 3.10, a lowercase "z"), and recall orders by it.
     try:
+        timestamp = _parsed_utc(timestamp) or timestamp
         dt = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
     except (ValueError, TypeError, AttributeError):
         return None

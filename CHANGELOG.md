@@ -4,6 +4,14 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+- **A rewrite says what went into it.** `prepare_wrap` marks every line of a relayed episode (`external`, `tool`, `operator`, or a lowered effective trust) in the prompt, and the save starts the memory file with a notice, `[anneal: UNVERIFIED REWRITE | rewrite history includes: ...]`. The library writes it from what the step was prepared on, so a writer that drops, changes or copies it makes no difference. It stays through later rewrites, reverts to a marked version, and deletion of the episode. Before, a tool's report rewritten as "I chose" was loaded by the next session as the agent's own words. The notice covers the whole file; it cannot say which sentence came from where. README, "Who said it?", has the limits.
+- `stale` (CLI and MCP) repeats the notice above its lines, and `stale --json` has an optional top-level `notice`.
+
+### Changed
+- **On upgrade:** a memory file whose history the library does not know gets the notice with `unknown` on its first rewrite, and keeps it. A store with only the agent's own episodes, started on this version, gets none, and its prompt is unchanged. The notice counts inside `max_chars` (about 180 to 210 characters), and the prompt gives the writer the smaller budget.
+- The remote `orient` no longer says that a first person in the memory is the agent's: the text may quote others.
+
 ### Fixed
 - `stats` left an episode an earlier release stored with no time zone out of "By age". A stored time near year 9999 with an offset no longer crashes the text output.
 - A wrap read a timestamp with more than six decimals (on Python 3.10) or a lowercase `z` differently from `recall`, so it could show those episodes out of order or under the wrong day. It reads them as the store does.

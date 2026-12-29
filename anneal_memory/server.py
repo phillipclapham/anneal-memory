@@ -26,6 +26,7 @@ from typing import Any, TypeVar, cast
 from . import __version__
 from . import sessions
 from ._retention import retention_days_arg
+from .rolling import _excerpt_notice
 from .staleness import find_stale, format_report as format_stale_report
 from .continuity import (
     _baton_claim_how,
@@ -1141,7 +1142,7 @@ class Server:
         text = self._store.load_continuity()
         if text is None:
             return _tool_result("(No memory file yet, so no line is past its date.)")
-        return _tool_result(format_stale_report(find_stale(text, today), today))
+        return _tool_result(_excerpt_notice(text) + format_stale_report(find_stale(text, today), today))
 
     def _tool_prepare_wrap(self, args: dict[str, Any]) -> dict[str, Any]:
         """MCP transport adapter for the library prepare_wrap.

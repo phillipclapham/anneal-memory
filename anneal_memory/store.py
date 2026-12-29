@@ -7369,7 +7369,8 @@ class Store:
         Origin is a separate axis from authority (``trust_ceiling``: what a
         principal may assert, refused above) and from corroboration (the
         effective trust read, ``trust-corroborative-v1``). This changes only the
-        origin that is stored and read (:meth:`origin_map`); nothing gates on it.
+        origin that is stored and read (:meth:`origin_map`); a wrap labels its inputs
+        from that origin, but no authority is granted by it.
 
         ``floor`` unknown to ``types.TRUST_LEVELS`` raises ``ValueError``, as every
         other trust check does. A ``tainted_by`` id that names no episode counts
@@ -8825,6 +8826,33 @@ class Store:
                 this event. Also counted on ``status().audit_write_failures``
                 and logged; see :meth:`_audit_log_after_commit`.
         """
+        self._wrap_started(
+            token=token, episode_ids=episode_ids, allow_restart=allow_restart,
+            gated_session_id=gated_session_id, expect_last_wrap_id=expect_last_wrap_id,
+            token_bound=token_bound, today=today, max_chars=max_chars,
+            expect_continuity_sha256=expect_continuity_sha256, lease_token=lease_token,
+            idempotency=idempotency, prepare_id=prepare_id, sources=None,
+        )
+
+    def _wrap_started(
+        self,
+        *,
+        sources: tuple[str, ...] | None,
+        token: str,
+        episode_ids: list[str],
+        allow_restart: bool = False,
+        gated_session_id: str | None = None,
+        expect_last_wrap_id: int | None = None,
+        token_bound: bool = False,
+        today: str | None = None,
+        max_chars: int | None = None,
+        expect_continuity_sha256: str | None = None,
+        lease_token: str | None = None,
+        idempotency: tuple[str, str, str] | None = None,
+        prepare_id: str | None = None,
+    ) -> None:
+        # Only prepare_wrap knows the inputs it actually showed. Freeze their
+        # classes with its prepare id, not on the handle or in a second commit.
         if not isinstance(token_bound, bool):  # "false" is truthy: never infer it
             raise TypeError(
                 f"wrap_started: token_bound must be a bool, got {type(token_bound).__name__}"
@@ -9017,6 +9045,7 @@ class Store:
                 "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
                 ("wrap_prepare_id", json.dumps({
                     "id": prepare_id, "token": token, "started_at": started_now,
+                    "sources": sources,
                 }) if prepare_id is not None else ""),
             )
             self._conn.execute(
@@ -9737,8 +9766,11 @@ class Store:
             return WrapInProgressError(started_at=started, held=held)
 
     def _wrap_prepare_id(self) -> str | None:
-        """The prepare id of the wrap in progress (``prepare_wrap`` returns it), or
-        ``None``: idle, a wrap opened without one (a direct :meth:`wrap_started`, or a
+        return self._wrap_prepare_record().get("id")
+
+    def _wrap_prepare_record(self) -> dict[str, Any]:
+        """The prepare record of the wrap in progress (including its source classes), or
+        an empty dict: idle, a wrap opened without one (a direct :meth:`wrap_started`, or a
         binary before 4.2.0), or a recorded id whose token or start time is not the open
         wrap's. A binary that predates the key cancels, saves and prepares again without
         touching it, but every one of those rewrites ``wrap_started_at``, so the id it
@@ -9754,15 +9786,15 @@ class Store:
         try:
             record = json.loads(meta.get("wrap_prepare_id") or "null")
         except (ValueError, TypeError, RecursionError):
-            return None
+            return {}
         if not isinstance(record, dict):
-            return None
+            return {}
         pid = record.get("id")
         if (isinstance(pid, str) and pid and meta.get("wrap_started_at")
                 and record.get("started_at") == meta.get("wrap_started_at")
                 and record.get("token") == meta.get("wrap_token")):
-            return pid
-        return None
+            return record
+        return {}
 
     def wrap_bound_token(self) -> str | None:
         """The token of the wrap in progress when it was opened with a
@@ -11018,6 +11050,20 @@ class Store:
              meta_json, wrap_id, source, _now_utc()),
         )
         return int(version)
+
+    def _remember_wrap_inputs(self, version: int, digest: str, *, agent_only: bool) -> None:
+        """Only this exact unmarked head may skip the unknown-source notice.
+        Written in the same batch as its identity version. No sidecar changes."""
+        self._conn.execute(
+            "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
+            ("wrap_agent_only_head", f"{version}:{digest}" if agent_only else ""),
+        )
+
+    def _agent_only_head(self, memory: str) -> bool:
+        digest = hashlib.sha256(memory.encode("utf-8")).hexdigest()
+        with self._db_boundary("load_continuity"), self._read_snapshot():
+            version = self._latest_identity_version()
+            return self._get_metadata("wrap_agent_only_head") == f"{version}:{digest}"
 
     def _commit_identity_version(
         self, text: str | None, *, meta_json: str | None, source: str,

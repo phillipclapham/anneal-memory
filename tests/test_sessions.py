@@ -1341,19 +1341,21 @@ def test_empty_path_does_not_cancel_a_wrap_started_after_the_window_was_read(sto
 
     ep, _ = _ready_wrap_for(store, "holder")
     assert store.delete(ep.id)
-    real = store.episodes_since_wrap
+    # Race after the complete read: the episode rows and their source labels
+    # now share a transaction, and the simulated peer uses this same connection.
+    real = continuity._window
     peer = {}
 
-    def window_then_a_peer_starts_a_wrap():
-        out = real()
-        assert out == []
+    def window_then_a_peer_starts_a_wrap(handle):
+        out = real(handle)
+        assert out == ([], {})
         store.wrap_cancelled(force=True)
         ep2 = store.record("fresh", EpisodeType.OBSERVATION)
         peer["token"] = "e" * 32
         store.wrap_started(token=peer["token"], episode_ids=[ep2.id])
         return out
 
-    monkeypatch.setattr(store, "episodes_since_wrap", window_then_a_peer_starts_a_wrap)
+    monkeypatch.setattr(continuity, "_window", window_then_a_peer_starts_a_wrap)
     result = prepare_wrap(store, session_id="holder")
     monkeypatch.undo()
     assert result["status"] == "downgraded"

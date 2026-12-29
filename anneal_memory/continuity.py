@@ -2,7 +2,7 @@
 
 A wrap is a rolling rewrite (see :mod:`anneal_memory.rolling`). ``prepare_wrap`` opens
 one step: it freezes one day's episodes, mints a token, and returns the prompt to run
-(the measured updater prompt, filled with the current memory file and that day's log).
+(the updater prompt, filled with the current memory file and that day's log).
 ``validated_save_continuity`` takes the model's whole reply and keeps it, together with
 every earlier version. A catch-up of several days is several steps, one after the other,
 each on the file the step before it saved.
@@ -187,6 +187,38 @@ def _consolidate_gate(
     )
 
 
+def _window(store: Store) -> tuple[list[Episode], dict[str, tuple[str, ...]]]:
+    """Read content, origin and effective trust in ONE snapshot, even for
+    ids that are freed and reused. An upgrade in trust cannot erase origin;
+    a downgrade or a low-rated derivation counts independently too."""
+    with store._db_boundary("episodes_since_wrap"), store._read_snapshot():
+        episodes = store.episodes_since_wrap()
+        ids = [ep.id for ep in episodes]
+        origins = store.origin_map(ids)
+        trust = store.effective_trust_map(ids)
+    labels = {}
+    for eid in ids:
+        names = {origins.get(eid, "unknown")} - {"agent"}
+        if trust.get(eid) in ("external", "tool"):
+            names.add(trust[eid])
+        if names:
+            labels[eid] = tuple(sorted(names))
+    return episodes, labels
+
+
+def _inherit(store: Store, step: rolling.Step, memory: str | None) -> rolling.Step:
+    """A known notice can only add classes. An older unmarked file has
+    unknown lineage unless it matches this store's last agent-only wrap."""
+    if not memory or not memory.strip():
+        return step
+    prior = rolling._notice_sources(memory.partition("\n")[0].rstrip())
+    if not prior:
+        if store._agent_only_head(memory):
+            return step
+        prior = ("unknown",)
+    return replace(step, sources=tuple(sorted(set(step.sources).union(prior))))
+
+
 def _rows(episodes: list[Episode]) -> list[tuple[str, str, str, str]]:
     # The prompt's log line reads ``(observation)``. ``str()`` of the enum member is
     # ``EpisodeType.OBSERVATION`` on current Pythons, so the string value is taken.
@@ -219,6 +251,9 @@ def _fingerprint(step: rolling.Step, memory: str | None, max_chars: int, prunes:
         "day": step.day,
         "log_sha256": hashlib.sha256(step.log.encode("utf-8")).hexdigest(),
     }
+    # Keep the original fingerprint for the unchanged all-agent prompt.
+    if step.sources:
+        sources["marked_v1"] = step.sources
     return hashlib.sha256(json.dumps(sources, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -305,7 +340,7 @@ def _replay_prepare(
             "Once it has ended, prepare again with a new key. " + _open_wrap_advice(store),
             operation="wrap_started", path=str(store.path), reason="sources_moved")
     frozen = set(snapshot["episode_ids"])
-    window = store.episodes_since_wrap()
+    window, labels = _window(store)
     step_eps = [ep for ep in window if ep.id in frozen]
     # The step is bound to its episode IDS: one deleted or pruned since would be missing
     # from the rebuilt prompt, and the save would still mark it wrapped.
@@ -320,7 +355,9 @@ def _replay_prepare(
             operation="wrap_started", path=str(store.path), reason="sources_moved")
     memory = store.load_continuity()
     prunes = store._prunes_episodes()
-    steps = rolling.plan_steps(_rows(step_eps), tz=tz)
+    steps = rolling.plan_steps(_rows(step_eps), tz=tz, labels=labels)
+    if steps:
+        steps[0] = _inherit(store, steps[0], memory)
     if len(steps) != 1 or _fingerprint(
             steps[0], memory, max_chars, prunes) != stored.get("package_sha256"):
         raise IdempotencyConflictError(
@@ -339,7 +376,7 @@ def _replay_prepare(
                 "Do not save from the first prompt. Once the open wrap has ended, prepare "
                 "again with a new key. ") + _open_wrap_advice(store),
             operation="wrap_started", path=str(store.path), reason="sources_moved")
-    rest = rolling.plan_steps(_rows([ep for ep in window if ep.id not in frozen]), tz=tz)
+    rest = rolling.plan_steps(_rows([ep for ep in window if ep.id not in frozen]), tz=tz, labels=labels)
     # The slice numbers are those the first call returned, kept in the key row: planned
     # from the frozen episodes alone, a slice of a long day would read as a whole day.
     # A row from before they were kept holds neither, and keeps the re-planned numbers.
@@ -379,7 +416,7 @@ def prepare_wrap(
     The step is the oldest day of episodes since the last wrap (a day is a calendar day
     in ``tz``, the machine's own zone by default; a day whose log passes
     :data:`anneal_memory.rolling.CHUNK_MAX` characters is cut into slices). The result's
-    ``step`` holds ``system`` and ``user``, the two messages of the measured updater
+    ``step`` holds ``system`` and ``user``, the two messages of the updater
     prompt filled with the current memory file and that day's log, and ``prompt``, the
     two as one text. **Run them in a fresh context, with nothing else,** and pass the
     model's whole reply to :func:`validated_save_continuity`. anneal calls no model.
@@ -387,7 +424,11 @@ def prepare_wrap(
     ``step["steps_remaining"]`` is how many steps follow this one. A catch-up of N days
     is N prepares and N saves in order, never one merged log.
 
-    The step freezes its episode ids and a token in the store. Episodes recorded after
+    Non-agent origins and low effective trust are marked. These and unknown prior
+    memory reserve room for a notice inside the file limit. Its scope is the
+    entire file, not individual claims; the prompt states the smaller prose budget.
+
+    The step freezes its source classes, episode ids and a token. Episodes recorded after
     this call belong to a later step. One wrap is open at a time: a second prepare while
     one is open raises :class:`WrapInProgressError`, and the open one is finished by
     saving it or abandoned with ``Store.wrap_cancelled``.
@@ -483,7 +524,7 @@ def prepare_wrap(
     observed_partial = open_wrap.partial_error is not None
     observed_gated_by = open_wrap.gated_session
     observed_bound = open_wrap.bound_token
-    episodes = store.episodes_since_wrap()
+    episodes, labels = _window(store)
 
     # The gate runs FIRST, before the empty-window path, because that path's wrap_cancelled()
     # clears the in-flight wrap of whoever holds the baton: an unauthorized caller must be
@@ -559,8 +600,8 @@ def prepare_wrap(
     # All reads and the prompt build happen BEFORE wrap_started(): if any of them raises,
     # the store is left with no stale wrap-in-progress flag.
     memory = store.load_continuity()
-    steps = rolling.plan_steps(_rows(episodes), tz=zone)
-    step = steps[0]
+    steps = rolling.plan_steps(_rows(episodes), tz=zone, labels=labels)
+    step = _inherit(store, steps[0], memory)
     # Re-run the gate now that the reads are done: a baton taken during them must not
     # still start a wrap.
     downgraded = _consolidate_gate(store, session_id, allow_sole_live, len(episodes))
@@ -589,7 +630,8 @@ def prepare_wrap(
                 "package_sha256": _fingerprint(step, memory, limit, prunes),
                 "chunk": step.chunk, "chunks": step.chunks}))
     try:
-        store.wrap_started(
+        store._wrap_started(
+            sources=step.sources,
             token=wrap_token,
             episode_ids=list(step.episode_ids),
             gated_session_id=session_id,
@@ -960,9 +1002,10 @@ def validated_save_continuity(
     ``text`` is the model's whole memory file. The checks are these and no others: a wrap
     is open and is the one ``wrap_token`` (and ``prepare_id``, when given) names, the
     caller may commit it, and the text is
-    a string, not empty once surrounding whitespace is gone, and at most the step's
-    ``max_chars`` characters. The file is stored exactly as checked (surrounding
-    whitespace trimmed, nothing added). A refused save writes nothing: follow what the refusal says. An empty or
+    a string with nonempty prose once surrounding whitespace is gone. For relayed
+    or unknown inputs the library supplies a whole-file notice, replacing any
+    echoed leading notices. The resulting file must fit the step's ``max_chars``.
+    A refused save writes nothing: follow what the refusal says. An empty or
     over-limit text changes nothing: the step stays open to run again unless a cancel closed it
     meanwhile (check ``wrap_status``). ``Store.wrap_cancelled`` abandons one.
 
@@ -1050,7 +1093,9 @@ def validated_save_continuity(
         # The record of what the wrap was prepared on (its token and identity version):
         # a wrap prepared again on a later identity version differs here.
         prepared_on = store._get_metadata("wrap_lease")
-        open_prepare_id = store._wrap_prepare_id()
+        prepare_record = store._wrap_prepare_record()
+        open_prepare_id = prepare_record.get("id")
+        sources = rolling._frozen_sources(prepare_record.get("sources"))
         # A wrap prepared under the gate names the session that prepared it. Read with
         # the prepare id, so a refusal below names one wrap's session and id, not the
         # id of the wrap read here and the session of one that replaced it since.
@@ -1179,10 +1224,9 @@ def validated_save_continuity(
         )
     # The whole payload check.
     try:
-        body = rolling.check_reply(text, step_limit)
+        saved_text = rolling._marked_reply(text, step_limit, sources)
     except ValueError as exc:
         raise ValueError(f"validated_save_continuity: {exc}") from None
-    saved_text = body
 
     frozen_ids = list(snapshot["episode_ids"])
     path = str(store.continuity_path)
@@ -1234,7 +1278,7 @@ def validated_save_continuity(
             # a coarse clock share a start time.
             if (
                 store.get_wrap_started_at() != started_at
-                or store._wrap_prepare_id() != open_prepare_id
+                or store._wrap_prepare_record() != prepare_record
                 or store.load_wrap_snapshot() != snapshot
                 or (store.wrap_max_chars() or rolling.DEFAULT_MAX_CHARS) != step_limit
                 or store.wrap_gated_session() != gated_by
@@ -1306,11 +1350,12 @@ def validated_save_continuity(
                 pair_id=pair_id,
             )
             # The memory file itself, in this transaction with the wraps row above.
-            store._insert_identity_version(
+            version = store._insert_identity_version(
                 saved_text, meta_json=store._meta_json(meta),
                 source="wrap", wrap_id=wrap_result.wrap_id,
                 lease_token=lease_token, lease_prepared=lease_prepared,
             )
+            store._remember_wrap_inputs(version, content_hash, agent_only=not sources)
             if idempotency_key is not None:
                 # The key row's result, in this transaction: the non-content subset only,
                 # which a replay returns marked ``replayed``.

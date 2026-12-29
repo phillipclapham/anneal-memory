@@ -328,7 +328,9 @@ def test_diff_shows_a_wrap_against_the_version_just_before_it(tmp_path):
     out = _cli(db, "diff", "--json")
     assert out.returncode == 0, out.stderr
     wrap = json.loads(out.stdout)["wraps"][-1]
-    assert (wrap["lines_added"], wrap["lines_removed"]) == (1, 2)
+    # The unlabelled seed adds a notice and a blank separator before the prose.
+    assert (wrap["lines_added"], wrap["lines_removed"]) == (3, 2)
+    assert "+[anneal: UNVERIFIED REWRITE | rewrite history includes: unknown |" in wrap["text_diff"]
     assert "-seed line one" in wrap["text_diff"] and "+new memory" in wrap["text_diff"]
     zero = _cli(db, "diff", "--wraps", "0")
     assert zero.returncode == 1 and "at least 1" in zero.stderr

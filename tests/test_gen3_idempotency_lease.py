@@ -48,7 +48,8 @@ def test_t4_an_idempotency_key_reused_for_another_request_is_refused(tmp_path):
     assert _count(s, "episodes") == 1
     # B3 L3 r1 U3: ids derive from content and timestamp, so a deleted episode
     # recreated with another type reuses the id; the keyed retry is refused.
-    ts = "2026-10-23T01:00:00.000000Z"
+    # Pin the first two days independently of today and the local time zone.
+    ts = "2001-10-23T01:00:00.000000Z"
     gone = s.record("aba", EpisodeType.OBSERVATION, timestamp=ts, idempotency_key="req-aba")
     s.delete(gone.id)
     assert s.record("aba", EpisodeType.DECISION, timestamp=ts).id == gone.id
@@ -57,14 +58,16 @@ def test_t4_an_idempotency_key_reused_for_another_request_is_refused(tmp_path):
     assert erased.value.reason == "effect_erased"
     # B3 L3 r2 V2: set_trust after a keyed record is not an erasure; the retry
     # replays the same episode.
-    trusted = s.record("trust moves", EpisodeType.OBSERVATION, idempotency_key="req-trust")
+    later = "2001-10-25T01:00:00.000000Z"
+    trusted = s.record("trust moves", EpisodeType.OBSERVATION, timestamp=later, idempotency_key="req-trust")
     s.set_trust(trusted.id, "external")
-    assert s.record("trust moves", EpisodeType.OBSERVATION,
+    assert s.record("trust moves", EpisodeType.OBSERVATION, timestamp=later,
                     idempotency_key="req-trust").id == trusted.id
 
     # The save: a keyed retry gets its result where an unkeyed one is a phantom
     # re-save, and the same key with other text changes nothing.
     p = prepare_wrap(s, idempotency_key="prep-1")
+    assert "aba" in p["step"]["user"] and "trust moves" not in p["step"]["user"]
     assert prepare_wrap(s, idempotency_key="prep-1") == p  # rebuilt from the open snapshot
     # r1 T4: the key row keeps the wrap token, never the package's episode text.
     row = s._conn.execute("SELECT result_json FROM idempotency_keys WHERE key = 'prep-1'").fetchone()
@@ -101,7 +104,9 @@ def test_t4_an_idempotency_key_reused_for_another_request_is_refused(tmp_path):
     assert closed.value.reason == "wrap_closed"
     # B3 L3 r1 U4: a replay that would rebuild another package is refused.
     s.record("idem three", EpisodeType.OBSERVATION)
-    prepare_wrap(s, idempotency_key="prep-2")
+    p2 = prepare_wrap(s, idempotency_key="prep-2")
+    assert any(line.startswith("[relayed: external;") and "trust moves" in line
+               for line in p2["step"]["user"].splitlines())
     s.save_continuity(_TEXT.replace("Active.", "Moved."))
     with pytest.raises(IdempotencyConflictError) as moved:
         prepare_wrap(s, idempotency_key="prep-2")

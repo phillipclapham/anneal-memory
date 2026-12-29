@@ -849,6 +849,7 @@ def cmd_stale(args: argparse.Namespace) -> None:
     """Print the lines of the memory file that are past their date."""
     from datetime import date as _date
 
+    from .rolling import _excerpt_notice
     from .staleness import by_line, find_stale, format_report
 
     try:
@@ -863,17 +864,19 @@ def cmd_stale(args: argparse.Namespace) -> None:
     if text is None:
         print("No memory file yet, so no line is past its date.", file=sys.stderr)
         sys.exit(1)
+    notice = _excerpt_notice(text)
     stale = find_stale(text, today)
-    grouped = by_line(stale)
     if args.json:
+        grouped = by_line(stale)
         _print_json({
+            **({"notice": notice.rstrip()} if notice else {}),
             "today": today.isoformat(),
             "count": len(grouped),
             "lines": [{"line": n, "dates": [d.isoformat() for d in dates], "text": text, "clauses": clauses}
                       for n, text, dates, clauses in grouped],
         })
     else:
-        print(format_report(stale, today))
+        print(notice + format_report(stale, today))
 
 
 def cmd_record(args: argparse.Namespace) -> None:

@@ -216,12 +216,13 @@ def _seed_budget_error(seeds: list[tuple[str, str]]) -> str | None:
             f"(the largest, {name}, to {biggest})")
 
 
-# The first line of every orient reply. The memory is written by its owner's agent in
-# its own first person; without this a chat reads itself as that agent.
+# Separate the reader from the memory without assigning every first-person
+# remark to the same speaker. Both continuity and seeds can relay other voices.
 ORIENT_FRAMING = (
     "This is memory kept by its owner and the agent that works with them, served to you "
-    "read-only. A first person inside it (\"I\", \"my\") is that agent's voice, not yours: "
-    "you are your own mind reading another's memory, not that agent.")
+    'read-only. You are not that agent. Neither "I" nor "my" refers to you. '
+    "The text may quote or paraphrase others; do not infer who spoke from a pronoun.")
+
 
 def _orient_text(continuity: str, seeds: list[tuple[str, str]], tag: str) -> str:
     parts = [ORIENT_FRAMING,

@@ -390,6 +390,22 @@ class TestANewerSchemaIsRefusedTheWayTheSidecarsRefuseIt:
                 for node in ast.walk(fn)
             )
 
+        # A public method can delegate the entire write to its private
+        # implementation (wrap_started -> _wrap_started). Keep the public
+        # name in the contract. Require both the call and the commit.
+        private_committers = {m.name for m in methods if m.name.startswith("_") and commits(m)}
+
+        def delegates_commit(fn):
+            target = "_" + fn.name
+            return target in private_committers and any(
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == target
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "self"
+                for node in ast.walk(fn)
+            )
+
         # ``close``, ``set_consolidate_requires_baton`` and ``outbox_requeue``
         # read the flag to REFUSE inside a batch rather than to defer, so each is governed by
         # its own refusal, not by this contract. Named rather than
@@ -411,7 +427,7 @@ class TestANewerSchemaIsRefusedTheWayTheSidecarsRefuseIt:
             m.name
             for m in methods
             if not m.name.startswith("_")
-            and commits(m)
+            and (commits(m) or delegates_commit(m))
             and not reads_defer_commit(m)
         }
 

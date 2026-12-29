@@ -24,9 +24,51 @@ There is one consolidation method, a rolling rewrite.
 
 A catch-up over several days is several steps in order, each one starting from the file the last one saved. It is never one merged log. After a save, `pending_count` says how many episodes are still waiting; if it is not zero, prepare the next step.
 
-The save checks what the reply answers, never what the file says. It refuses an empty reply, and a reply over the step's limit: 26,000 characters by default, set with `--max-chars` / `max_chars` on `prepare_wrap`, and the save accepts no other limit. It requires the token of the step `prepare_wrap` opened, since without it a save cannot tell which step the reply answers. On a store that requires the baton, a step prepared under the gate must be saved by the session that prepared it, naming that session's id. The baton holder cannot commit another session's step, so a take of the baton does not move an open step. To abandon one, cancel it under its preparing session: `wrap-cancel --wrap-token <token> --prepare-id <its prepare id> --session-id <preparing session>`, where the prepare id is the one that step's prepare returned and `wrap-status` shows, and the session id is the `wrap_gated_session` that `wrap-status --json` shows. A step prepared by a version before 4.2 has no prepare id and is cancelled by its token alone. Then prepare again from the new holder. The save reads the open wrap again under its write lock, and refuses the reply if the wrap has changed since the save first read it: its prepare time, the list of episodes frozen into it, its limit, its preparing session, or the memory file. It also refuses if any episode frozen into the wrap was deleted or pruned after prepare, since the reply may carry its content: cancel the wrap and prepare again. Do not reuse a caller-supplied token. A reply written for a wrap that was cancelled and prepared again under the same token cannot be reliably told apart from a reply for the new wrap when the token is all the save is given. Pass the save the `prepare_id` that the same `prepare_wrap` returned too (CLI: the `Prepare id:` line, `save-continuity --prepare-id`), and it refuses a reply to any other wrap. The CHANGELOG says what the checks can and cannot see. The save checks nothing about the content: there is no required section layout and nothing is parsed out of the file. The prompt asks the model to keep what would change how the assistant works with this user or what it should do next, drop what is finished or superseded, and stay under the limit. How the file is organised is the model's call.
+The save checks what the reply answers, never what the file says. It refuses empty prose, and a file (including any library notice) over the step's limit: 26,000 characters by default, set with `--max-chars` / `max_chars` on `prepare_wrap`, and the save accepts no other limit. It requires the token of the step `prepare_wrap` opened, since without it a save cannot tell which step the reply answers. On a store that requires the baton, a step prepared under the gate must be saved by the session that prepared it, naming that session's id. The baton holder cannot commit another session's step, so a take of the baton does not move an open step. To abandon one, cancel it under its preparing session: `wrap-cancel --wrap-token <token> --prepare-id <its prepare id> --session-id <preparing session>`, where the prepare id is the one that step's prepare returned and `wrap-status` shows, and the session id is the `wrap_gated_session` that `wrap-status --json` shows. A step prepared by a version before 4.2 has no prepare id and is cancelled by its token alone. Then prepare again from the new holder. The save reads the open wrap again under its write lock, and refuses the reply if the wrap has changed since the save first read it: its prepare time, the list of episodes frozen into it, its limit, its preparing session, or the memory file. It also refuses if any episode frozen into the wrap was deleted or pruned after prepare, since the reply may carry its content: cancel the wrap and prepare again. Do not reuse a caller-supplied token. A reply written for a wrap that was cancelled and prepared again under the same token cannot be reliably told apart from a reply for the new wrap when the token is all the save is given. Pass the save the `prepare_id` that the same `prepare_wrap` returned too (CLI: the `Prepare id:` line, `save-continuity --prepare-id`), and it refuses a reply to any other wrap. The CHANGELOG says what the checks can and cannot see. Apart from recognising an echoed leading notice, the save does not interpret the prose or require a section layout. The prompt asks the model to keep what would change how the assistant works with this user or what it should do next, drop what is finished or superseded, and stay under the limit. How the file is organised is the model's call.
 
 A refused save writes nothing; follow what the refusal says. Every previous version of the file stays in the database (`history` and `diff` show them), so a fact that a rewrite dropped can be found and put back. See [Recovering an older version](#recovering-an-older-version).
+
+### Who said it?
+
+Label what you pass in. `prepare_wrap` marks relayed lines in the log, including
+continuation lines. It uses the stored origin (`external`, `tool`, `operator`)
+and also marks low effective trust (`external`, `tool`). These classes describe
+inputs, not verified authors. Raising trust does not erase a stored origin.
+
+For a step with those inputs, **the library** starts the saved file with a
+`[anneal: UNVERIFIED REWRITE ...]` notice. It applies to **all the prose below**,
+even a sentence in the first person. Suppose a tool reports a delivery date,
+the writer calls it a promise, and tomorrow's writer drops the date entirely.
+Both files still carry `tool`. A free rewrite cannot tell us which claims came
+from the report, or even if any survived. Losing precision is deliberate.
+
+The notice is about the **rewrite**, not the original speaker. Even when
+`operator` is the only class listed, a trusted person's “do not send” could
+become “send” in the rewrite. Look up what they actually said. The classes
+track the entire rewrite history, not just the last step.
+
+Keep passing the whole reply. The prompt gives the smaller prose budget; the
+notice counts inside `max_chars`. An echoed standard notice at the top is
+replaced, not stacked. A reply that won't fit is refused, never clipped.
+An old file loads unchanged. Its first rewrite gets `unknown` if the library
+cannot account for its origin; so does a save for a prepare without a source
+record. `unknown` stays through subsequent rewrites, alongside any newly
+identified classes. There is no expiry or review that clears it.
+Upgrade **all writers**: older writers, raw `Store.save_continuity`,
+manual edits and restoring an old version can all bypass the mark. The marked
+prompt has not been benchmarked. The original prompt and output format remain
+for agent-only steps starting empty or from a known agent-only wrap.
+
+**Before relying on memory:** keep the first line with any excerpt. The
+`stale` command and MCP tool repeat the file notice. In `stale --json`,
+carry the optional top-level `notice` with any lines or clauses you extract.
+Don't expect an excerpt from `find_stale` or a `diff` to include the notice;
+read the corresponding full version. Review `history` and `diff`, check
+claims against original episodes, and get actual authorization separately.
+Don't run a writer with tools. This covers correctly
+labelled inputs to a fresh-context rewrite, not unlabelled material, invented
+facts, or content from another context. No notice, including its absence, is
+evidence of truth or authority.
 
 ## Quick start
 
@@ -340,11 +382,11 @@ The CLI equivalents are `anneal-memory verify`, `audit --since 7d` and `audit-re
 
 ## Security
 
-**What 4.0 does and does not check.** The memory file is whatever the model wrote. anneal-memory checks its size and that it answers the open step; it does not check what the file says against the episodes. A false episode that reaches the log can reach the file. What the package gives you is a way to see and undo that:
+**What the wrap does and does not check.** The prose is what the model wrote. anneal-memory checks its size and that it answers the open step; it does not check what the file says against the episodes. A false episode that reaches the log can reach the file. What the package gives you is a way to see and undo that:
 
 - Every version of the file is kept and listed by `history` and `diff`, so a rewrite can be reviewed, and a bad one can be reverted (`revert-wrap`, from the second wrap on, or on any store that already had a memory file) or rewritten.
 - The audit trail records what was recorded and when, tamper-evidently.
-- **What the step shows the model.** The log lines carry only the time, the type and the text. An episode recorded with a lower trust class (`external`, `tool`) is not marked as such in the prompt, and whatever the model writes becomes the memory every session loads. Record only what you would put in the memory, and read each new memory file before it is loaded (`history` and `diff` show what changed).
+- **What survives a rewrite.** [Relayed input is marked](#who-said-it) in the prompt and on the whole saved file, not tracked sentence by sentence. Review each new file before use.
 - Consolidation is gated to an operator-claimed session by default (the baton), so an agent cannot rewrite the file unbidden.
 - Episodes carry a **trust class** (`agent` by default). A host that relays tool output or web content records it with `trust="tool"` or `trust="external"` (`record --trust`, the MCP `record` argument). MCP `recall` lists those after the rest, under a heading that says they are data, not instructions, and a lower-trust episode cannot supersede a higher-trust one. The trust label is the host's statement: unlabelled content reads as the agent's own, so this holds only as far as the host labels its tool boundary. The `Store` constructor sets a trust ceiling, and the MCP server opens at `agent`, so an agent cannot label its own write `operator`. The CLI raises a class above `agent` only after a yes on a terminal or `ANNEAL_OPERATOR=1`.
 - Because the wrap prompt includes the day's log, an episode that contains instructions is read by the model that does the rewrite. Run the step on a model and in a context that cannot take actions, which the fresh-context rule already asks for.

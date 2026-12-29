@@ -153,6 +153,54 @@ class RewriteSources(unittest.TestCase):
             save(s, p, 'new file')
             self.marked(s, 'unknown', 'new file')
 
+    def test_step_limits_and_episode_sources_across_days_and_replay(self):
+        with Store(self.path) as s:
+            for day, trust in enumerate(('agent', 'external', 'agent', 'external'), 1):
+                s.record('forecast', 'observation', trust=trust,
+                         timestamp=f'2026-04-{day:02}T12:00:00Z')
+            for day in range(1, 5):
+                args = dict(tz='UTC', max_chars=3000, idempotency_key=f'day-{day}')
+                p = prepare_wrap(s, **args)
+                step = p['step']
+                self.assertEqual(step['sources'], [] if day == 1 else ['external'])
+                self.assertEqual(step['episode_sources'], ['external'] if day in (2, 4) else [])
+                self.assertEqual(step['max_chars'], 3000)
+                n = step['prose_max_chars']
+                self.assertEqual(n == 3000, day == 1)
+                if day == 4:
+                    # Same day but not in the open slice.
+                    s.record('late', 'observation', trust='tool', timestamp='2026-04-04T13:00:00Z')
+                again = prepare_wrap(s, **args)
+                for key in ('sources', 'episode_sources', 'prose_max_chars'):
+                    self.assertEqual(again['step'][key], step[key])
+                step['episode_sources'].clear()
+                self.assertEqual(step['sources'], [] if day == 1 else ['external'])
+                step['sources'].clear()
+                with self.assertRaisesRegex(ValueError, 'over the'):
+                    save(s, again, 'é' * (n + 1))
+                self.assertEqual(save(s, again, 'é' * n)['chars'], 3000)
+
+    def test_replay_of_pre_notice_prompt_reports_what_save_accepts(self):
+        with Store(self.path) as s:
+            s.record('weather', 'observation')
+            args = dict(tz='UTC', max_chars=3000, idempotency_key='old')
+            first = prepare_wrap(s, **args)
+            record = json.loads(s._get_metadata('wrap_prepare_id'))
+            del record['sources']  # as in a keyed prepare before notices
+            with s._batch():
+                s._conn.execute("UPDATE metadata SET value=? WHERE key='wrap_prepare_id'", (json.dumps(record),))
+            p = prepare_wrap(s, **args)
+            step = p['step']
+            self.assertEqual(step['prompt'], first['step']['prompt'])
+            self.assertEqual(step['sources'], ['unknown'])
+            self.assertEqual(step['episode_sources'], [])
+            n = step['prose_max_chars']
+            self.assertLess(n, step['max_chars'])
+            with self.assertRaisesRegex(ValueError, 'over the'):
+                save(s, p, 'a' * (n + 1))
+            self.assertEqual(save(s, p, 'a' * n)['chars'], 3000)
+            self.marked(s, 'unknown', 'a' * n)
+
     def test_old_open_prepare_record_has_no_classes(self):
         with Store(self.path) as s:
             s.record('date', 'observation')

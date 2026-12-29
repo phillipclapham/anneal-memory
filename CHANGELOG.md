@@ -6,6 +6,7 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ### Added
 - **A rewrite says what went into it.** `prepare_wrap` marks every line of a relayed episode (`external`, `tool`, `operator`, or a lowered effective trust) in the prompt, and the save starts the memory file with a notice, `[anneal: UNVERIFIED REWRITE | rewrite history includes: ...]`. The library writes it from what the step was prepared on, so a writer that drops, changes or copies it makes no difference. It stays through later rewrites, reverts to a marked version, and deletion of the episode. Before, a tool's report rewritten as "I chose" was loaded by the next session as the agent's own words. The notice covers the whole file; it cannot say which sentence came from where. README, "Who said it?", has the limits.
+- `prepare_wrap` and `prepare-wrap --json` give every ready step three more fields. `prose_max_chars` is the exact prose limit inside the unchanged `max_chars` file cap. `sources` lists the notice classes including inherited ones, `episode_sources` just those from this slice, even if already inherited. Both lists are sorted, without duplicates, and `[]` for none.
 - `stale` (CLI and MCP) repeats the notice above its lines, and `stale --json` has an optional top-level `notice`.
 
 ### Changed

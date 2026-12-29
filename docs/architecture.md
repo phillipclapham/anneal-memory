@@ -28,7 +28,7 @@ Three decisions follow from that.
 
 **The step runs in a fresh context.** The model sees the prompt and nothing from the session that asked for the wrap. The agent that did the day's work is attached to it. A fresh reader asks only what the file should say given the log.
 
-**The save checks little.** The reply must be non-empty, at most the character cap (26,000 by default), and must answer the step that was opened. It is not parsed. Whatever the file contains is the model's choice, and the check that matters is a human or a later reader looking at it. That is why every version is kept: a rewrite that dropped something is found with `history` and `diff` and the dropped fact is read back out of `identity_versions`.
+**The save checks little.** The reply must answer the open step. The model chooses the prose, which must be nonempty and fit alongside any library notice within the file cap (26,000 characters by default). A human or a later reader still has to judge what the prose says. That is why every version is kept: a rewrite that dropped something is found with `history` and `diff` and the dropped fact is read back out of `identity_versions`.
 
 Earlier versions asked the model to write a fixed set of sections and checked the result against rules about its layout and contents, including a shrink gate. That added a lot of code and a set of rules the model had to satisfy, and 4.0 removed it. The README's [Security](../README.md#security) section says what that means for how far you can trust the file.
 

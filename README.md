@@ -47,12 +47,21 @@ The notice is about the **rewrite**, not the original speaker. Even when
 become “send” in the rewrite. Look up what they actually said. The classes
 track the entire rewrite history, not just the last step.
 
+On a ready step (Python or `prepare-wrap --json`), use `step["prose_max_chars"]`
+for the writer's character limit. `step["sources"]` lists the classes the save
+will name. To see whether **this slice** brings in marked episodes, read
+`step["episode_sources"]`: a second `external` still appears here, even when
+`external` is already on the file. Both lists are empty for a clean start with
+only agent episodes. Neither list identifies the speaker of a sentence.
+
 Keep passing the whole reply. The prompt gives the smaller prose budget; the
 notice counts inside `max_chars`. An echoed standard notice at the top is
 replaced, not stacked. A reply that won't fit is refused, never clipped.
 An old file loads unchanged. Its first rewrite gets `unknown` if the library
 cannot account for its origin; so does a save for a prepare without a source
-record. `unknown` stays through subsequent rewrites, alongside any newly
+record. On a successful retry of such an old prepare, the original prompt can
+still give the full cap: follow `prose_max_chars` for what fits now.
+`unknown` stays through subsequent rewrites, alongside any newly
 identified classes. There is no expiry or review that clears it.
 Upgrade **all writers**: older writers, raw `Store.save_continuity`,
 manual edits and restoring an old version can all bypass the mark. The marked

@@ -196,6 +196,11 @@ def _notice(sources: tuple[str, ...]) -> str:
     )
 
 
+def _prose_max_chars(limit: int, notice: str) -> int:
+    """Room left for prose after the entire notice, including its blank line."""
+    return limit - len(notice)
+
+
 def _notice_sources(line: str) -> tuple[str, ...]:
     """Recognise only a complete canonical notice. Never infer 'clean' from prose."""
     if not line.startswith(_NOTICE_START):
@@ -317,7 +322,7 @@ def build_prompt(
     is now and what to aim for.
     """
     current = memory if memory and memory.strip() else EMPTY_MEMORY
-    budget = max_chars - len(_notice(step.sources))
+    budget = _prose_max_chars(max_chars, _notice(step.sources))
     system = SYSTEM_TEMPLATE.replace("{max_chars}", _n(budget))
     if step.sources:
         system = system.replace(
@@ -395,7 +400,7 @@ def _marked_reply(text: object, limit: int, sources: tuple[str, ...]) -> str:
                 offset += 1
         text = text[offset:]
     try:
-        return notice + check_reply(text, limit - len(notice))
+        return notice + check_reply(text, _prose_max_chars(limit, notice))
     except ValueError as exc:
         raise ValueError(
             f"{len(notice)} of the {_n(limit)} characters are reserved for the "

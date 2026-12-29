@@ -10,7 +10,7 @@ Your data is safe. **No table is dropped and no row is deleted.** A 3.x store op
 
 `prepare_wrap` opens one step: the oldest calendar day of episodes that are not wrapped yet. It returns a fixed prompt filled with the current memory file and that day's log. You run the prompt in a fresh context, and you pass the model's whole reply to `validated_save_continuity`. A catch-up over several days is several steps in order. The README section "How the wrap works" has the full description.
 
-The save checks that the reply is a non-empty string, at most the step's limit (26,000 by default), and answers the step that was opened (the wrap token, which is required: without it a save cannot tell which step the reply answers). It checks nothing else. Every earlier version of the file is kept, so a dropped fact can be recovered.
+The save checks that the reply is a non-empty string, whose prose fits inside the file limit (26,000 characters by default, including any library notice), and answers the step that was opened (the wrap token, which is required: without it a save cannot tell which step the reply answers). It checks nothing else. Every earlier version of the file is kept, so a dropped fact can be recovered.
 
 ## Who has to change what
 
@@ -135,7 +135,8 @@ validated_save_continuity(store, text, *, wrap_token=None, max_chars=None, sessi
 `prepare_wrap` returns `{status, message, episode_count, pending_count, wrap_token, step}` and, from 4.2, `prepare_id` (an id new for every wrap; `None` unless the status is `"ready"`, and on a keyed retry of a wrap an earlier version opened).
 
 - `status` is `"ready"`, `"empty"` or `"downgraded"` (the baton gate declined, so the call is capture-only).
-- `step` is `None` unless the status is `"ready"`. Then it holds `day`, `chunk`, `chunks`, `episodes`, `steps_remaining`, `max_chars`, `memory_chars`, `system`, `user` and `prompt` (`system` and `user` as one text).
+- `step` is `None` unless the status is `"ready"`. Then it holds `day`, `chunk`, `chunks`, `episodes`, `steps_remaining`, `max_chars`, `prose_max_chars`, `sources`, `episode_sources`, `memory_chars`, `system`, `user` and `prompt` (`system` and `user` as one text).
+- From 4.4, `prose_max_chars` is the prose limit after reserving room for any notice. Keep `max_chars` as the file cap. `sources` lists the notice classes including inherited ones, `episode_sources` the classes of this slice alone. Both are sorted, distinct and `[]` for none.
 - Gone from `PrepareWrapResult`: `package`, `assoc_context`, `uncovered_proven_to_check`, `schema_warning`, `crystallization_candidates` and `rewarm_candidates`.
 
 `validated_save_continuity` returns `{path, chars, episodes_compressed, pending_count, content_hash, wrap_result}`. `SaveContinuityResult` lost its graduation, demotion, citation, association, pattern, schema, section and drift fields (`composted`, `stale_state`, `durable_warnings`, `drift`, `graduations_validated`, `graduations_demoted`, `demoted`, `bare_demoted`, `citation_reuse_max`, `citation_spread`, `omitted_patterns`, `cross_session_collisions`, `contradictions`, `carried_forward`, `associations_formed`, `associations_strengthened`, `associations_decayed`, `sections` and the rest of that group). A keyed retry returns the replay subset, marked `replayed`, as before; `SaveContinuityReplayResult` lost its two graduation counts.

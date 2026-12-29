@@ -445,7 +445,13 @@ class WrapStepDict(TypedDict):
     is when a day's log was too long for one step. They count the slices of the day's
     episodes still unwrapped when the step was planned: once a slice is saved, the next
     ``prepare_wrap`` plans only what is left, so the last slice of a long day reads
-    ``0`` of ``1``."""
+    ``0`` of ``1``.
+
+    ``max_chars`` caps the file. ``prose_max_chars`` caps the writer's prose after
+    allowing for the notice. ``sources`` lists the notice classes for the save,
+    including inherited ones; ``episode_sources`` lists the classes from this slice
+    alone, even when also inherited. Both are sorted, distinct and empty for none.
+    These describe inputs, not who said what."""
 
     day: str
     chunk: int
@@ -453,6 +459,9 @@ class WrapStepDict(TypedDict):
     episodes: int
     steps_remaining: int
     max_chars: int
+    prose_max_chars: int
+    sources: list[str]
+    episode_sources: list[str]
     memory_chars: int
     system: str
     user: str

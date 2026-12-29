@@ -265,6 +265,8 @@ def _ready(
     max_chars: int,
     wrap_token: str,
     *,
+    episode_sources: tuple[str, ...],
+    save_sources: tuple[str, ...],
     prunes: bool = False,
     prepare_id: str | None = None,
 ) -> PrepareWrapResult:
@@ -278,6 +280,9 @@ def _ready(
         episodes=len(step.episode_ids),
         steps_remaining=steps_after,
         max_chars=max_chars,
+        prose_max_chars=rolling._prose_max_chars(max_chars, rolling._notice(save_sources)),
+        sources=list(save_sources),
+        episode_sources=list(episode_sources),
         memory_chars=len(memory) if memory else 0,
         system=system,
         user=user,
@@ -318,7 +323,8 @@ def _replay_prepare(
     prepare_id = stored.get("prepare_id") if isinstance(stored, dict) else None
     with store._db_boundary("load_wrap_snapshot"), store._read_snapshot():
         snapshot = store.load_wrap_snapshot()
-        open_prepare_id = store._wrap_prepare_id()
+        prepare_record = store._wrap_prepare_record()
+        open_prepare_id = prepare_record.get("id")
     if (snapshot is None or wrap_token is None or snapshot["token"] != wrap_token
             or (prepare_id is not None and open_prepare_id != prepare_id)):
         raise IdempotencyConflictError(
@@ -356,10 +362,9 @@ def _replay_prepare(
     memory = store.load_continuity()
     prunes = store._prunes_episodes()
     steps = rolling.plan_steps(_rows(step_eps), tz=tz, labels=labels)
-    if steps:
-        steps[0] = _inherit(store, steps[0], memory)
-    if len(steps) != 1 or _fingerprint(
-            steps[0], memory, max_chars, prunes) != stored.get("package_sha256"):
+    step = _inherit(store, steps[0], memory) if len(steps) == 1 else None
+    if step is None or _fingerprint(
+            step, memory, max_chars, prunes) != stored.get("package_sha256"):
         raise IdempotencyConflictError(
             "prepare_wrap: this idempotency key's prompt can no longer be rebuilt "
             f"as it was returned (its sources moved since wrap {wrap_token!r} was "
@@ -380,7 +385,6 @@ def _replay_prepare(
     # The slice numbers are those the first call returned, kept in the key row: planned
     # from the frozen episodes alone, a slice of a long day would read as a whole day.
     # A row from before they were kept holds neither, and keeps the re-planned numbers.
-    step = steps[0]
     if "chunk" in stored or "chunks" in stored:
         chunk, chunks = stored.get("chunk"), stored.get("chunks")
         if not (
@@ -393,8 +397,12 @@ def _replay_prepare(
                 "first call's step cannot be returned. Nothing was written.",
                 operation="wrap_started", path=str(store.path), reason="malformed_row")
         step = replace(step, chunk=chunk, chunks=chunks)
+    # Preserve the replayed prompt. A pre-notice open wrap can reproduce its
+    # agent-only prompt yet lack a source record: save reserves for unknown.
     return _ready(step, len(rest), len(window), memory, max_chars, wrap_token,
-                    prunes=prunes, prepare_id=prepare_id)
+                  episode_sources=steps[0].sources,
+                  save_sources=rolling._frozen_sources(prepare_record.get("sources")),
+                  prunes=prunes, prepare_id=prepare_id)
 
 
 def prepare_wrap(
@@ -426,7 +434,12 @@ def prepare_wrap(
 
     Non-agent origins and low effective trust are marked. These and unknown prior
     memory reserve room for a notice inside the file limit. Its scope is the
-    entire file, not individual claims; the prompt states the smaller prose budget.
+    entire file, not individual claims. ``step["prose_max_chars"]`` is the limit on
+    prose after reserving that space inside ``step["max_chars"]``. ``step["sources"]``
+    lists the notice classes, including inherited ones. ``step["episode_sources"]``
+    lists just this slice's classes. Both are sorted and unique, or empty lists.
+    A replay of a pre-notice prompt keeps its wording; use the step fields for
+    the current save's limit and notice.
 
     The step freezes its source classes, episode ids and a token. Episodes recorded after
     this call belong to a later step. One wrap is open at a time: a second prepare while
@@ -615,6 +628,7 @@ def prepare_wrap(
     prepare_id = uuid.uuid4().hex
     prunes = store._prunes_episodes()
     result = _ready(step, len(steps) - 1, len(episodes), memory, limit, wrap_token,
+                    episode_sources=steps[0].sources, save_sources=step.sources,
                     prunes=prunes, prepare_id=prepare_id)
     extras: dict[str, Any] = {"prepare_id": prepare_id}
     if token_bound:

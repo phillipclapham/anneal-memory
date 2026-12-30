@@ -1,8 +1,8 @@
 # CrewAI Integration
 
-anneal-memory integrates with CrewAI through the **event bus** — a `BaseEventListener` that listens for task and crew lifecycle events. This is the cleanest integration path: non-invasive, no monkey-patching, captures everything.
+anneal-memory integrates with CrewAI through the **event bus** — a `BaseEventListener` that listens for task and crew lifecycle events. The example below records completed tasks without changing the agents.
 
-> The examples were run against `crewai` 1.15.54 on Python 3.13 and 3.10 in December 2026 (the Complete Example again on 3.14 and 3.10, with its memory reaching the task prompt and the wrap finished before exit), with a scripted OpenAI-compatible model (`crewai.LLM(model="openai/...", base_url=...)`). Sync event handlers run on CrewAI's own worker threads, not the thread that built the listener; `task_callback` and the `CrewBase` hooks ran on the kickoff thread.
+> The original examples were run against `crewai` 1.15.54 on Python 3.13 and 3.10 in December 2026 (the Complete Example again on 3.14 and 3.10, with its memory reaching the task prompt and the wrap finished before exit), with a scripted OpenAI-compatible model (`crewai.LLM(model="openai/...", base_url=...)`). Sync event handlers run on CrewAI's own worker threads, not the thread that built the listener. A tool call can also put `step_callback` on another thread. Open a store on the thread that uses it, even in a callback.
 >
 > **Python compatibility:** earlier releases of CrewAI's `tiktoken` dependency had no prebuilt wheel for Python 3.14; in December 2026 `crewai` 1.15.54 installed and ran on it.
 
@@ -25,6 +25,14 @@ CrewAI's event bus emits structured events at every lifecycle boundary:
 | `ToolUsageFinishedEvent` | Tool completes | Record tool results |
 | `CrewKickoffCompletedEvent` | Crew finishes | Trigger wrap sequence |
 
+## Whose answer is it?
+
+A tool with `result_as_answer=True` can supply the task's answer directly. In CrewAI 1.15.54 a test tool generated a fresh meter reading **after** the model spoke. Both `TaskCompletedEvent.output.raw` and the task callback's `output.raw` held that reading. Both still named the agent's role in `.agent`.
+
+The `source` argument to `store.record()` tracks the returning role. It does **not** establish authorship. `TaskOutput` has no direct-answer flag. In both examples `task_trust` checks the tools on the **task and its agent**. If any could answer directly, it marks the outcome `external` (relayed data), even when the model ended up answering. A wrap that includes it will carry the notice. A known tool result, like the step below, gets `tool`.
+
+**Limit:** these examples assume fixed tools, listed in full, and an assigned agent answering its own task. The check can miss direct answers from tools outside those lists (for example, tools added at runtime, delegation or MCP). If that's possible, use `trust="external"` for those outcomes rather than `task_trust`, or record them yourself where you know the source.
+
 ## Complete Example
 
 ```python
@@ -38,6 +46,17 @@ from crewai.events import (
     TaskCompletedEvent,
     ToolUsageFinishedEvent,
 )
+
+
+def task_trust(task):
+    # No task match, missing tool list or unknown flag? Treat as relayed.
+    for owner in (task, getattr(task, "agent", None)):
+        tools = getattr(owner, "tools", None)
+        if tools is None or any(
+            getattr(tool, "result_as_answer", None) is not False for tool in tools
+        ):
+            return "external"
+    return "agent"
 
 
 class AnnealMemoryListener(BaseEventListener):
@@ -82,7 +101,7 @@ class AnnealMemoryListener(BaseEventListener):
             """Record task output as an episode."""
             # TaskCompletedEvent carries a TaskOutput object on event.output
             # with .raw (the rendered task output text) and .agent (the role
-            # string of the agent that produced it). Use these — there is no
+            # string, even for a direct tool answer). Use these — there is no
             # .result_summary or .worker_id on the event itself.
             if event.output and event.output.raw:
                 with self.open_store() as store:
@@ -90,12 +109,12 @@ class AnnealMemoryListener(BaseEventListener):
                         event.output.raw[:500],
                         EpisodeType.OUTCOME,
                         source=event.output.agent or "crew",
+                        trust=task_trust(source),  # source here is the Task
                     )
 
         @crewai_event_bus.on(ToolUsageFinishedEvent)
         def on_tool_done(source, event):
-            """Record tool results as episodes."""
-            # Tool results often contain valuable observations
+            # Not recorded separately. If you add a write here, use trust="tool".
             pass
 
         @crewai_event_bus.on(CrewKickoffCompletedEvent)
@@ -163,25 +182,56 @@ crewai_event_bus.flush(timeout=None)
 
 ## Alternative: Task and Step Callbacks
 
-For simpler integrations, use CrewAI's built-in callback parameters:
+For a single crew (replace the `...` below with your agents and tasks), use CrewAI's built-in callback parameters. In 1.15.54 the task callback gets the same output object the task holds. Match by identity, not role, text or which step ran last. No match means `external`.
+
+The step callback records the tool result once as an observation, not the `AgentFinish` that can repeat it. A direct answer can therefore appear twice: as a tool observation and as a task outcome. Omit `step_callback` if you only want outcomes.
 
 ```python
 from anneal_memory import Store, EpisodeType
 from crewai import Crew
 
-store = Store("./memory.db", project_name="my-crew")
+
+def task_trust(task):
+    # No task match, missing tool list or unknown flag? Treat as relayed.
+    for owner in (task, getattr(task, "agent", None)):
+        tools = getattr(owner, "tools", None)
+        if tools is None or any(
+            getattr(tool, "result_as_answer", None) is not False for tool in tools
+        ):
+            return "external"
+    return "agent"
+
+
+def open_store():
+    return Store("./memory.db", project_name="my-crew")
 
 
 def on_task_complete(output):
     """Record each task's output as an episode."""
-    store.record(output.raw[:500], EpisodeType.OUTCOME, source=output.agent)
+    if output.raw:
+        task = next((t for t in crew.tasks if t.output is output), None)
+        with open_store() as store:
+            store.record(
+                output.raw[:500], EpisodeType.OUTCOME,
+                source=output.agent or "crew", trust=task_trust(task),
+            )
 
 
 def on_agent_step(step):
-    """Record each reasoning step."""
-    if hasattr(step, "output") and step.output:
-        store.record(str(step.output)[:300], EpisodeType.OBSERVATION)
+    """A step can carry a tool result and run on a worker thread."""
+    # ToolResult has .result and .result_as_answer; skip AgentFinish.
+    result = getattr(step, "result", None)
+    if result is None or not hasattr(step, "result_as_answer"):
+        return
+    text = str(result)[:300]
+    if text.strip():
+        with open_store() as store:
+            store.record(text, EpisodeType.OBSERVATION, source="crew-tool", trust="tool")
 
+
+# Create the database before any parallel tasks start.
+with open_store():
+    pass
 
 crew = Crew(
     agents=[...],
@@ -243,5 +293,5 @@ class MyCrew:
 
 - **Event bus vs callbacks:** The event bus (`BaseEventListener`) is richer — it captures tool usage, agent execution, and LLM calls in addition to task events. Use it for full integration. Callbacks are simpler for task-level-only recording.
 - **CrewAI's built-in Memory:** CrewAI has its own `Memory` class with LLM-based extraction and consolidation. anneal-memory differs in what it keeps: an append-only episode log, one memory file rewritten a day at a time with every version kept, and a hash-chained audit trail. It can run alongside CrewAI's memory or replace it.
-- **Multi-agent recording:** Use the `source` parameter on `store.record()` to attribute episodes to specific agents — this matters for per-agent identity tracking.
+- **Multi-agent recording:** `source` tracks the returning role. Set `trust` separately (see “Whose answer is it?”).
 - **The wrap:** The event listener records episodes automatically. The wrap is a separate model call per step, made after the crew finishes.

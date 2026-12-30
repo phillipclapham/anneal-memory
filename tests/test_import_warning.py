@@ -150,22 +150,64 @@ class ImportWarning(unittest.TestCase):
                 validated_save_continuity(s, 'Sunny', wrap_token=p['wrap_token'])
             self.assertEqual(s.last_wrap_id(), 0)
 
+    def test_direct_start_after_id_reuse_saves_only_the_current_row(self):
+        for pid in (None, 'f' * 32):
+            db = self.root / f'direct-{pid}.db'
+            with Store(db, keep_tombstones=False) as s:
+                first = s.record('Rain', 'observation')
+
+                def replace():
+                    self.assertTrue(s.delete(first.id))
+                    new = s.record('Rain', 'observation', timestamp=first.timestamp)
+                    self.assertEqual(new.id, first.id)
+                    return new
+
+                current = replace()
+                s.wrap_started(token='a' * 32, episode_ids=[current.id], prepare_id=pid)
+                later = replace()
+                with self.assertRaisesRegex(ValueError, 'deleted or pruned') as exc:
+                    validated_save_continuity(s, 'Rain', wrap_token='a' * 32, prepare_id=pid)
+                if pid is None:
+                    self.assertNotIn('before 4.2', str(exc.exception))
+                s.wrap_cancelled(expect_token='a' * 32, prepare_id=pid)
+                new_pid = 'e' * 32 if pid else None
+                s.wrap_started(token='b' * 32, episode_ids=[later.id], prepare_id=new_pid)
+            with Store(db) as reopened:
+                validated_save_continuity(reopened, 'Rain', wrap_token='b' * 32,
+                                          prepare_id=new_pid)
+                self.assertEqual(reopened.last_wrap_id(), 1)
+                self.assertIn('unknown', reopened.load_continuity())
+
     def test_freeze_at_prompt_read_not_at_wrap_open(self):
-        with Store(self.root / 'race.db', keep_tombstones=False) as s:
-            note = s.record('A', 'observation')
+        db = self.root / 'race.db'
+        with Store(db) as s:
+            note = s.record('Old rain', 'observation')
             start = s._wrap_started
 
             def replace_then_start(**kwargs):
-                self.assertTrue(s.delete(note.id))
-                new = s._import_record(note.id, content='B', episode_type='observation')
-                self.assertEqual(new.id, note.id)
+                with Store(db, keep_tombstones=False) as other:
+                    self.assertTrue(other.delete(note.id))
+                    new = other._import_record(note.id, content='New sun',
+                                               episode_type='observation')
+                    self.assertEqual(new.id, note.id)
                 return start(**kwargs)
 
             s._wrap_started = replace_then_start
-            p = prepare_wrap(s)
-            with self.assertRaisesRegex(ValueError, 'deleted or pruned'):
-                validated_save_continuity(s, 'Only saw A', wrap_token=p['wrap_token'])
+            args = dict(wrap_token='a' * 32, idempotency_key='forecast')
+            p = prepare_wrap(s, **args)
+            self.assertEqual(p['status'], 'downgraded')
+            self.assertIn('Retry', p['message'])
+            self.assertIsNone(p['step'])
+            self.assertIsNone(p['wrap_token'])
+            self.assertIsNone(p['prepare_id'])
+            self.assertIsNone(s.get_wrap_started_at())
             self.assertEqual(s.last_wrap_id(), 0)
+            s._wrap_started = start
+            again = prepare_wrap(s, **args)
+            self.assertEqual(again['status'], 'ready')
+            self.assertIn('New sun', again['step']['prompt'])
+            self.assertNotIn('Old rain', again['step']['prompt'])
+            validated_save_continuity(s, 'Sun', wrap_token=again['wrap_token'])
 
     def test_replacement_just_before_save_takes_lock(self):
         db = self.root / 'last.db'

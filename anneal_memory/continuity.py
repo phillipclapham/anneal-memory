@@ -41,6 +41,7 @@ from .store import (
     _idempotency_request_hash,
     _validate_idempotency_key,
     _WRAP_TOKEN_RE,
+    _WrapEpisodesMovedError,
     _continuity_lock_held,
     SaveAuthorityError,
     StoreDatabaseError,
@@ -675,6 +676,14 @@ def prepare_wrap(
             "Retry. Capture (afferent) is unaffected.",
             _pending_count(store),
         )
+    except _WrapEpisodesMovedError:
+        return _no_step(
+            "downgraded",
+            "Consolidate downgraded to capture-only (downgraded-episodes-changed): "
+            "an episode in the prompt was deleted or replaced while this call was "
+            "preparing, so no wrap was opened. Retry. Capture (afferent) is unaffected.",
+            _pending_count(store),
+        )
     except WrapContinuityMovedError:
         return _no_step(
             "downgraded",
@@ -1223,7 +1232,7 @@ def validated_save_continuity(
             if open_prepare_id is not None else
             f"{by_hand} (MCP: "
             f"wrap_cancel with that wrap_token; the token is the one session {gated_by!r}'s "
-            "prepare_wrap returned; this wrap was prepared by a version before 4.2 and has "
+            "prepare_wrap returned; this wrap has "
             "no prepare id, so it is cancelled by its token alone),"
         )
         if session_id is None:
@@ -1362,7 +1371,7 @@ def validated_save_continuity(
                         _session_id_flag(gated_by) if gated_by is not None else ""
                     ) + "`; MCP: wrap_cancel with that wrap_token" + (
                         f" and prepare_id {open_prepare_id}" if open_prepare_id is not None
-                        else "; this wrap was prepared by a version before 4.2 and has no "
+                        else "; this wrap has no "
                         "prepare id, so it is cancelled by its token alone"
                     ) + ") and prepare_wrap again."
                 )

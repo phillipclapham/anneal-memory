@@ -1054,6 +1054,10 @@ class WrapWindowMovedError(AnnealMemoryError):
         return (type(self), (self.expected, self.actual))
 
 
+class _WrapEpisodesMovedError(AnnealMemoryError):
+    """A row read for the prompt disappeared or was replaced before wrap start."""
+
+
 class WrapContinuityMovedError(AnnealMemoryError):
     """Raised by ``wrap_started(expect_continuity_sha256=...)`` when the
     continuity file changed between ``prepare_wrap``'s read and the wrap's start
@@ -8781,7 +8785,10 @@ class Store:
                 was shown for compression. Empty list is valid
                 (caller explicitly starting a wrap with no snapshot
                 content). Stored JSON-encoded in the
-                ``wrap_episode_ids`` metadata key.
+                ``wrap_episode_ids`` metadata key. A direct call freezes the rows
+                under this call's write lock, not at your earlier read. Use
+                :func:`prepare_wrap` to check for replacements since the prompt
+                was built as well.
             expect_continuity_sha256: SHA-256 of the continuity text the caller
                 composed from (:meth:`load_continuity`, ``""`` for no file).
                 Compared under this call's write lock, which every identity
@@ -9046,6 +9053,14 @@ class Store:
                 now_text = self.load_continuity() or ""
                 if hashlib.sha256(now_text.encode("utf-8")).hexdigest() != expect_continuity_sha256:
                     raise WrapContinuityMovedError()
+            # Only prepare_wrap can compare with the actual prompt. Direct callers
+            # still get a snapshot here, even without a prepare id. As before, they
+            # can name missing ids, but those can never pass the save's check.
+            live_keys = self._wrap_origin_keys_locked(ids_list)
+            if origin_keys is not None and (
+                len(live_keys) != len(set(ids_list)) or live_keys != origin_keys
+            ):
+                raise _WrapEpisodesMovedError("wrap_started: episodes changed; retry prepare_wrap")
             # Every wrap records the identity version it was prepared on, the
             # save's precondition leased or not (B3 L3 r1 U1). Without a token, a
             # live lease refuses the prepare (``lease_held``): a tokenless caller
@@ -9069,9 +9084,8 @@ class Store:
                 "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
                 ("wrap_prepare_id", json.dumps({
                     "id": prepare_id, "token": token, "started_at": started_now,
-                    "sources": sources,
-                    **({"origin_keys": origin_keys} if origin_keys is not None else {}),
-                }) if prepare_id is not None else ""),
+                    "sources": sources, "origin_keys": live_keys,
+                })),
             )
             self._conn.execute(
                 "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
@@ -9655,12 +9669,11 @@ class Store:
             started = self._get_metadata("wrap_started_at")
         return started if started else None
 
-    def _wrap_episodes_match_locked(
-        self, episode_ids: Iterable[str], prepare_record: dict[str, Any],
-    ) -> bool:
-        """In the replay's snapshot or the save's write transaction. A JSON
-        re-import can keep the id and even the text, but never the origin key.
-        Old prepares have only ids. Refuse an ambiguous one: a retirement is
+    def _wrap_origin_keys_locked(
+        self, episode_ids: Iterable[str], *, refuse_retired: bool = False,
+    ) -> dict[str, str]:
+        """Live rows only, in the caller's snapshot or write transaction. For
+        old steps return an empty map on any retired id: retirement is
         evidence of reuse, not of *when* the id was reused."""
         ids = list(dict.fromkeys(episode_ids))
         live: dict[str, str] = {}
@@ -9668,16 +9681,23 @@ class Store:
             step = len(ids) if json_each_available(self._conn) else self._MAX_SQL_VARS_IN_CLAUSE
             for i in range(0, len(ids), step):
                 frag, params = key_list(self._conn, ids[i:i + step])
-                if "origin_keys" not in prepare_record and self._conn.execute(
+                if refuse_retired and self._conn.execute(
                     f"SELECT 1 FROM retired_origin_keys WHERE episode_id IN {frag} LIMIT 1", params
                 ).fetchone() is not None:
-                    return False
+                    return {}
                 for row in self._conn.execute(
                     f"SELECT id, origin_key FROM episodes WHERE id IN {frag}", params
                 ):
-                    if not row["origin_key"]:
-                        return False
-                    live[row["id"]] = row["origin_key"]
+                    if row["origin_key"]:
+                        live[row["id"]] = row["origin_key"]
+        return live
+
+    def _wrap_episodes_match_locked(
+        self, episode_ids: Iterable[str], prepare_record: dict[str, Any],
+    ) -> bool:
+        """A JSON re-import can keep the id and even the text, but never the origin key."""
+        ids = set(episode_ids)
+        live = self._wrap_origin_keys_locked(ids, refuse_retired="origin_keys" not in prepare_record)
         return len(live) == len(ids) and prepare_record.get("origin_keys", live) == live
 
     def wrap_today(self) -> str | None:
@@ -9802,8 +9822,8 @@ class Store:
 
     def _wrap_prepare_record(self) -> dict[str, Any]:
         """The prepare record of the wrap in progress (including its source classes), or
-        an empty dict: idle, a wrap opened without one (a direct :meth:`wrap_started`, or a
-        binary before 4.2.0), or a recorded id whose token or start time is not the open
+        an empty dict: idle, a wrap opened without one (e.g. by a binary before 4.2.0),
+        or a recorded id whose token or start time is not the open
         wrap's. A binary that predates the key cancels, saves and prepares again without
         touching it, but every one of those rewrites ``wrap_started_at``, so the id it
         leaves behind names no wrap. An unreadable value names none either. One SELECT,
@@ -9822,7 +9842,10 @@ class Store:
         if not isinstance(record, dict):
             return {}
         pid = record.get("id")
-        if (isinstance(pid, str) and pid and meta.get("wrap_started_at")
+        # Direct wrap_started can freeze rows without naming a prepare id.
+        direct = ("id" in record and pid is None and record.get("sources") is None
+                  and isinstance(record.get("origin_keys"), dict))
+        if ((direct or (isinstance(pid, str) and pid)) and meta.get("wrap_started_at")
                 and record.get("started_at") == meta.get("wrap_started_at")
                 and record.get("token") == meta.get("wrap_token")):
             return record

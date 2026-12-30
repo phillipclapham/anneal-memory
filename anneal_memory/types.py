@@ -438,7 +438,7 @@ class FeltCurrency(TypedDict):
 class WrapStepDict(TypedDict):
     """The step ``prepare_wrap`` opened: what to run and what follows it.
 
-    ``system`` and ``user`` are the two messages of the measured updater prompt, filled
+    ``system`` and ``user`` are the two messages of the updater prompt, filled
     with the current memory file and one day's log; ``prompt`` is the two as one text.
     Run them in a fresh context, with nothing else. ``steps_remaining`` is how many steps
     follow this one (a day each). ``chunk`` and ``chunks`` say which slice of a day this

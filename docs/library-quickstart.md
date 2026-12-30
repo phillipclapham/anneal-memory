@@ -100,7 +100,7 @@ A dict with `status`, `message`, `episode_count` (episodes in this step), `pendi
 - `status == "empty"`: no episodes since the last wrap. Nothing was opened; skip the save.
 - `status == "downgraded"`: the consolidate baton gate declined the call, so it is capture-only. `message` says why and the store is untouched. See "The baton" below.
 
-`step` holds `day`, `chunk` and `chunks` (a day over 400,000 characters of log is cut into slices), `episodes`, `steps_remaining`, `max_chars`, `prose_max_chars`, `sources`, `episode_sources`, `memory_chars` (the size of the current file), and `system`, `user` and `prompt` (the two messages as one text, for a transport with a single slot).
+`step` holds `day`, `chunk` and `chunks` (a day over 400,000 characters of log is cut into slices, between episodes: one longer episode is a slice of its own), `episodes`, `steps_remaining`, `max_chars`, `prose_max_chars`, `sources`, `episode_sources`, `memory_chars` (the size of the current file), and `system`, `user` and `prompt` (the two messages as one text, for a transport with a single slot).
 
 Pass `tz="America/New_York"` (or any IANA name or `tzinfo`) to cut days in a zone other than the machine's, and `max_chars=` to change the 26,000-character cap. The step keeps that cap and the save enforces it: leave `max_chars` out of the save (a different value is refused).
 
@@ -134,7 +134,7 @@ A store you create with `Store(path)` has no such requirement, and there you lea
 
 ### Retries
 
-Pass an `idempotency_key=` to make a retry safe. A key belongs to one operation, so give `prepare_wrap` and `validated_save_continuity` different keys. A retry of a committed save with the same key and text returns a short result (`wrap_id`, `chars`, `path`, `content_hash`, `episodes_compressed`, `pending_count`, `replayed: True`) and writes nothing. A retry of `prepare_wrap` with its key returns the same step while that wrap is still open. Once the wrap is saved or cancelled, the retry raises `IdempotencyConflictError`; prepare again with a new key. The same key with a different request raises it too.
+Pass an `idempotency_key=` to make a retry safe. A key belongs to one operation, so give `prepare_wrap` and `validated_save_continuity` different keys. A retry of a committed save with the same key and text returns a short result (`wrap_id`, `chars`, `path`, `content_hash`, `episodes_compressed`, `pending_count`, `replayed: True`) and writes nothing. A retry of `prepare_wrap` with its key returns the same step while that wrap is still open and the step can be rebuilt as it was. It raises `IdempotencyConflictError` (`reason="sources_moved"`) when it cannot, which includes a key opened by 4.3 and retried after an upgrade on a store with a memory file or relayed episodes: save the first reply with its token and prepare id, or cancel that wrap and prepare with a new key. Once the wrap is saved or cancelled, the retry raises `IdempotencyConflictError`; prepare again with a new key. The same key with a different request raises it too.
 
 ### Recovering an older version
 

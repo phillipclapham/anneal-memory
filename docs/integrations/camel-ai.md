@@ -162,7 +162,8 @@ class MemoryAgent(ChatAgent):
         else:
             content = str(input_message)
         self.memory_store.record(
-            f"Input: {content[:300]}", EpisodeType.CONTEXT
+            f"Input: {content[:300]}", EpisodeType.CONTEXT,
+            trust="tool",  # someone else's words, or a tool's text
         )
 
         # Run the step

@@ -11742,9 +11742,18 @@ class Store:
                 try:
                     latest = self._latest_identity()
                     if latest is not None:
-                        self._insert_identity_version(
-                            str(latest["text"]), meta_json=meta_json, source="raw_save",
+                        text = str(latest["text"])
+                        # The same text under a new version number: what the
+                        # last wrap knew about it still holds.
+                        head = f"{self._latest_identity_version()}:" + hashlib.sha256(
+                            text.encode("utf-8")).hexdigest()
+                        agent_only = self._get_metadata("wrap_agent_only_head") == head
+                        version = self._insert_identity_version(
+                            text, meta_json=meta_json, source="raw_save",
                             lease_token=lease_token)
+                        if agent_only:
+                            self._remember_wrap_inputs(
+                                version, head.partition(":")[2], agent_only=True)
                     else:
                         # The sidecar becomes the first version's meta: gated too.
                         self._lease_gate("save_meta", lease_token, None)

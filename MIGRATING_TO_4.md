@@ -205,7 +205,7 @@ The tools are `record`, `recall`, `read_continuity`, `prepare_wrap`, `save_conti
 
 **What the step shows the model.** The log lines carry the time, the type and the text. Since 4.4.0 a line from a relayed episode (`external`, `tool`, `operator`) is marked as such, and the library starts the saved file with an `[anneal: UNVERIFIED REWRITE ...]` notice that stays through later rewrites. A file written before 4.4.0 gets it, with `unknown`, on its first rewrite, unless it is empty. The notice covers the whole file and does not say which sentence came from where: see [Who said it?](README.md#who-said-it). In 4.0 to 4.3 nothing was marked (3.x tagged the lines). Record only what you would put in the memory, and read each new memory file before it is loaded (`history` and `diff` show what changed).
 
-The file is whatever the model wrote. There are no required `## State`, `## Patterns` or `## Decisions` sections, and the markers that 3.x parsed (level counts, `[evidence: ...]`, `[decided(...)]`) are no longer parsed or checked. A 3.x file that has them keeps them until a rewrite drops them, and the prompt does not ask for them. If your tooling reads those sections out of the file, it will find them only as long as the model keeps writing them.
+Apart from that notice, the file is whatever the model wrote. There are no required `## State`, `## Patterns` or `## Decisions` sections, and the markers that 3.x parsed (level counts, `[evidence: ...]`, `[decided(...)]`) are no longer parsed or checked. A 3.x file that has them keeps them until a rewrite drops them, and the prompt does not ask for them. If your tooling reads those sections out of the file, it will find them only as long as the model keeps writing them.
 
 ## Recovering an earlier version
 

@@ -1480,7 +1480,7 @@ _EXIT_DOWNGRADED = 3
 def cmd_prepare_wrap(args: argparse.Namespace) -> None:
     """Open one step of the rolling wrap and print the prompt to run.
 
-    Thin CLI adapter over the library ``prepare_wrap``. The output is the measured
+    Thin CLI adapter over the library ``prepare_wrap``. The output is the
     updater prompt filled with the current memory file and one day's episodes, plus the
     wrap token. Run the prompt in a FRESH context with nothing else, then pass the
     model's whole reply to ``save-continuity`` with ``--wrap-token`` and ``--prepare-id``. anneal calls no

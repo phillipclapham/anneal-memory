@@ -64,7 +64,9 @@ still give the full cap: follow `prose_max_chars` for what fits now.
 `unknown` stays through subsequent rewrites, alongside any newly
 identified classes. There is no expiry or review that clears it.
 Upgrade **all writers**: older writers, raw `Store.save_continuity`,
-manual edits and restoring an old version can all bypass the mark. The marked
+manual edits and restoring an old version can all bypass the mark. A JSON
+export imported into another store brings an `operator` episode in as the
+agent's own, so no line of it is marked. The marked
 prompt has not been benchmarked. The original prompt and output format remain
 for agent-only steps starting empty or from a known agent-only wrap.
 

@@ -101,9 +101,12 @@ def record_outgoing(
     """Record every outgoing message as an episode (fires last)."""
     content = message.get("content", "") if isinstance(message, dict) else str(message)
     # A tool or function reply carries what the tool returned: relayed
-    # content, not the sender's own claim.
-    relayed = isinstance(message, dict) and (
-        message.get("role") in ("tool", "function") or "tool_responses" in message
+    # content, not the sender's own claim. So does what a user proxy sends:
+    # it is typed input, or the output of code it ran, which arrives as an
+    # ordinary message.
+    relayed = isinstance(sender, UserProxyAgent) or (
+        isinstance(message, dict)
+        and (message.get("role") in ("tool", "function") or "tool_responses" in message)
     )
     if content and content.strip():
         store.record(
@@ -133,7 +136,8 @@ assistant.register_hook("update_agent_state", inject_memory)
 assistant.register_hook("process_all_messages_before_reply", enrich_with_recall)
 assistant.register_hook("process_message_before_send", record_outgoing)
 
-# Also record user proxy messages
+# Also record user proxy messages (with trust "tool", see record_outgoing).
+# Any other agent you give code_execution_config needs the same treatment.
 user_proxy.register_hook("process_message_before_send", record_outgoing)
 
 # Run conversation

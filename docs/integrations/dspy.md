@@ -64,6 +64,7 @@ class AnnealMemoryCallback(BaseCallback):
                 store.record(
                     f"Module error: {exception}",
                     EpisodeType.TENSION,
+                    trust="tool",  # an error can carry a tool's text
                 )
             return
 

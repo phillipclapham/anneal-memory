@@ -1,5 +1,6 @@
 """Day-close review 12-28: stored times every reader takes the same way."""
 import argparse
+from datetime import timezone
 
 from anneal_memory import rolling
 from anneal_memory.cli import _format_timestamp, cmd_stats
@@ -27,5 +28,5 @@ def test_a_wrap_orders_finer_digits_as_recall_does():
     rows = [("b", "2026-12-01T12:00:00.123456789Z", "observation", "second"),
             ("a", "2026-12-01T11:00:00z", "observation", "first"),
             ("c", "2026-12-01T14:00:00Z", "observation", "third")]
-    [step] = rolling.plan_steps(rows, tz=None)
+    [step] = rolling.plan_steps(rows, tz=timezone.utc)
     assert step.episode_ids == ["a", "b", "c"]

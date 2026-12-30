@@ -7249,8 +7249,9 @@ class TestFixDiffRound10RecoveryNeverDeletes:
         manifest changed during verification"). Once the sleep ran out, the
         test's verdict hung on where verify's 0.1s polls fell against the
         rest of ``log()``: the first entry of the new active file is staged,
-        its record saved, then renamed in, and verify does not count that as
-        a rotation in flight. A delay of 0.2s each side of that record's
+        its record saved, then renamed in, and on 4a24d0a verify did not count
+        that as in flight (it does since am-1230, ``_first_entry_in_flight``,
+        tested on its own below). A delay of 0.2s each side of that record's
         directory fsync failed three of the four points, every run. The rotation waits at
         its step until verify has made TWO passes over the stalled shape,
         which is what the old code needed to give up; only then is it let go
@@ -7361,7 +7362,7 @@ class TestFixDiffRound10RecoveryNeverDeletes:
     def _stall_a_first_entry(self, live, monkeypatch, start):
         """Run one ``log()`` in a thread that stages the active file's first
         entry and stops after its record is saved, before the rename. Returns
-        (worker, stalled, release, seen, failures); ``seen["names"]`` is the
+        (db, worker, release, seen, failures); ``seen["names"]`` is the
         listing at the stall."""
         import threading
 
@@ -7411,9 +7412,9 @@ class TestFixDiffRound10RecoveryNeverDeletes:
         first entry of a new active file (the ``.first`` staged, its
         ``active_begun`` record saved, the rename still to come). On 4a24d0a
         nothing in that shape counted as in flight: two failing passes, about
-        0.1s, and a false invalid on a slow disk. Now a ``.first`` that commits
-        by recovery's own rule (``_staged_first_entry_commits``) keeps verify
-        looking within its cap.
+        0.1s, and a false invalid on a slow disk. Now a listed ``.first`` beside
+        a recorded ``active_begun`` and an active file with no entry keeps
+        verify looking within its cap (``_first_entry_in_flight``).
 
         ⛔ HELD BY EVENTS, NOT THE CLOCK: the log() waits after its record until
         verify has made two passes over the shape, and is let go to finish at
@@ -7453,13 +7454,13 @@ class TestFixDiffRound10RecoveryNeverDeletes:
     def test_a_first_that_does_not_commit_or_was_left_by_a_crash_hides_nothing(
         self, tmp_path, monkeypatch
     ):
-        """am-1230, the other side. A ``.first`` that does not commit (its entry
-        is not the recorded first entry, or the active file already holds
-        entries) is not in flight: a broken trail fails after two passes, as
-        before. A crash-left ``.first`` that does commit looks like one in
-        flight, so verify keeps looking to its cap; the verdict is still the
-        one the trail gives without it, invalid with the same message, and a
-        missing sealed week is still named.
+        """am-1230, the other side. verify() never opens ``.first`` (round 2,
+        Windows), so a crash-left one, and a forged one beside the same empty
+        active file, both look in flight: verify keeps looking to its cap, and
+        the verdict is still the one the trail gives without it, invalid with
+        the same message, and a missing sealed week is still named. A
+        ``.first`` beside an active file that holds entries is not in flight:
+        a broken trail fails after two passes, as before.
 
         The crash-left state is a copy of the directory taken at the stall.
         """
@@ -7515,13 +7516,14 @@ class TestFixDiffRound10RecoveryNeverDeletes:
         assert missing.valid is False and "1999-W01" in str(missing.error), missing.error
         (crash / "gone").rename(sealed)
 
-        # Mismatching: an entry that is not the recorded first entry.
+        # Mismatching: an entry that is not the recorded first entry. It is
+        # never read, so it costs the cap like the crash-left one; same verdict.
         good = first.read_bytes()
         entry = json.loads(good.decode().strip().splitlines()[-1])
         entry["event"] = "forged"
         first.write_text(json.dumps(entry) + "\n")
         forged = verdict()
-        assert forged.valid is False and len(passes) == 2, passes
+        assert forged.valid is False and len(passes) > 2, passes
         assert forged.error == plain.error
 
         # Stale: the active file holds entries, a tampered one among them.
@@ -7535,6 +7537,123 @@ class TestFixDiffRound10RecoveryNeverDeletes:
         )
         stale = verdict()
         assert stale.valid is False and len(passes) == 2, passes
+
+    def test_verify_never_opens_the_staged_first_entry(self, tmp_path, monkeypatch):
+        """am-1230 round 2 (outside reader HIGH): on Windows an open handle on
+        ``.first`` makes the writer's ``os.replace`` fail and its rollback can
+        lose an audit event. verify() of a trail with a staged, recorded first
+        entry must decide from names and the manifest and open ``.first``
+        never. Every open in the process is watched; no Windows needed.
+        On 2ad1155 the probe read it to compare its hash."""
+        import builtins
+        import io
+        import shutil
+
+        live = tmp_path / "live"
+        live.mkdir()
+        crash = tmp_path / "crash"
+        db, worker, release, seen, failures = self._stall_a_first_entry(
+            live, monkeypatch, self._rotating_trail
+        )
+        try:
+            shutil.copytree(live, crash)
+        finally:
+            release.set()
+            worker.join(30)
+        assert not worker.is_alive() and not failures, failures
+        assert (crash / "m.audit.jsonl.first").is_file()
+
+        opened: list[str] = []
+
+        def watch(real):
+            def opener(path, *args, **kwargs):
+                if str(path).endswith(".first"):
+                    opened.append(str(path))
+                return real(path, *args, **kwargs)
+            return opener
+
+        monkeypatch.setattr(audit_module, "_ROTATION_SETTLE_MAX_SECONDS", 0.3)
+        monkeypatch.setattr(os, "open", watch(os.open))
+        monkeypatch.setattr(builtins, "open", watch(builtins.open))
+        monkeypatch.setattr(io, "open", watch(io.open))
+        result = AuditTrail.verify(crash / "m.db")
+        assert opened == [], opened
+        assert result.valid is False
+
+    @pytest.mark.parametrize("start", ["fresh", "after_rotation"])
+    def test_a_first_entry_renamed_in_between_the_pass_and_the_probe_settles(
+        self, tmp_path, monkeypatch, start
+    ):
+        """am-1230 round 2 (outside reader MED), held by events. Pass one lists
+        the directory before the log() runs; the log() then rotates (or not),
+        stages and records its first entry, so pass one fails on what moved
+        under it, with no ``.first`` in its listing. Pass two lists ``.first``
+        and fails; the log() then finishes its rename before that pass's
+        in-flight probe looks. A ``.first`` listed and gone when looked at is a
+        reason for one more pass: pass three is valid. On 2ad1155 the probe
+        found it gone, called nothing in flight, and two failing passes with
+        nothing in flight gave a false invalid."""
+        import threading
+
+        live = tmp_path / "live"
+        live.mkdir()
+        starter = self._fresh_trail if start == "fresh" else self._rotating_trail
+        db, trail = starter(live)
+        stalled = threading.Event()
+        release = threading.Event()
+        failures: list[BaseException] = []
+        real_record = AuditTrail._record_active_begun
+
+        def record(self, *args, **kwargs):
+            real_record(self, *args, **kwargs)
+            stalled.set()
+            release.wait(30)
+
+        monkeypatch.setattr(AuditTrail, "_record_active_begun", record)
+
+        def run():
+            try:
+                trail.log("first", {})
+            except BaseException as exc:  # surfaced below, not lost in the thread
+                failures.append(exc)
+
+        worker = threading.Thread(target=run)
+        listings: list[set] = []
+        passes: list[bool] = []
+        real_listed = AuditTrail._verify_listed.__func__
+        real_once = AuditTrail._verify_once.__func__
+
+        def verify_listed(cls, db_path, names, signature):
+            listings.append(set(names))
+            if len(listings) == 1:  # pass one has listed: the log() runs now
+                worker.start()
+                assert stalled.wait(30), "the first entry was never staged"
+            result = real_listed(cls, db_path, names, signature)
+            if len(listings) == 2:  # pass two failed: the rename lands now
+                release.set()
+                worker.join(30)
+            return result
+
+        def verify_once(cls, db_path):
+            result = real_once(cls, db_path)
+            passes.append(result[0].valid)
+            return result
+
+        monkeypatch.setattr(AuditTrail, "_verify_listed", classmethod(verify_listed))
+        monkeypatch.setattr(AuditTrail, "_verify_once", classmethod(verify_once))
+        try:
+            result = AuditTrail.verify(db)
+        finally:
+            release.set()
+            if worker.is_alive():
+                worker.join(30)
+
+        assert not worker.is_alive() and not failures, failures
+        assert "m.audit.jsonl.first" not in listings[0]
+        assert "m.audit.jsonl.first" in listings[1]
+        assert passes[:2] == [False, False], passes
+        assert result.valid is True, result.error
+        assert len(passes) == 3, passes
 
     def test_a_rotation_between_the_manifest_read_and_the_active_read_settles(
         self, tmp_path, monkeypatch

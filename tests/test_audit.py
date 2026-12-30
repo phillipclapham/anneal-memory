@@ -7238,11 +7238,24 @@ class TestFixDiffRound10RecoveryNeverDeletes:
         self, tmp_path, monkeypatch, stall_at
     ):
         """complement C1, and the fan-in desk's positive control, round 10: a
-        rotation that stalls 300ms at any step, with ``verify()`` run inside
-        the stall. On 93895d8 a stall after the rename, after the ``.gz``
+        rotation that stalls at any step, with ``verify()`` run inside the
+        stall. On 93895d8 a stall after the rename, after the ``.gz``
         replace, or between the unlink and the manifest save each gave a
-        false invalid in about 0.1s, measured; only a stall while the temp
-        file existed settled.
+        false invalid in about 0.1s, measured: two failing passes with no
+        rotation visible; only a stall while the temp file existed settled.
+
+        ⛔ THE STALL IS HELD BY EVENTS, NOT BY THE CLOCK (am-1230: on a slow CI
+        runner the 300ms sleep this used failed after_replace with "The
+        manifest changed during verification"). Once the sleep ran out, the
+        test's verdict hung on where verify's 0.1s polls fell against the
+        rest of ``log()``: the first entry of the new active file is staged,
+        its record saved, then renamed in, and verify does not count that as
+        a rotation in flight. A delay of 0.2s each side of that record's
+        directory fsync failed three of the four points, every run. The rotation waits at
+        its step until verify has made TWO passes over the stalled shape,
+        which is what the old code needed to give up; only then is it let go
+        and run to the end of ``log()`` before verify's third pass. Every
+        verdict here is reached at a forced point, whatever the speed.
 
         The on-disk shape at the stall is asserted AFTER the verdict, so this
         proves which window it hit rather than trusting the hook count.
@@ -7256,16 +7269,18 @@ class TestFixDiffRound10RecoveryNeverDeletes:
         ignoring a covered week's leftover .jsonl (after_manifest_save fails).
         """
         import threading
-        import time
 
         db, trail, _ = self._trail_with_a_sealed_week(tmp_path)
         trail.log("seg", {})
         stalled = threading.Event()
+        release = threading.Event()
         rotator: list[int] = []
         fsyncs = [0]
         seen: dict = {}
+        passes: list[bool] = []
         real_fsync = audit_module._fsync_dir
         real_save = AuditTrail._save_manifest
+        real_once = AuditTrail._verify_once.__func__
 
         def mine():
             return bool(rotator) and threading.get_ident() == rotator[0]
@@ -7275,7 +7290,7 @@ class TestFixDiffRound10RecoveryNeverDeletes:
             manifest = json.loads((tmp_path / "m.audit.manifest.json").read_text())
             seen["manifested"] = {f["filename"] for f in manifest["files"]}
             stalled.set()
-            time.sleep(0.3)
+            seen["released"] = release.wait(30)
 
         def fsync(path):
             real_fsync(path)
@@ -7293,8 +7308,21 @@ class TestFixDiffRound10RecoveryNeverDeletes:
                 snapshot_and_stall()
             return real_save(self, *args, **kwargs)
 
+        def verify_once(cls, db_path):
+            if len(passes) == 2:
+                # Two passes inside the stall, and verify chose to look again:
+                # let the rotation finish its whole log() first. Done at the
+                # start of this pass, not the end of the last, so verify's own
+                # cap is not spent waiting here (its result is read first).
+                release.set()
+                worker.join(30)
+            result = real_once(cls, db_path)
+            passes.append(result[0].valid)
+            return result
+
         monkeypatch.setattr(audit_module, "_fsync_dir", fsync)
         monkeypatch.setattr(AuditTrail, "_save_manifest", save)
+        monkeypatch.setattr(AuditTrail, "_verify_once", classmethod(verify_once))
         trail._last_week = "1999-W02"
 
         failures: list[BaseException] = []
@@ -7308,12 +7336,19 @@ class TestFixDiffRound10RecoveryNeverDeletes:
 
         worker = threading.Thread(target=rotate)
         worker.start()
-        assert stalled.wait(5), f"the rotation never reached {stall_at}"
-        result = AuditTrail.verify(db)
-        worker.join(5)
+        try:
+            assert stalled.wait(30), f"the rotation never reached {stall_at}"
+            result = AuditTrail.verify(db)
+        finally:
+            release.set()
+            worker.join(30)
 
+        assert seen["released"], "the rotation was never let go"
         assert not worker.is_alive() and not failures, failures
         assert result.valid is True, result.error
+        # Either the stalled shape already reads valid (one pass), or verify
+        # kept looking through the two stalled passes and settled after.
+        assert passes == [True] or (len(passes) >= 3 and passes[:2] == [False, False]), passes
         plain, packed = "m.audit.1999-W02.jsonl", "m.audit.1999-W02.jsonl.gz"
         names, manifested = seen["names"], seen["manifested"]
         if stall_at == "after_rename":

@@ -2462,7 +2462,10 @@ def cmd_export(args: argparse.Namespace) -> None:
             # import takes the lower of the two, so a file can lower origin, never
             # raise it.
             export_origin = store.origin_map(ep["id"] for ep in episodes)
+            claims = store._operator_claims_locked([ep["id"] for ep in episodes])
             for ep in episodes:
+                if ep["id"] in claims:
+                    ep["operator_claim"] = True
                 if ep["id"] in export_trust:
                     ep["trust"] = export_trust[ep["id"]]
                 if ep["id"] in export_origin:
@@ -2697,10 +2700,19 @@ def cmd_import(args: argparse.Namespace) -> None:
                     raise ValueError(
                         f"unknown origin {file_origin!r}; expected one of "
                         f"{', '.join(TRUST_LEVELS)}")
+                # A wrap warning only. Prefer origin to today's trust: an
+                # operator note may have been demoted or an agent note promoted.
+                # Older exports have only trust; later hops carry the warning
+                # separately because even origin is capped on the first import.
+                operator_claim = (
+                    file_origin == "operator" or (file_origin is None and was_capped)
+                    or ep_data.get("operator_claim") is True
+                )
                 with (store.runtime_context(floor=file_origin)
                       if file_origin is not None else contextlib.nullcontext()):
                     store._import_record(
                         ep_data.get("id"),
+                        operator_claim=operator_claim,
                         content=ep_data["content"],
                         episode_type=ep_data["type"],
                         source=ep_data.get("source", "import"),

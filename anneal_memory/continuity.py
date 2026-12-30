@@ -195,10 +195,13 @@ def _window(store: Store) -> tuple[list[Episode], dict[str, tuple[str, ...]]]:
         episodes = store.episodes_since_wrap()
         ids = [ep.id for ep in episodes]
         origins = store.origin_map(ids)
+        claims = store._operator_claims_locked(ids)
         trust = store.effective_trust_map(ids)
     labels = {}
     for eid in ids:
         names = {origins.get(eid, "unknown")} - {"agent"}
+        if eid in claims:
+            names.add("operator-claim")
         if trust.get(eid) in ("external", "tool"):
             names.add(trust[eid])
         if names:

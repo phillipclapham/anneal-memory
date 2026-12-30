@@ -10,10 +10,11 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 - `stale` (CLI and MCP) repeats the notice above its lines, and `stale --json` has an optional top-level `notice`.
 
 ### Changed
-- **On upgrade:** a memory file whose history the library does not know gets the notice with `unknown` on its first rewrite, and keeps it. A store with only the agent's own episodes, started on this version, gets none, and its prompt is unchanged, for as long as each step starts from the memory the last wrap saved (after a revert or an edit it gets `unknown`). A keyed `prepare_wrap` left open by 4.3 cannot be retried after the upgrade on a store with a memory file or relayed episodes (`IdempotencyConflictError`): save the first reply with its token, or cancel and prepare with a new key. The notice counts inside `max_chars` (about 180 to 210 characters), and the prompt gives the writer the smaller budget.
+- **On upgrade:** a memory file whose history the library does not know gets the notice with `unknown` on its first rewrite, and keeps it. A store with only the agent's own episodes, started on this version, gets none, and its prompt is unchanged, for as long as each step starts from the memory the last wrap saved (after a revert or an edit it gets `unknown`). A keyed `prepare_wrap` left open by 4.3 cannot be retried after the upgrade on a store with a memory file or relayed episodes (`IdempotencyConflictError`): save the first reply with its token, or cancel and prepare with a new key. The notice counts inside `max_chars` (about 180 to 230 characters), and the prompt gives the writer the smaller budget.
 - The remote `orient` no longer says that a first person in the memory is the agent's: the text may quote others.
 
 ### Fixed
+- An episode of `operator` origin lost its wrap warning on JSON import into another store (#75). Its lines and the rewrite notice now say `operator-claim`, even after further JSON trips. The file still cannot raise trust or origin above `agent`. Upgrade exporters as well as writers; this does not repair earlier imports.
 - The text form of a marked step (MCP `prepare_wrap`, `prepare-wrap` without `--json`) stated only the file limit; it states how much of it the reply may take.
 - `save_meta` between two wraps no longer makes the next one treat an agent-only memory file as of unknown origin.
 - `stats` left an episode an earlier release stored with no time zone out of "By age". A stored time near year 9999 with an offset no longer crashes the text output.

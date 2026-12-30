@@ -65,10 +65,19 @@ memory file on disk the retry is refused instead: save the first reply with
 its token and prepare id.
 `unknown` stays through subsequent rewrites, alongside any newly
 identified classes. There is no expiry or review that clears it.
-Upgrade **all writers**: older writers, raw `Store.save_continuity`,
-manual edits and restoring an old version can all bypass the mark. A JSON
-export imported into another store brings an `operator` episode in as the
-agent's own, so no line of it is marked. The marked
+A JSON import marks an episode of `operator` origin as `operator-claim` in
+the wrap and notice, **not** `operator`. That means the file claims that
+origin, not that anyone verified it. For old exports without an origin, an
+`operator` trust label gives the same warning. A further JSON export carries
+it as `operator_claim: true`. It can appear alongside `tool` or `external`.
+The warning grants nothing: trust and origin still come in at `agent` or
+lower. Anyone can add a label or leave one out. Decide whether to trust the
+source separately, before importing.
+
+Upgrade **all writers and exporters**: older versions can read past this
+warning without showing or exporting it. Re-importing a file does not add
+missing warnings to episodes already present. Raw `Store.save_continuity`,
+manual edits and restoring an old version can also bypass the mark. The marked
 prompt has not been benchmarked. The original prompt and output format remain
 for agent-only steps starting empty or from a known agent-only wrap.
 

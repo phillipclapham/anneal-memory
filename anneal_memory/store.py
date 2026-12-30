@@ -1399,6 +1399,10 @@ ORIGIN_RULE_CONSERVATIVE = "origin-conservative-v1"
 # runtime context (none existed when the episode was written), so a reader can
 # tell it from an origin fixed at write time.
 ORIGIN_RULE_BACKFILL = "origin-conservative-v1-backfill"
+# Same conservative computation after the JSON trust cap, but with a claim
+# the file cannot vouch for. Keep that distinction for wrap and re-export
+# only. This names a rule, never a trust or origin class.
+_ORIGIN_RULE_OPERATOR_CLAIM = "origin-conservative-v1-import-operator-claim"
 
 
 def _corroborative_trust(own: str, source_levels: Iterable[str]) -> str:
@@ -4038,6 +4042,7 @@ class Store:
         self._import_id: str | None = None
         # True inside ``_import_record``: ``record`` keeps a timestamp it cannot read.
         self._importing = False
+        self._import_operator_claim = False
         try:
             with self._db_boundary("schema_init"):
                 self._conn = connect(self._path)
@@ -4896,7 +4901,8 @@ class Store:
                     "INSERT OR REPLACE INTO episode_origin (episode_id, origin, rule) "
                     "VALUES (?, ?, ?)",
                     (ep_id, self._record_origin(trust, source_ids),
-                     ORIGIN_RULE_CONSERVATIVE),
+                     _ORIGIN_RULE_OPERATOR_CLAIM if self._import_operator_claim
+                     else ORIGIN_RULE_CONSERVATIVE),
                 )
                 for old_id in old_ids:
                     self._conn.execute(
@@ -7498,6 +7504,23 @@ class Store:
         #     snapshot across its reads and left other callers as they were.
         with self._db_boundary("origin_map"), self._read_snapshot():
             return self._origin_map_locked(episode_ids)
+
+    def _operator_claims_locked(self, ids: list[str]) -> set[str]:
+        """Imported operator claims for live ids in the caller's read snapshot.
+
+        Written with the origin, so the same delete trigger retires both. An
+        older database opened read-only may not have origin rows at all.
+        """
+        if not ids or not _conn_has_table(self._conn, "episode_origin"):
+            return set()
+        claims: set[str] = set()
+        for start in range(0, len(ids), 500):
+            part = ids[start:start + 500]
+            marks = ",".join("?" * len(part))
+            claims.update(r[0] for r in self._conn.execute(
+                f"SELECT episode_id FROM episode_origin WHERE episode_id IN ({marks}) "
+                "AND rule = ?", (*part, _ORIGIN_RULE_OPERATOR_CLAIM)))
+        return claims
 
     def _origin_map_locked(self, episode_ids: Iterable[str]) -> dict[str, str]:
         """:meth:`origin_map` in the caller's transaction or snapshot."""
@@ -12360,7 +12383,9 @@ class Store:
             raise sqlite3.OperationalError("attempt to write a readonly database")
         return _episode_id(content, timestamp, nonce, self._content_salt)
 
-    def _import_record(self, episode_id: Any, **record_kwargs: Any) -> Episode:
+    def _import_record(
+        self, episode_id: Any, *, operator_claim: bool = False, **record_kwargs: Any,
+    ) -> Episode:
         """:meth:`record`, keeping the id an export file carries when it has the
         shape of one. An episode id is keyed by its store's salt (W3), so a
         second store cannot re-derive it; the CLI import skips an episode whose
@@ -12368,6 +12393,7 @@ class Store:
         every episode (L1 1014+22, run). A missing or malformed id is minted
         as :meth:`record` would."""
         self._importing = True
+        self._import_operator_claim = operator_claim
         try:
             if not (isinstance(episode_id, str) and _EPISODE_ID_SHAPE.fullmatch(episode_id)):
                 return self.record(**record_kwargs)
@@ -12384,6 +12410,7 @@ class Store:
         finally:
             self._import_id = None
             self._importing = False
+            self._import_operator_claim = False
 
     def _tombstone_is_of(self, stone: sqlite3.Row, rec: dict[str, Any]) -> bool:
         """Whether a tombstone records the episode ``rec`` describes: same

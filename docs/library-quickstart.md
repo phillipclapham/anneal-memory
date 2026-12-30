@@ -106,7 +106,7 @@ Pass `tz="America/New_York"` (or any IANA name or `tzinfo`) to cut days in a zon
 
 Use `step["prose_max_chars"]` to size the writer's prose, **not** as the save's `max_chars` argument. It leaves room for the library's notice, including the blank line, and equals `max_chars` when there is none. On a successful replay of an older prepare without a source record, the original prompt may give the full cap, but the save reserves space for `unknown`. The step fields describe that save.
 
-- `sources`: all classes the notice will name, including those carried forward (`external`, `operator`, `tool`, `unknown`).
+- `sources`: all classes the notice will name, including those carried forward (`external`, `operator`, `operator-claim`, `tool`, `unknown`). `operator-claim` is a warning from a JSON import, not an operator attribution or a trust class.
 - `episode_sources`: just those from the episodes in this step. If `external` was already on the file and this step adds another external episode, **both** lists include `external`. If it adds only agent episodes with no marked inputs, `episode_sources` is `[]` and `sources` still includes `external`.
 
 Both lists are sorted, with no duplicates, and `[]` for none. They describe recorded inputs, not authorship or permission. See [Who said it?](../README.md#who-said-it).

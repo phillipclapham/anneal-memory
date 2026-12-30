@@ -1812,8 +1812,10 @@ class AuditTrail:
         states that read as broken, and one that read as valid over a week
         the pass never saw (L2, round 10, reproduced). So an invalid pass is
         repeated after ``_ROTATION_POLL_SECONDS``, and again for as long as
-        the directory shows a rotation in flight (see ``_verify_once``), up
-        to ``_ROTATION_SETTLE_MAX_SECONDS`` after the first pass. A result is
+        the directory shows a rotation in flight, or the first entry of an
+        active file staged and recorded but not yet renamed in (see
+        ``_verify_once``), up to ``_ROTATION_SETTLE_MAX_SECONDS`` after the
+        first pass. A result is
         returned invalid only after two consecutive failing passes with no
         rotation visible, or at the cap. A trail that stays broken fails
         every pass, so this delays that verdict; it does not change it. It
@@ -1845,7 +1847,8 @@ class AuditTrail:
     @classmethod
     def _verify_once(cls, db_path: Path) -> tuple[AuditVerifyResult, bool]:
         """One pass over the audit files as they are now, and whether a
-        rotation was in flight at the listing (``_rotation_in_flight``).
+        rotation (``_rotation_in_flight``) or an active file's first entry
+        (``_first_entry_in_flight``) was in flight at the listing.
 
         ⛔ THE DIRECTORY IS LISTED ONCE, FIRST, AND THE MANIFEST, ACTIVE AND
         UNMANIFESTED CHECKS BELOW ARE MEMBERSHIP TESTS ON THAT LISTING (codex
@@ -1877,7 +1880,7 @@ class AuditTrail:
             ), False
         return (
             cls._verify_listed(db_path, names, manifest_signature),
-            _rotation_in_flight(db_path, names),
+            _rotation_in_flight(db_path, names) or _first_entry_in_flight(db_path, names),
         )
 
     @classmethod
@@ -3562,27 +3565,11 @@ class AuditTrail:
         return tmp
 
     def _staged_entry_commits(self, manifest: dict[str, Any] | None) -> bool:
-        """Whether the staged first entry is the one ``manifest`` records as the
-        active file's first entry, with the active file holding no entry yet:
-        the rule both recovery (:meth:`_finish_first_entry`) and
-        ``audit-repair`` apply. ``None`` (no readable manifest) never commits."""
-        begun = manifest.get("active_begun") if isinstance(manifest, dict) else None
-        if not isinstance(begun, dict):
-            return False
-        # Never a symlink or anything but a regular file: it would be renamed
-        # into the active file's place as it is.
-        if not stat.S_ISREG(os.lstat(self._first_entry_path()).st_mode):
-            return False
-        with _open_regular(self._first_entry_path()) as f:
-            staged = _last_valid_entry_in(f, 0)[0]
-        try:
-            active_holds_entry = _first_valid_line(self._active_path) is not None
-        except FileNotFoundError:
-            active_holds_entry = False
-        return bool(
-            staged and self._compute_hash(staged) == begun.get("first_hash")
-            and not active_holds_entry
-        )
+        """Whether the staged first entry commits under ``manifest``: see
+        :func:`_staged_first_entry_commits`, the rule both recovery
+        (:meth:`_finish_first_entry`) and ``audit-repair`` apply, and that
+        ``verify()`` reads as a first entry in flight."""
+        return _staged_first_entry_commits(self._active_path, manifest)
 
     def _preserved_attempt_names(self) -> list[str]:
         """Names of EVERY set-aside staged entry beside the active file
@@ -4807,6 +4794,52 @@ def _iter_lines(path: Path):
     else:
         with _open_regular(path) as f:
             yield from f
+
+
+def _staged_first_entry_commits(active_path: Path, manifest: dict[str, Any] | None) -> bool:
+    """Whether the staged first entry (``<active>.first``) is the one
+    ``manifest`` records as the active file's first entry, with the active file
+    holding no entry yet. ``None`` (no readable manifest) never commits. A
+    staged entry that is absent raises ``FileNotFoundError``."""
+    begun = manifest.get("active_begun") if isinstance(manifest, dict) else None
+    if not isinstance(begun, dict):
+        return False
+    staged_path = active_path.with_name(active_path.name + ".first")
+    # Never a symlink or anything but a regular file: it would be renamed
+    # into the active file's place as it is.
+    if not stat.S_ISREG(os.lstat(staged_path).st_mode):
+        return False
+    with _open_regular(staged_path) as f:
+        staged = _last_valid_entry_in(f, 0)[0]
+    try:
+        active_holds_entry = _first_valid_line(active_path) is not None
+    except FileNotFoundError:
+        active_holds_entry = False
+    return bool(
+        staged and AuditTrail._compute_hash(staged) == begun.get("first_hash")
+        and not active_holds_entry
+    )
+
+
+def _first_entry_in_flight(db_path: Path, names: set[str]) -> bool:
+    """Whether a directory listing shows ``log()`` committing the first entry
+    of an active file: the staged ``.first`` is there and commits by the rule
+    recovery applies (:func:`_staged_first_entry_commits`), its record saved and
+    the rename still to come (am-1230). A staged entry that is gone, unreadable,
+    or does not commit is not in flight. A crash-left one that commits looks
+    the same, so a verify of that trail waits out the cap and returns the
+    invalid it found."""
+    stem = db_path.stem
+    active_path = db_path.parent / f"{stem}.audit.jsonl"
+    if active_path.name + ".first" not in names:
+        return False
+    try:
+        manifest = _parse_manifest_bytes(
+            _read_regular_bytes(db_path.parent / f"{stem}.audit.manifest.json"), stem
+        )
+        return _staged_first_entry_commits(active_path, manifest)
+    except _CORRUPT_MANIFEST:
+        return False
 
 
 def _rotation_in_flight(db_path: Path, names: set[str]) -> bool:

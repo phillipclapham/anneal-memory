@@ -7358,6 +7358,184 @@ class TestFixDiffRound10RecoveryNeverDeletes:
         else:
             assert packed in manifested and plain in names
 
+    def _stall_a_first_entry(self, live, monkeypatch, start):
+        """Run one ``log()`` in a thread that stages the active file's first
+        entry and stops after its record is saved, before the rename. Returns
+        (worker, stalled, release, seen, failures); ``seen["names"]`` is the
+        listing at the stall."""
+        import threading
+
+        db, trail = start(live)
+        stalled = threading.Event()
+        release = threading.Event()
+        seen: dict = {}
+        failures: list[BaseException] = []
+        real_record = AuditTrail._record_active_begun
+
+        def record(self, *args, **kwargs):
+            real_record(self, *args, **kwargs)
+            seen["names"] = sorted(p.name for p in live.iterdir())
+            stalled.set()
+            seen["released"] = release.wait(30)
+
+        monkeypatch.setattr(AuditTrail, "_record_active_begun", record)
+
+        def run():
+            try:
+                trail.log("first", {})
+            except BaseException as exc:  # surfaced below, not lost in the thread
+                failures.append(exc)
+
+        worker = threading.Thread(target=run)
+        worker.start()
+        assert stalled.wait(30), "the first entry was never staged"
+        return db, worker, release, seen, failures
+
+    @staticmethod
+    def _fresh_trail(live):
+        db = live / "m.db"
+        return db, AuditTrail(db)
+
+    @classmethod
+    def _rotating_trail(cls, live):
+        db, trail, _ = cls._trail_with_a_sealed_week(live)
+        trail.log("seg", {})
+        trail._last_week = "1999-W02"
+        return db, trail
+
+    @pytest.mark.parametrize("start", ["fresh", "after_rotation"])
+    def test_verify_inside_a_stalled_first_entry_settles_to_valid(
+        self, tmp_path, monkeypatch, start
+    ):
+        """am-1230: ``verify()`` in another process while ``log()`` commits the
+        first entry of a new active file (the ``.first`` staged, its
+        ``active_begun`` record saved, the rename still to come). On 4a24d0a
+        nothing in that shape counted as in flight: two failing passes, about
+        0.1s, and a false invalid on a slow disk. Now a ``.first`` that commits
+        by recovery's own rule (``_staged_first_entry_commits``) keeps verify
+        looking within its cap.
+
+        ⛔ HELD BY EVENTS, NOT THE CLOCK: the log() waits after its record until
+        verify has made two passes over the shape, and is let go to finish at
+        the start of the third (as in the stalled-rotation test above).
+        """
+        live = tmp_path / "live"
+        live.mkdir()
+        starter = self._fresh_trail if start == "fresh" else self._rotating_trail
+        passes: list[bool] = []
+        real_once = AuditTrail._verify_once.__func__
+        db, worker, release, seen, failures = self._stall_a_first_entry(
+            live, monkeypatch, starter
+        )
+
+        def verify_once(cls, db_path):
+            if len(passes) == 2:
+                release.set()
+                worker.join(30)
+            result = real_once(cls, db_path)
+            passes.append(result[0].valid)
+            return result
+
+        monkeypatch.setattr(AuditTrail, "_verify_once", classmethod(verify_once))
+        try:
+            result = AuditTrail.verify(db)
+        finally:
+            release.set()
+            worker.join(30)
+
+        assert "m.audit.jsonl.first" in seen["names"]
+        assert seen["released"], "the log() was never let go"
+        assert not worker.is_alive() and not failures, failures
+        assert passes[:2] == [False, False], passes  # the shape read invalid
+        assert result.valid is True, result.error
+        assert len(passes) == 3, passes
+
+    def test_a_first_that_does_not_commit_or_was_left_by_a_crash_hides_nothing(
+        self, tmp_path, monkeypatch
+    ):
+        """am-1230, the other side. A ``.first`` that does not commit (its entry
+        is not the recorded first entry, or the active file already holds
+        entries) is not in flight: a broken trail fails after two passes, as
+        before. A crash-left ``.first`` that does commit looks like one in
+        flight, so verify keeps looking to its cap; the verdict is still the
+        one the trail gives without it, invalid with the same message, and a
+        missing sealed week is still named.
+
+        The crash-left state is a copy of the directory taken at the stall.
+        """
+        import shutil
+
+        live = tmp_path / "live"
+        live.mkdir()
+        crash = tmp_path / "crash"
+        db, worker, release, seen, failures = self._stall_a_first_entry(
+            live, monkeypatch, self._rotating_trail
+        )
+        try:
+            shutil.copytree(live, crash)
+        finally:
+            release.set()
+            worker.join(30)
+        assert not worker.is_alive() and not failures, failures
+        first = crash / "m.audit.jsonl.first"
+        assert first.is_file() and not (crash / "m.audit.jsonl").exists()
+
+        passes: list[bool] = []
+        real_once = AuditTrail._verify_once.__func__
+
+        def verify_once(cls, db_path):
+            result = real_once(cls, db_path)
+            passes.append(result[0].valid)
+            return result
+
+        monkeypatch.setattr(AuditTrail, "_verify_once", classmethod(verify_once))
+        monkeypatch.setattr(audit_module, "_ROTATION_SETTLE_MAX_SECONDS", 0.5)
+        cdb = crash / "m.db"
+
+        def verdict():
+            passes.clear()
+            return AuditTrail.verify(cdb)
+
+        # Without the .first: the trail's own verdict, after two passes.
+        first.rename(crash / "aside")
+        plain = verdict()
+        assert plain.valid is False and len(passes) == 2, passes
+        (crash / "aside").rename(first)
+
+        # Crash-left and committing: looks in flight, so verify waits to the
+        # cap, and the answer is unchanged.
+        left = verdict()
+        assert len(passes) > 2, passes
+        assert left.valid is False and left.error == plain.error
+
+        # The same with a sealed week deleted: still invalid, still named.
+        sealed = crash / "m.audit.1999-W01.jsonl.gz"
+        sealed.rename(crash / "gone")
+        missing = verdict()
+        assert missing.valid is False and "1999-W01" in str(missing.error), missing.error
+        (crash / "gone").rename(sealed)
+
+        # Mismatching: an entry that is not the recorded first entry.
+        good = first.read_bytes()
+        entry = json.loads(good.decode().strip().splitlines()[-1])
+        entry["event"] = "forged"
+        first.write_text(json.dumps(entry) + "\n")
+        forged = verdict()
+        assert forged.valid is False and len(passes) == 2, passes
+        assert forged.error == plain.error
+
+        # Stale: the active file holds entries, a tampered one among them.
+        first.write_bytes(good)
+        active = live / "m.audit.jsonl"
+        lines = active.read_bytes().splitlines(keepends=True)
+        tampered = json.loads(lines[0])
+        tampered["prev_hash"] = "sha256:" + "0" * 64
+        (crash / "m.audit.jsonl").write_bytes(
+            (json.dumps(tampered) + "\n").encode() + b"".join(lines[1:])
+        )
+        stale = verdict()
+        assert stale.valid is False and len(passes) == 2, passes
+
     def test_a_rotation_between_the_manifest_read_and_the_active_read_settles(
         self, tmp_path, monkeypatch
     ):

@@ -18,6 +18,7 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 - A reply to a deleted episode could be saved over a new one with the same id, losing the new episode's warning. A keyed `prepare_wrap` retry and a save now refuse a replacement. For a step opened before the upgrade, any recorded retirement of one of its ids counts, even an earlier one: cancel, and prepare afresh with a new key.
 - `record -` refuses text that is not UTF-8 with a message instead of a traceback.
 - A server started by `uvx` prints a `baton claim` command that begins with `uvx`, so it runs where nothing is installed.
+- `AuditTrail.verify()` run in another process while an append committed the first entry of a new active file (staged, its record saved, the rename still to come) could return a false invalid after about 0.1 s on a slow disk. A staged first entry that recovery would finish now counts as in flight, so verify keeps looking within its 5 s cap. One left by a crash looks the same: that verify waits out the cap and gives its usual invalid.
 - The text form of a marked step (MCP `prepare_wrap`, `prepare-wrap` without `--json`) stated only the file limit; it states how much of it the reply may take.
 - `save_meta` between two wraps no longer makes the next one treat an agent-only memory file as of unknown origin.
 - `stats` left an episode an earlier release stored with no time zone out of "By age". A stored time near year 9999 with an offset no longer crashes the text output.

@@ -1,6 +1,6 @@
 # CrewAI Integration
 
-anneal-memory integrates with CrewAI through the **event bus** — a `BaseEventListener` that listens for task and crew lifecycle events. The example below records completed tasks without changing the agents.
+anneal-memory integrates with CrewAI through the **event bus** — a `BaseEventListener` that listens for task and crew lifecycle events. The example below records task outcomes and tool observations without changing the agents.
 
 > The original examples were run against `crewai` 1.15.54 on Python 3.13 and 3.10 in December 2026 (the Complete Example again on 3.14 and 3.10, with its memory reaching the task prompt and the wrap finished before exit), with a scripted OpenAI-compatible model (`crewai.LLM(model="openai/...", base_url=...)`). Sync event handlers run on CrewAI's own worker threads, not the thread that built the listener. A tool call can also put `step_callback` on another thread. Open a store on the thread that uses it, even in a callback.
 >
@@ -29,11 +29,17 @@ CrewAI's event bus emits structured events at every lifecycle boundary:
 
 A tool with `result_as_answer=True` can supply the task's answer directly. In CrewAI 1.15.54 a test tool generated a fresh meter reading **after** the model spoke. Both `TaskCompletedEvent.output.raw` and the task callback's `output.raw` held that reading. Both still named the agent's role in `.agent`.
 
-The `source` argument to `store.record()` tracks the returning role. It does **not** establish authorship. `TaskOutput` has no direct-answer flag. In both examples `task_trust` checks the tools on the **task and its agent**. If any could answer directly, it marks the outcome `external` (relayed data), even when the model ended up answering. A wrap that includes it will carry the notice. A known tool result, like the step below, gets `tool`.
+The `source` argument to `store.record()` tracks the returning role. It does **not** establish authorship. `TaskOutput` has no direct-answer flag.
 
-**Limit:** these examples assume fixed tools, listed in full, and an assigned agent answering its own task. The check can miss direct answers from tools outside those lists (for example, tools added at runtime, delegation or MCP). If that's possible, use `trust="external"` for those outcomes rather than `task_trust`, or record them yourself where you know the source.
+Even a task with **no tools** can return a tool's words. We gave only the first of two tasks a direct tool and assigned both to the same agent. On the text tool path in 1.15.54, CrewAI kept the first reading in `agent.tools_results` and returned it in place of the model's second answer.
+
+Both examples check the tools on the task and its agent **and** look for retained direct answers. If a tool could have supplied the outcome, `task_trust` marks it `external` (relayed data), even if the model actually answered. A wrap that includes it will carry the notice. A known tool observation gets `tool`.
+
+**Limits:** assume fixed, fully listed tools, the assigned agent doing its own work, and no concurrent reuse or reset of that agent. For dynamic tools, delegation, MCP or other setups where you can't check the source, use `trust="external"` for outcomes instead of `task_trust`. This labels what CrewAI returned; it doesn't repair an overwritten answer.
 
 ## Complete Example
+
+Use this listener in a process dedicated to one project. The event bus is shared. The listener saves up to 500 characters per outcome and 300 per tool observation; omit `on_tool_done` and its decorator if you don't want tool logs. A direct answer can appear in both places.
 
 ```python
 from anneal_memory import Store, EpisodeType, prepare_wrap, validated_save_continuity
@@ -56,6 +62,14 @@ def task_trust(task):
             getattr(tool, "result_as_answer", None) is not False for tool in tools
         ):
             return "external"
+    # A prior task's direct answer can carry over on this agent.
+    # CrewAI 1.15.54 omits the key on ordinary tool results.
+    results = getattr(task.agent, "tools_results", None)
+    if results is None or any(
+        not isinstance(item, dict) or item.get("result_as_answer", False) is not False
+        for item in results
+    ):
+        return "external"
     return "agent"
 
 
@@ -114,8 +128,14 @@ class AnnealMemoryListener(BaseEventListener):
 
         @crewai_event_bus.on(ToolUsageFinishedEvent)
         def on_tool_done(source, event):
-            # Not recorded separately. If you add a write here, use trust="tool".
-            pass
+            if event.output is None:
+                return
+            text = str(event.output)[:300]
+            if text.strip():
+                with self.open_store() as store:
+                    store.record(
+                        text, EpisodeType.OBSERVATION, source="crew-tool", trust="tool",
+                    )
 
         @crewai_event_bus.on(CrewKickoffCompletedEvent)
         def on_crew_done(source, event):
@@ -180,11 +200,11 @@ result = crew.kickoff(inputs={"memory_context": continuity or "(none yet)"})
 crewai_event_bus.flush(timeout=None)
 ```
 
-## Alternative: Task and Step Callbacks
+## Alternative: Task Callback
 
-For a single crew (replace the `...` below with your agents and tasks), use CrewAI's built-in callback parameters. In 1.15.54 the task callback gets the same output object the task holds. Match by identity, not role, text or which step ran last. No match means `external`.
+For a single crew (replace the `...` below with your agents and tasks), use CrewAI's built-in task callback. In 1.15.54 the task callback gets the same output object the task holds. Match by identity, not role, text or which step ran last. No match means `external`.
 
-The step callback records the tool result once as an observation, not the `AgentFinish` that can repeat it. A direct answer can therefore appear twice: as a tool observation and as a task outcome. Omit `step_callback` if you only want outcomes.
+This version records **outcomes only**. Don't count tool calls with `step_callback`: in 1.15.54 the text path delivered `ToolResult` there but native function calling didn't. For observations use the listener above instead. We saw `ToolUsageFinishedEvent` on both paths, with and without direct answers.
 
 ```python
 from anneal_memory import Store, EpisodeType
@@ -199,6 +219,14 @@ def task_trust(task):
             getattr(tool, "result_as_answer", None) is not False for tool in tools
         ):
             return "external"
+    # A prior task's direct answer can carry over on this agent.
+    # CrewAI 1.15.54 omits the key on ordinary tool results.
+    results = getattr(task.agent, "tools_results", None)
+    if results is None or any(
+        not isinstance(item, dict) or item.get("result_as_answer", False) is not False
+        for item in results
+    ):
+        return "external"
     return "agent"
 
 
@@ -217,18 +245,6 @@ def on_task_complete(output):
             )
 
 
-def on_agent_step(step):
-    """A step can carry a tool result and run on a worker thread."""
-    # ToolResult has .result and .result_as_answer; skip AgentFinish.
-    result = getattr(step, "result", None)
-    if result is None or not hasattr(step, "result_as_answer"):
-        return
-    text = str(result)[:300]
-    if text.strip():
-        with open_store() as store:
-            store.record(text, EpisodeType.OBSERVATION, source="crew-tool", trust="tool")
-
-
 # Create the database before any parallel tasks start.
 with open_store():
     pass
@@ -237,7 +253,6 @@ crew = Crew(
     agents=[...],
     tasks=[...],
     task_callback=on_task_complete,
-    step_callback=on_agent_step,
 )
 ```
 

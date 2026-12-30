@@ -402,6 +402,8 @@ def test_a_server_run_by_uvx_prints_a_claim_the_operator_can_run(init_db, monkey
     environment in its cache (`.../archive-v0/<hash>`), so the claim it prints begins
     with `uvx`, which that machine has, since uvx started the server."""
     _record(init_db)
+    # pytest itself may be run by uvx, so the ordinary case needs an ordinary prefix.
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
     s = Store(str(init_db))
     try:
         plain = _text(Server(s, session_id="claude-code")._tool_prepare_wrap({}))

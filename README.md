@@ -130,7 +130,7 @@ store.close()
 
 `run_model` is yours to write; anneal-memory has no model client. The [library quickstart](https://github.com/phillipclapham/anneal-memory/blob/main/docs/library-quickstart.md) has one for the Anthropic SDK. A store made by `anneal-memory init` requires the baton (below), and a library caller on such a store gets `"downgraded"` unless it passes `session_id=` to both calls; a store opened with `Store(...)` directly has no such requirement.
 
-A `Store` is used only from the thread that opened it; a call from any other thread fails ("SQLite objects created in a thread can only be used in that same thread"). In a threaded host (a web server's worker pool, a framework that runs tools in threads), open one `Store` per thread on the same path.
+Keep a `Store` on the thread that opened it. Most calls from another thread fail ("SQLite objects created in a thread can only be used in that same thread"), and the few that don't reach the database change the store for both threads. In a threaded host (a web server's worker pool, a framework that runs tools in threads), open one `Store` per thread on the same path; on Windows let only one of them write at a time (see [Windows](#windows)).
 
 ### CLI
 

@@ -14,6 +14,7 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 - The remote `orient` no longer says that a first person in the memory is the agent's: the text may quote others.
 
 ### Fixed
+- The text form of a marked step (MCP `prepare_wrap`, `prepare-wrap` without `--json`) stated only the file limit; it states how much of it the reply may take.
 - `save_meta` between two wraps no longer makes the next one treat an agent-only memory file as of unknown origin.
 - `stats` left an episode an earlier release stored with no time zone out of "By age". A stored time near year 9999 with an offset no longer crashes the text output.
 - A wrap read a timestamp with more than six decimals (on Python 3.10) or a lowercase `z` differently from `recall`, so it could show those episodes out of order or under the wrong day. It reads them as the store does.

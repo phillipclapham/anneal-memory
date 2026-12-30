@@ -712,10 +712,14 @@ def format_wrap_package_text(result: PrepareWrapResult) -> str:
             "reply for any other wrap, one prepared again under the same token included")
     else:  # a keyed retry of a wrap opened before 4.2.0, which recorded none
         save_with = "the token above (MCP: save_continuity; CLI: save-continuity)"
+    limit = f"Memory limit: {step['max_chars']:,} characters."
+    if step["prose_max_chars"] != step["max_chars"]:
+        limit += (f" Your reply may take {step['prose_max_chars']:,} of them; "
+                  "the source notice takes the rest.")
     lines += [
         f"Step: {step['day']} ({step['episodes']} episode(s)); "
         f"{step['steps_remaining']} more step(s) after this one.",
-        f"Memory limit: {step['max_chars']:,} characters.",
+        limit,
         "",
         "The prompt is everything from the SYSTEM banner below to the end: run only that, "
         "in a FRESH context (a subagent, a new session, or a model call you make), with "

@@ -60,7 +60,7 @@ replaced, not stacked. A reply that won't fit is refused, never clipped.
 An old file loads unchanged. Its first rewrite gets `unknown` if the library
 cannot account for its origin; so does a save for a prepare without a source
 record. On a successful retry of such an old prepare, the original prompt can
-still give the full cap: follow `prose_max_chars` for what fits now.
+still give the full cap: follow `prose_max_chars` for what fits now. With a\nmemory file on disk the retry is refused instead: save the first reply with\nits token and prepare id.
 `unknown` stays through subsequent rewrites, alongside any newly
 identified classes. There is no expiry or review that clears it.
 Upgrade **all writers**: older writers, raw `Store.save_continuity`,

@@ -883,7 +883,12 @@ def cmd_record(args: argparse.Namespace) -> None:
     """Record a new episode."""
     # Read from stdin if content is "-"
     if args.content == "-":
-        content = sys.stdin.read().strip()
+        try:
+            content = sys.stdin.read().strip()
+        except UnicodeDecodeError as exc:
+            print(f"Error: stdin is not valid UTF-8 text ({exc.reason} at byte {exc.start}). "
+                  "Nothing was recorded.", file=sys.stderr)
+            sys.exit(1)
         if not content:
             print("Error: no content provided on stdin.", file=sys.stderr)
             sys.exit(1)

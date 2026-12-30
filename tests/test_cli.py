@@ -1604,6 +1604,22 @@ class TestRecordStdinEmpty:
             with pytest.raises(SystemExit):
                 cmd_record(base_args)
 
+    def test_non_utf8_stdin_is_refused_not_a_traceback(self, tmp_path):
+        """A stranger piped a Latin-1 log into `record -`: the CLI decodes stdin as strict
+        UTF-8 on purpose, but the refusal came out as a UnicodeDecodeError traceback."""
+        db = tmp_path / "m.db"
+        Store(db).close()
+        run = subprocess.run(
+            [sys.executable, "-m", "anneal_memory.cli", "--db", str(db), "record", "-"],
+            input=b"caf\xe9 log line\n", capture_output=True, timeout=60, check=False,
+            cwd=Path(__file__).resolve().parent.parent,
+        )
+        err = run.stderr.decode("utf-8", "replace")
+        assert run.returncode == 1 and "Traceback" not in err, err[-400:]
+        assert "UTF-8" in err and "Nothing was recorded" in err, err[-400:]
+        with Store(db) as s:
+            assert s.status().total_episodes == 0
+
 
 
 

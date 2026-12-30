@@ -39,9 +39,14 @@ Both examples check the tools on the task and its agent **and** look for retaine
 
 ## Complete Example
 
-Use this listener in a process dedicated to one project. The event bus is shared. The listener saves up to 500 characters per outcome and 300 per tool observation; omit `on_tool_done` and its decorator if you don't want tool logs. A direct answer can appear in both places.
+Use this listener in a process dedicated to one project. The event bus is shared. The listener saves up to 500 characters per outcome and 300 per tool observation; omit `on_tool_done` and its decorator if you don't want tool logs. A direct answer can appear in both places. For task outcomes, both examples strip surrounding whitespace, skip blank answers and then take up to 500 characters.
+
+**One writer at a time.** Even with sequential tasks, tool and task handlers can overlap. On Windows there's no file lock to protect the audit trail. Use one listener **or** the task callback, not both. Each example shares one lock across its workers, from opening the store through closing it. That lock can't protect against another process or code that bypasses it. On Windows keep other writers off this store.
 
 ```python
+from contextlib import contextmanager
+from threading import Lock
+
 from anneal_memory import Store, EpisodeType, prepare_wrap, validated_save_continuity
 from crewai import Agent, Crew, Task, Process
 from crewai.events import BaseEventListener, crewai_event_bus
@@ -77,14 +82,17 @@ class AnnealMemoryListener(BaseEventListener):
     """Event listener that gives CrewAI agents persistent memory."""
 
     def __init__(self, db_path: str, project_name: str):
-        super().__init__()
         # CrewAI runs sync handlers on its own worker threads, and a Store
-        # works only on the thread that opened it: open one per event.
+        # works only on the thread that opened it.
         self.db_path = db_path
         self.project_name = project_name
+        self.store_lock = Lock()
+        super().__init__()  # register only once the handlers can use the store
 
+    @contextmanager
     def open_store(self):
-        return Store(self.db_path, project_name=self.project_name)
+        with self.store_lock, Store(self.db_path, project_name=self.project_name) as store:
+            yield store
 
     def setup_listeners(self, crewai_event_bus):
         @crewai_event_bus.on(CrewKickoffStartedEvent)
@@ -117,10 +125,13 @@ class AnnealMemoryListener(BaseEventListener):
             # with .raw (the rendered task output text) and .agent (the role
             # string, even for a direct tool answer). Use these — there is no
             # .result_summary or .worker_id on the event itself.
-            if event.output and event.output.raw:
+            if event.output is None:
+                return
+            text = (event.output.raw or "").strip()
+            if text:
                 with self.open_store() as store:
                     store.record(
-                        event.output.raw[:500],
+                        text[:500],
                         EpisodeType.OUTCOME,
                         source=event.output.agent or "crew",
                         trust=task_trust(source),  # source here is the Task
@@ -130,37 +141,39 @@ class AnnealMemoryListener(BaseEventListener):
         def on_tool_done(source, event):
             if event.output is None:
                 return
-            text = str(event.output)[:300]
-            if text.strip():
+            text = str(event.output).strip()
+            if text:
                 with self.open_store() as store:
                     store.record(
-                        text, EpisodeType.OBSERVATION, source="crew-tool", trust="tool",
+                        text[:300], EpisodeType.OBSERVATION, source="crew-tool", trust="tool",
                     )
 
         @crewai_event_bus.on(CrewKickoffCompletedEvent)
         def on_crew_done(source, event):
             """Run wrap sequence when crew finishes."""
-            with self.open_store() as store:
-                while True:
+            while True:
+                with self.open_store() as store:
                     wrap = prepare_wrap(store)
-                    if wrap["status"] != "ready":
-                        break
-                    step = wrap["step"]
-                    # `llm` is a model client you have configured (CrewAI's own
-                    # `llm` from the crew config works). One call per step, with
-                    # this prompt and nothing from the crew's run.
-                    reply = llm.call(
-                        [
-                            {"role": "system", "content": step["system"]},
-                            {"role": "user", "content": step["user"]},
-                        ]
-                    )
+                if wrap["status"] != "ready":
+                    break
+                step = wrap["step"]
+                # Release the store lock before calling the model.
+                # `llm` is a model client you have configured (CrewAI's own
+                # `llm` from the crew config works). One call per step, with
+                # this prompt and nothing from the crew's run.
+                reply = llm.call(
+                    [
+                        {"role": "system", "content": step["system"]},
+                        {"role": "user", "content": step["user"]},
+                    ]
+                )
+                with self.open_store() as store:
                     result = validated_save_continuity(
                         store, reply, wrap_token=wrap["wrap_token"],
                         prepare_id=wrap["prepare_id"],  # prepare_id: 4.2 or later
                     )
-                    if result["pending_count"] == 0:
-                        break
+                if result["pending_count"] == 0:
+                    break
 
 
 # Instantiate listener (registers automatically)
@@ -207,6 +220,9 @@ For a single crew (replace the `...` below with your agents and tasks), use Crew
 This version records **outcomes only**. Don't count tool calls with `step_callback`: in 1.15.54 the text path delivered `ToolResult` there but native function calling didn't. For observations use the listener above instead. We saw `ToolUsageFinishedEvent` on both paths, with and without direct answers.
 
 ```python
+from contextlib import contextmanager
+from threading import Lock
+
 from anneal_memory import Store, EpisodeType
 from crewai import Crew
 
@@ -230,17 +246,23 @@ def task_trust(task):
     return "agent"
 
 
+store_lock = Lock()  # shared by parallel tasks, not by other processes
+
+
+@contextmanager
 def open_store():
-    return Store("./memory.db", project_name="my-crew")
+    with store_lock, Store("./memory.db", project_name="my-crew") as store:
+        yield store
 
 
 def on_task_complete(output):
     """Record each task's output as an episode."""
-    if output.raw:
+    text = (output.raw or "").strip()
+    if text:
         task = next((t for t in crew.tasks if t.output is output), None)
         with open_store() as store:
             store.record(
-                output.raw[:500], EpisodeType.OUTCOME,
+                text[:500], EpisodeType.OUTCOME,
                 source=output.agent or "crew", trust=task_trust(task),
             )
 

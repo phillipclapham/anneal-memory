@@ -23,11 +23,13 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import uuid
 import warnings
 from contextlib import ExitStack
 from dataclasses import replace
 from datetime import tzinfo
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from . import rolling, sessions
@@ -849,9 +851,12 @@ def _baton_claim_how(store: Store, name: str, take: str) -> str:
     if store._in_memory:
         return (f"the library's `sessions.claim_baton({str(store.continuity_path)!r}, {name!r}"
                 f"{', take=True' if take else ''})` while this store is open")
+    # Run by uvx, this process lives in an environment in uv's cache (.../archive-v0/<hash>),
+    # so `anneal-memory` is not on the operator's PATH; `uvx`, which started it, is.
+    cmd = "uvx anneal-memory" if Path(sys.prefix).parent.name.startswith("archive-v") else "anneal-memory"
     if name.lstrip("'\"").startswith("-"):
-        return f"anneal-memory --db {_db_arg(store)} baton claim{take} -- {name}"
-    return f"anneal-memory --db {_db_arg(store)} baton claim {name}{take}"
+        return f"{cmd} --db {_db_arg(store)} baton claim{take} -- {name}"
+    return f"{cmd} --db {_db_arg(store)} baton claim {name}{take}"
 
 
 def _session_id_flag(session_id: str) -> str:

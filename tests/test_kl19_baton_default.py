@@ -393,3 +393,22 @@ def test_status_surfaces_carry_the_claim_command_when_held(init_db):
     assert _cli(init_db, "baton", "claim", "a").returncode == 0
     assert "baton claim NAME --take" in _cli(init_db, "status").stdout
     assert "baton claim NAME --take" in _cli(init_db, "baton", "status").stdout
+
+
+def test_a_server_run_by_uvx_prints_a_claim_the_operator_can_run(init_db, monkeypatch, tmp_path):
+    """Stranger trip (4.3.2): with the README's `uvx anneal-memory serve` entry and nothing
+    installed, the downgrade said to run `anneal-memory --db ... baton claim claude-code`;
+    in the operator's shell that is `command not found`. uvx runs the package from an
+    environment in its cache (`.../archive-v0/<hash>`), so the claim it prints begins
+    with `uvx`, which that machine has, since uvx started the server."""
+    _record(init_db)
+    s = Store(str(init_db))
+    try:
+        plain = _text(Server(s, session_id="claude-code")._tool_prepare_wrap({}))
+        assert "uvx anneal-memory" not in plain and "anneal-memory --db" in plain
+        monkeypatch.setattr(sys, "prefix", str(tmp_path / ".cache" / "uv" / "archive-v0" / "Ab3x"))
+        for out in (_text(Server(s, session_id="claude-code")._tool_prepare_wrap({})),
+                    _text(Server(s, session_id="claude-code")._tool_status({}))):
+            assert "uvx anneal-memory --db" in out and "baton claim claude-code" in out, out
+    finally:
+        s.close()

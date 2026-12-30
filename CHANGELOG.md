@@ -15,6 +15,9 @@ All notable changes to anneal-memory. Format is loosely [Keep a Changelog](https
 
 ### Fixed
 - An episode of `operator` origin lost its wrap warning on JSON import into another store (#75). Its lines and the rewrite notice now say `operator-claim`, even after further JSON trips. The file still cannot raise trust or origin above `agent`. Upgrade exporters as well as writers; this does not repair earlier imports.
+- A reply to a deleted episode could be saved over a new one with the same id, losing the new episode's warning. A keyed `prepare_wrap` retry and a save now refuse a replacement. For a step opened before the upgrade, any recorded retirement of one of its ids counts, even an earlier one: cancel, and prepare afresh with a new key.
+- `record -` refuses text that is not UTF-8 with a message instead of a traceback.
+- A server started by `uvx` prints a `baton claim` command that begins with `uvx`, so it runs where nothing is installed.
 - The text form of a marked step (MCP `prepare_wrap`, `prepare-wrap` without `--json`) stated only the file limit; it states how much of it the reply may take.
 - `save_meta` between two wraps no longer makes the next one treat an agent-only memory file as of unknown origin.
 - `stats` left an episode an earlier release stored with no time zone out of "By age". A stored time near year 9999 with an offset no longer crashes the text output.

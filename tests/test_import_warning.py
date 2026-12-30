@@ -98,3 +98,91 @@ class ImportWarning(unittest.TestCase):
                     self.assertTrue(line.startswith(f'[relayed: {label};'), line)
                 else:
                     self.assertNotIn('[relayed:', line)
+
+    def test_upgrade_reimport_during_open_step(self):
+        # The same id and words, but the old import had no warning. The old
+        # prepare had no origin keys either. A saved reply would swallow both
+        # the relabelled episode and the chance to see its warning.
+        src, dst = self.root / 'a.db', self.root / 'b.db'
+        with Store(src, trust_ceiling='operator') as s:
+            note = s.record('Not yet', 'observation', trust='operator')
+        data = self.cli(src, 'export')
+        with Store(dst) as s:
+            s._import_record(note.id, content=note.content, episode_type='observation',
+                             timestamp=note.timestamp)
+            p = prepare_wrap(s)
+            self.assertEqual(p['step']['sources'], [])
+            old = s._wrap_prepare_record()
+            old.pop('origin_keys', None)
+            with s._batch():
+                s._conn.execute("UPDATE metadata SET value=? WHERE key='wrap_prepare_id'",
+                                (json.dumps(old),))
+            self.assertTrue(s.delete(note.id))
+        self.bring(data, dst)
+        with Store(dst) as s:
+            self.assertEqual(s.get(note.id).content, note.content)
+            with self.assertRaisesRegex(ValueError, 'deleted or pruned'):
+                validated_save_continuity(s, 'Not yet', wrap_token=p['wrap_token'],
+                                          prepare_id=p['prepare_id'])
+            self.assertEqual(s.last_wrap_id(), 0)
+            self.assertFalse(s.load_continuity())
+            s.wrap_cancelled(expect_token=p['wrap_token'], prepare_id=p['prepare_id'])
+            again = prepare_wrap(s)
+            self.assertEqual(again['step']['sources'], ['operator-claim'])
+            validated_save_continuity(s, 'Not yet', wrap_token=again['wrap_token'])
+            self.assertIn('operator-claim', s.load_continuity())
+
+    def test_same_prompt_different_episode(self):
+        from anneal_memory import IdempotencyConflictError
+
+        with Store(self.root / 'same.db', keep_tombstones=False) as s:
+            note = s.record('Sunny', 'observation')
+            p = prepare_wrap(s, idempotency_key='weather')
+            self.assertTrue(s.delete(note.id))
+            new = s._import_record(note.id, content=note.content, episode_type='observation',
+                                   timestamp=note.timestamp)
+            self.assertEqual(new.id, note.id)
+            self.assertNotEqual(new.origin_key, note.origin_key)
+            with self.assertRaises(IdempotencyConflictError) as err:
+                prepare_wrap(s, idempotency_key='weather')
+            self.assertEqual(err.exception.reason, 'sources_moved')
+            with self.assertRaisesRegex(ValueError, 'deleted or pruned'):
+                validated_save_continuity(s, 'Sunny', wrap_token=p['wrap_token'])
+            self.assertEqual(s.last_wrap_id(), 0)
+
+    def test_freeze_at_prompt_read_not_at_wrap_open(self):
+        with Store(self.root / 'race.db', keep_tombstones=False) as s:
+            note = s.record('A', 'observation')
+            start = s._wrap_started
+
+            def replace_then_start(**kwargs):
+                self.assertTrue(s.delete(note.id))
+                new = s._import_record(note.id, content='B', episode_type='observation')
+                self.assertEqual(new.id, note.id)
+                return start(**kwargs)
+
+            s._wrap_started = replace_then_start
+            p = prepare_wrap(s)
+            with self.assertRaisesRegex(ValueError, 'deleted or pruned'):
+                validated_save_continuity(s, 'Only saw A', wrap_token=p['wrap_token'])
+            self.assertEqual(s.last_wrap_id(), 0)
+
+    def test_replacement_just_before_save_takes_lock(self):
+        db = self.root / 'last.db'
+        with Store(db) as s:
+            note = s.record('Forecast', 'observation')
+            p = prepare_wrap(s)
+            batch = s._batch
+
+            def replace_then_lock(**kwargs):
+                with Store(db, keep_tombstones=False) as other:
+                    self.assertTrue(other.delete(note.id))
+                    new = other._import_record(note.id, content='Rain', episode_type='observation')
+                    self.assertEqual(new.id, note.id)
+                return batch(**kwargs)
+
+            s._batch = replace_then_lock
+            with self.assertRaisesRegex(ValueError, 'deleted or pruned'):
+                validated_save_continuity(s, 'Forecast', wrap_token=p['wrap_token'])
+            self.assertEqual(s.last_wrap_id(), 0)
+            self.assertFalse(s.load_continuity())

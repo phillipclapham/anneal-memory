@@ -187,6 +187,7 @@ class RewriteSources(unittest.TestCase):
             first = prepare_wrap(s, **args)
             record = json.loads(s._get_metadata('wrap_prepare_id'))
             del record['sources']  # as in a keyed prepare before notices
+            del record['origin_keys']
             with s._batch():
                 s._conn.execute("UPDATE metadata SET value=? WHERE key='wrap_prepare_id'", (json.dumps(record),))
             p = prepare_wrap(s, **args)
@@ -207,6 +208,7 @@ class RewriteSources(unittest.TestCase):
             p = prepare_wrap(s)
             record = json.loads(s._get_metadata('wrap_prepare_id'))
             del record['sources']  # same id/token/time as an old prepared step
+            del record['origin_keys']
             with s._batch():
                 s._conn.execute("UPDATE metadata SET value=? WHERE key='wrap_prepare_id'", (json.dumps(record),))
             save(s, p, 'words')

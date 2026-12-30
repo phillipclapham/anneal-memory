@@ -351,16 +351,16 @@ def _replay_prepare(
             "Once it has ended, prepare again with a new key. " + _open_wrap_advice(store),
             operation="wrap_started", path=str(store.path), reason="sources_moved")
     frozen = set(snapshot["episode_ids"])
-    window, labels = _window(store)
+    with store._db_boundary("episodes_since_wrap"), store._read_snapshot():
+        window, labels = _window(store)
+        same_rows = store._wrap_episodes_match_locked(frozen, prepare_record)
     step_eps = [ep for ep in window if ep.id in frozen]
-    # The step is bound to its episode IDS: one deleted or pruned since would be missing
-    # from the rebuilt prompt, and the save would still mark it wrapped.
-    if len(step_eps) != len(frozen):
+    if not same_rows or len(step_eps) != len(frozen):
         raise IdempotencyConflictError(
             "prepare_wrap: this idempotency key's step can no longer be rebuilt: "
-            f"{len(frozen) - len(step_eps)} of the episode(s) frozen into wrap "
-            f"{wrap_token!r} were deleted or pruned since it was opened, so the step's "
-            "episodes changed and no prompt is returned. Nothing was written; the wrap "
+            f"wrap {wrap_token!r}'s episodes changed or may have changed. An episode "
+            "deleted or pruned after prepare cannot be replaced even by one with the same id. "
+            "No prompt is returned. Nothing was written; the wrap "
             "stays open. Once it has ended, prepare again with a new key. "
             + _open_wrap_advice(store),
             operation="wrap_started", path=str(store.path), reason="sources_moved")
@@ -648,9 +648,13 @@ def prepare_wrap(
                 "fingerprint": _FINGERPRINT_VERSION,
                 "package_sha256": _fingerprint(step, memory, limit, prunes),
                 "chunk": step.chunk, "chunks": step.chunks}))
+    # Freeze only this slice, from the SAME read as its prompt. By the
+    # time _wrap_started takes the lock, an id could already be reused.
+    frozen = set(step.episode_ids)
     try:
         store._wrap_started(
             sources=step.sources,
+            origin_keys={ep.id: ep.origin_key for ep in episodes if ep.id in frozen},
             token=wrap_token,
             episode_ids=list(step.episode_ids),
             gated_session_id=session_id,
@@ -1327,8 +1331,10 @@ def validated_save_continuity(
                     store._lease_row(), "version_moved", "validated_save_continuity")
             # The reply was written from the frozen episodes. The id list matching says
             # nothing about the rows: one erased or pruned after prepare may still sit in
-            # the reply, so every frozen row must still exist.
-            if store._count_existing_episodes(frozen_ids) != len(set(frozen_ids)):
+            # the reply, so every frozen row must still be the same row.
+            with store._db_boundary("wrap_completed"):
+                same_rows = store._wrap_episodes_match_locked(frozen_ids, prepare_record)
+            if not same_rows:
                 unprintable = not _WRAP_TOKEN_RE.fullmatch(wrap_token) or (
                     open_prepare_id is not None
                     and not _WRAP_TOKEN_RE.fullmatch(open_prepare_id))
@@ -1336,8 +1342,8 @@ def validated_save_continuity(
                     # Ids the command line and MCP refuse (cli.py's wrap-status check), or
                     # a store no command line can open.
                     raise ValueError(
-                        "validated_save_continuity: an episode frozen into this wrap was "
-                        "deleted or pruned after prepare_wrap, and the reply may carry its "
+                        "validated_save_continuity: an episode frozen into this wrap may have "
+                        "been deleted or pruned after prepare_wrap, and the reply may carry its "
                         "content. Nothing was saved. Cancel the wrap through the library "
                         f"(`store.wrap_cancelled(expect_token={wrap_token!r}"
                         + (f", prepare_id={open_prepare_id!r}" if open_prepare_id is not None
@@ -1347,8 +1353,8 @@ def validated_save_continuity(
                                   if unprintable else "") + ") and prepare_wrap again."
                     )
                 raise ValueError(
-                    "validated_save_continuity: an episode frozen into this wrap was deleted "
-                    "or pruned after prepare_wrap, and the reply may carry its content. "
+                    "validated_save_continuity: an episode frozen into this wrap may have "
+                    "been deleted or pruned after prepare_wrap, and the reply may carry its content. "
                     "Nothing was saved. Cancel the wrap (`anneal-memory --db "
                     f"{_db_arg(store)} wrap-cancel --wrap-token {_shell_arg(wrap_token)}" + (
                         f" --prepare-id {open_prepare_id}" if open_prepare_id is not None else ""

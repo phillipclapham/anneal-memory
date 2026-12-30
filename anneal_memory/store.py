@@ -8861,6 +8861,7 @@ class Store:
         self,
         *,
         sources: tuple[str, ...] | None,
+        origin_keys: dict[str, str | None] | None = None,
         token: str,
         episode_ids: list[str],
         allow_restart: bool = False,
@@ -9069,6 +9070,7 @@ class Store:
                 ("wrap_prepare_id", json.dumps({
                     "id": prepare_id, "token": token, "started_at": started_now,
                     "sources": sources,
+                    **({"origin_keys": origin_keys} if origin_keys is not None else {}),
                 }) if prepare_id is not None else ""),
             )
             self._conn.execute(
@@ -9653,23 +9655,30 @@ class Store:
             started = self._get_metadata("wrap_started_at")
         return started if started else None
 
-    def _count_existing_episodes(self, episode_ids: Iterable[str]) -> int:
-        """How many of these distinct ids are still rows in ``episodes``."""
+    def _wrap_episodes_match_locked(
+        self, episode_ids: Iterable[str], prepare_record: dict[str, Any],
+    ) -> bool:
+        """In the replay's snapshot or the save's write transaction. A JSON
+        re-import can keep the id and even the text, but never the origin key.
+        Old prepares have only ids. Refuse an ambiguous one: a retirement is
+        evidence of reuse, not of *when* the id was reused."""
         ids = list(dict.fromkeys(episode_ids))
-        if not ids:
-            return 0
-        found = 0
-        # Run for the save's commit, so it carries that operation's name (the set of
-        # names is a public contract). With JSON1 the list is one parameter; without it
-        # the list is chunked under the variable cap.
-        with self._db_boundary("wrap_completed"):
+        live: dict[str, str] = {}
+        if ids:
             step = len(ids) if json_each_available(self._conn) else self._MAX_SQL_VARS_IN_CLAUSE
             for i in range(0, len(ids), step):
                 frag, params = key_list(self._conn, ids[i:i + step])
-                found += int(self._conn.execute(
-                    f"SELECT COUNT(*) FROM episodes WHERE id IN {frag}", params
-                ).fetchone()[0])
-        return found
+                if "origin_keys" not in prepare_record and self._conn.execute(
+                    f"SELECT 1 FROM retired_origin_keys WHERE episode_id IN {frag} LIMIT 1", params
+                ).fetchone() is not None:
+                    return False
+                for row in self._conn.execute(
+                    f"SELECT id, origin_key FROM episodes WHERE id IN {frag}", params
+                ):
+                    if not row["origin_key"]:
+                        return False
+                    live[row["id"]] = row["origin_key"]
+        return len(live) == len(ids) and prepare_record.get("origin_keys", live) == live
 
     def wrap_today(self) -> str | None:
         """The date (``YYYY-MM-DD``) recorded with the wrap in progress, or ``None``

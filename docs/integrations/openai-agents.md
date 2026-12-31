@@ -77,7 +77,7 @@ class AnnealMemoryHooks(RunHooks):
                 continue
             for part in content:
                 text = getattr(part, "text", None)
-                if text:
+                if text and text.strip():
                     store.record(
                         text[:500],
                         EpisodeType.OBSERVATION,

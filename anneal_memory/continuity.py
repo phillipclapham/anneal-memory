@@ -367,6 +367,17 @@ def _replay_prepare(
             operation="wrap_started", path=str(store.path), reason="sources_moved")
     memory = store.load_continuity()
     prunes = store._prunes_episodes()
+    # A save_meta since the prepare keeps the text, so the prompt still matches,
+    # but the save refuses a reply prepared on an older identity version.
+    with store._db_boundary("load_wrap_snapshot"), store._read_snapshot():
+        prepared = store._wrap_lease_prepared()
+        if prepared is not None and prepared.get("identity_version") != store._latest_identity_version():
+            raise IdempotencyConflictError(
+                "prepare_wrap: this idempotency key's step can no longer be saved: the "
+                f"memory's version changed since wrap {wrap_token!r} was opened, so no "
+                "prompt is returned. Nothing was written; the wrap stays open. Cancel it "
+                "and prepare again with a new key. " + _open_wrap_advice(store),
+                operation="wrap_started", path=str(store.path), reason="sources_moved")
     steps = rolling.plan_steps(_rows(step_eps), tz=tz, labels=labels)
     step = _inherit(store, steps[0], memory) if len(steps) == 1 else None
     if step is None or _fingerprint(

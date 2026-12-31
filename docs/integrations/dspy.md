@@ -236,7 +236,8 @@ class WithMemory(dspy.Module):
 
         # Record output
         with open_store() as store:
-            store.record(str(result)[:500], EpisodeType.OBSERVATION, trust=output_trust(result))
+            if str(result).strip():
+                store.record(str(result)[:500], EpisodeType.OBSERVATION, trust=output_trust(result))
 
         return result
 

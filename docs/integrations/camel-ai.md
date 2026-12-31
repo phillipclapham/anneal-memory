@@ -213,13 +213,13 @@ while True:
     assistant_response, user_response = rp.step(init_msg)
 
     # Record with role attribution
-    if assistant_response.msgs:
+    if assistant_response.msgs and assistant_response.msgs[0].content.strip():
         store.record(
             assistant_response.msgs[0].content[:500],
             EpisodeType.OBSERVATION,
             source="Researcher",
         )
-    if user_response.msgs:
+    if user_response.msgs and user_response.msgs[0].content.strip():
         store.record(
             user_response.msgs[0].content[:500],
             EpisodeType.OBSERVATION,

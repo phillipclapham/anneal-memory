@@ -193,7 +193,7 @@ graph.invoke(input, config={"callbacks": [AnnealMemoryCallback("./memory.db", "m
 ## Key Considerations
 
 - **Middleware vs Callbacks:** Middleware can mutate state and control execution flow. Callbacks are read-only observers. Use middleware for full integration, callbacks for logging-only.
-- **Threads:** a `Store` works only on the thread that opened it; from any other thread every call is refused, and a lock does not change that. With `agent.invoke`, the middleware hooks run on the calling thread, so one Store opened in `__init__` serves them. Tools, and callbacks such as `on_tool_end`, run on a worker thread: open a Store inside them, as the callback above does.
+- **Threads:** a `Store` works only on the thread that opened it; from any other thread every call that reaches the database is refused, and a lock does not change that. With `agent.invoke`, the middleware hooks run on the calling thread, so one Store opened in `__init__` serves them. Tools, and callbacks such as `on_tool_end`, run on a worker thread: open a Store inside them, as the callback above does.
 - **Wrap timing:** The `after_agent` hook fires once per `create_agent` invocation — this is the natural session boundary for wraps.
 - **The wrap is a separate model call.** Don't run the wrap prompt inside the agent's conversation. It is built to run with nothing but the memory file and one day's log, so give it its own call, as above. The model can be the same one the agent uses.
 - **Baton.** On a store made by `anneal-memory init`, pass `session_id=` to both calls (see the [library quickstart](../library-quickstart.md#the-baton)).

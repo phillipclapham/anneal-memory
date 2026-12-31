@@ -73,10 +73,13 @@ class AnnealMemoryTracer:
                 # Tool spans end on the Agent's tool threads, and a Store only
                 # works on the thread that opened it: open one per record.
                 with Store(DB, project_name=PROJECT) as s:
-                    # A tool's output is relayed content, not the agent's own claim.
-                    # A run span (agent, pipeline) dumps the message history, tool
-                    # results included: the whole record is then relayed content.
-                    relayed = is_tool or "ToolCallResult(" in str(span.output_data)
+                    # A tool's output is relayed content, not the agent's own claim,
+                    # and so is what a user or system message says. A run span
+                    # (agent, pipeline) dumps the message history: a record that
+                    # holds any of those is relayed content as a whole.
+                    dumped = str(span.output_data)
+                    relayed = is_tool or any(mark in dumped for mark in (
+                        "ToolCallResult(", "ChatRole.USER", "ChatRole.SYSTEM"))
                     s.record(content, episode_type, trust="tool" if relayed else "agent")
 
     def current_span(self):
@@ -211,7 +214,7 @@ result = agent.run(messages=[ChatMessage.from_user("Design a schema")])
 with Store(DB, project_name=PROJECT) as store:
     for msg in result.get("messages", []):
         # A reply that only calls tools, and a tool result, have no text (None).
-        if msg.is_from("assistant") and msg.text:
+        if msg.is_from("assistant") and (msg.text or "").strip():
             store.record(msg.text[:500], EpisodeType.OBSERVATION)
         elif msg.is_from("tool"):
             result_text = str(msg.tool_call_result.result)
@@ -222,7 +225,7 @@ with Store(DB, project_name=PROJECT) as store:
 
 - **Tracing is the primary hook:** Haystack wraps every component execution in spans. A custom tracer sees all I/O without modifying the pipeline.
 - **No built-in long-term memory:** Haystack's `InMemoryChatMessageStore` is experimental and handles conversation history only. anneal-memory provides a memory file that persists across sessions, an episode log, and an audit trail.
-- **What the tracer cannot label:** it marks a span `tool` by its name, or because the output still holds a `ToolCallResult`. A pipeline component that pulls a tool's text out as a plain string is recorded as `agent`, and so is the pipeline run that carries it. In such a pipeline, record those outputs yourself with `trust="tool"` and skip them in the tracer.
+- **What the tracer cannot label:** it marks a span `tool` by its name, or because the output still holds a `ToolCallResult` or a user or system `ChatMessage`. A pipeline component that pulls a tool's text out as a plain string is recorded as `agent`, and so is the pipeline run that carries it. In such a pipeline, record those outputs yourself with `trust="tool"` and skip them in the tracer.
 - **Pipeline vs Agent:** For pipeline-based workflows (not agents), the same tracer approach works — each component execution creates a span.
 - **State is ephemeral:** Haystack's `state_schema` provides key-value state within a single agent run. It doesn't persist. anneal-memory provides cross-session persistence.
 - **The wrap:** The tracer handles recording. Run the wrap after `Agent.run()` returns, one fresh generator call per step, as above.

@@ -173,8 +173,12 @@ class AnnealMemoryService(BaseMemoryService):
             # Extract episodes from session events: text, and tool results
             for event in session.events:
                 text = content_text(event.content)
-                if text:
-                    store.record(text[:500], EpisodeType.OBSERVATION, source=event.author)
+                if text and text.strip():  # record() refuses a blank
+                    # What the caller typed is not the agent's own claim.
+                    store.record(
+                        text[:500], EpisodeType.OBSERVATION, source=event.author,
+                        trust="tool" if event.author == "user" else "agent",
+                    )
                 for response in event.get_function_responses():
                     store.record(
                         f"Tool '{response.name}' returned: {str(response.response)[:300]}",

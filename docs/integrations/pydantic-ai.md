@@ -91,7 +91,7 @@ async def record_response(
     for part in response.parts:
         # Non-text parts (ToolCallPart, ThinkingPart, etc.) don't expose
         # .content — guard with hasattr so we only pick up TextPart etc.
-        if hasattr(part, "content") and part.content:
+        if hasattr(part, "content") and str(part.content or "").strip():
             ctx.deps.memory.record(
                 part.content[:500],
                 EpisodeType.OBSERVATION,

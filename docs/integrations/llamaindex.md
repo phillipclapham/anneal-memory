@@ -56,7 +56,7 @@ class AnnealMemoryHandler(BaseEventHandler):
         if not in_wrap.get() and isinstance(event, LLMChatEndEvent):
             # Record LLM responses as episodes
             response = event.response
-            if hasattr(response, "message") and response.message.content:
+            if hasattr(response, "message") and (response.message.content or "").strip():
                 store.record(
                     response.message.content[:500],
                     EpisodeType.OBSERVATION,
@@ -169,7 +169,7 @@ class AnnealMemorySpanHandler(BaseSpanHandler):
             # A tool's reply (FunctionTool.call/acall) is relayed content,
             # not the agent's own claim.
             store.record(result.content[:500], EpisodeType.OUTCOME, trust="tool")
-        elif result and isinstance(result, str) and isinstance(instance, LLM):
+        elif isinstance(result, str) and result.strip() and isinstance(instance, LLM):
             # Model text (LLM.predict, apredict). It may repeat a tool's or a
             # document's text, which this handler cannot see: see "What the
             # span handler cannot label" below. A string from any other span
@@ -230,8 +230,9 @@ class AnnealMemoryBlock(BaseMemoryBlock):
 
         LlamaIndex calls ``_aput`` with a *list* of ``ChatMessage``
         objects (the messages flushing out of short-term memory), not a
-        single message. Record each one as an episode; a tool's reply
-        is relayed content, not the agent's own claim. So is the
+        single message. Record each one as an episode; only the
+        assistant's messages are the agent's own claim. A user's or
+        system message and a tool's reply are relayed content. So is the
         assistant copy of a ``return_direct`` tool's result, which
         carries the tool call's ``tool_call_id``. A ``ReActAgent``'s copy
         carries no such id and is recorded as the agent's own: do not
@@ -242,8 +243,8 @@ class AnnealMemoryBlock(BaseMemoryBlock):
         store = self._get_store()
         try:
             for message in messages:
-                if hasattr(message, "content") and message.content:
-                    relayed = (message.role == MessageRole.TOOL
+                if hasattr(message, "content") and (message.content or "").strip():
+                    relayed = (message.role != MessageRole.ASSISTANT
                                or "tool_call_id" in message.additional_kwargs)
                     trust = "tool" if relayed else "agent"
                     store.record(

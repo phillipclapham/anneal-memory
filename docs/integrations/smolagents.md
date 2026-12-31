@@ -33,7 +33,7 @@ store = Store("./memory.db", project_name="my-smolagent")
 
 def record_action(memory_step: ActionStep, agent: CodeAgent) -> None:
     """Record each action step as an episode."""
-    if memory_step.observations:
+    if (memory_step.observations or "").strip():
         store.record(
             memory_step.observations[:500],
             EpisodeType.OUTCOME,
@@ -51,7 +51,7 @@ def record_action(memory_step: ActionStep, agent: CodeAgent) -> None:
 
 def record_plan(memory_step: PlanningStep, agent: CodeAgent) -> None:
     """Record planning steps as episodes."""
-    if memory_step.plan:
+    if (memory_step.plan or "").strip():
         store.record(
             memory_step.plan[:500],
             EpisodeType.DECISION,

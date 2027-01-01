@@ -3,6 +3,7 @@ holds open raises ``PermissionError``, and so can a read during a rename.
 SIMULATED here by raising it; not run on Windows."""
 
 import os
+import pathlib
 import sys
 import threading
 from pathlib import Path
@@ -14,7 +15,9 @@ from anneal_memory.audit import AuditTrail
 
 
 def _held(monkeypatch, call, suffix, times):
-    """``os.<call>`` refuses its first ``times`` calls that touch ``*suffix``."""
+    """``os.<call>`` refuses its first ``times`` calls that touch ``*suffix``,
+    and so does ``Path.<call>``: before 3.11 pathlib reaches it through an
+    accessor that took ``os.<call>`` at import, past a patch of ``os``."""
     real, seen = getattr(os, call), []
 
     def refuse(src, dst, *a, **k):
@@ -24,6 +27,8 @@ def _held(monkeypatch, call, suffix, times):
         return real(src, dst, *a, **k)
 
     monkeypatch.setattr(os, call, refuse)
+    if hasattr(pathlib, "_NormalAccessor"):  # Python 3.10
+        monkeypatch.setattr(pathlib._NormalAccessor, call, staticmethod(refuse))
     return seen
 
 
@@ -50,10 +55,11 @@ def test_rotation_outlasts_a_reader_on_the_active_file(tmp_path, monkeypatch):
 
 
 def test_a_rename_refused_for_good_still_fails(tmp_path, monkeypatch):
-    _held(monkeypatch, "replace", ".audit.jsonl", 10**6)
+    seen = _held(monkeypatch, "replace", ".audit.jsonl", 10**6)
     monkeypatch.setattr(audit.time, "sleep", lambda s: None)
     with pytest.raises(PermissionError):
         AuditTrail(tmp_path / "m.db").log("record", {"n": 1})
+    assert seen
 
 
 def _unreadable(monkeypatch, suffix, times):
@@ -66,6 +72,7 @@ def _unreadable(monkeypatch, suffix, times):
         return real(path)
 
     monkeypatch.setattr(audit, "_open_regular", refuse)
+    return seen
 
 
 @pytest.mark.parametrize("suffix", [".audit.jsonl", ".audit.manifest.json"])
@@ -73,24 +80,26 @@ def test_verify_and_a_file_it_cannot_read(tmp_path, monkeypatch, suffix):
     db = tmp_path / "m.db"
     AuditTrail(db).log("record", {"n": 1})
     with monkeypatch.context() as m:
-        _unreadable(m, suffix, 1)
-        assert AuditTrail.verify(db).valid
-    _unreadable(monkeypatch, suffix, 10**6)
+        seen = _unreadable(m, suffix, 1)
+        assert AuditTrail.verify(db).valid and seen
+    seen = _unreadable(monkeypatch, suffix, 10**6)
     result = AuditTrail.verify(db)
-    assert not result.valid and result.chain_break_at is None
+    assert seen and not result.valid and result.chain_break_at is None
     assert result.error.startswith("Unreadable"), result.error
 
 
 def _undeletable(monkeypatch, suffix):
-    real = Path.unlink
+    real, seen = Path.unlink, []
 
     def refuse(self, *a, **k):
         if self.name.endswith(suffix):
+            seen.append(1)
             raise PermissionError(13, "held by a reader", str(self))
         return real(self, *a, **k)
 
     monkeypatch.setattr(Path, "unlink", refuse)
     monkeypatch.setattr(audit.time, "sleep", lambda s: None)
+    return seen
 
 
 def _log_in_week(monkeypatch, trail, week):
@@ -102,10 +111,10 @@ def test_rotation_keeps_the_event_when_the_plain_copy_cannot_be_deleted(tmp_path
     db = tmp_path / "m.db"
     trail = AuditTrail(db)
     _log_in_week(monkeypatch, trail, "2026-W01")
-    _undeletable(monkeypatch, "2026-W01.jsonl")
+    seen = _undeletable(monkeypatch, "2026-W01.jsonl")
     _log_in_week(monkeypatch, trail, "2026-W02")
     result = AuditTrail.verify(db)
-    assert result.valid and result.total_entries == 2, result.error
+    assert seen and result.valid and result.total_entries == 2, result.error
 
 
 def test_retention_stops_at_a_week_it_cannot_delete(tmp_path, monkeypatch):
@@ -114,13 +123,13 @@ def test_retention_stops_at_a_week_it_cannot_delete(tmp_path, monkeypatch):
     trail = AuditTrail(db, retention_days=None)
     for week in ("2026-W01", "2026-W02", "2026-W03"):
         _log_in_week(monkeypatch, trail, week)
-    _undeletable(monkeypatch, "2026-W01.jsonl.gz")
+    seen = _undeletable(monkeypatch, "2026-W01.jsonl.gz")
     trail._retention_days = 1
     monkeypatch.setattr(audit, "retention_cutoff", lambda *a: "9999-01-01T00:00:00Z")
     with trail._operation_span():
         assert trail._cleanup() == 0
     result = AuditTrail.verify(db)
-    assert result.valid and result.total_entries == 3, result.error
+    assert seen and result.valid and result.total_entries == 3, result.error
 
 
 def test_a_sealed_file_it_may_not_stat_is_named_itself(tmp_path, monkeypatch):
@@ -128,16 +137,17 @@ def test_a_sealed_file_it_may_not_stat_is_named_itself(tmp_path, monkeypatch):
     trail = AuditTrail(db)
     _log_in_week(monkeypatch, trail, "2026-W01")
     _log_in_week(monkeypatch, trail, "2026-W02")
-    real = Path.is_file
+    real, seen = Path.is_file, []
 
     def refuse(self, *a, **k):
         if self.name.endswith(".gz"):
+            seen.append(1)
             raise PermissionError(13, "denied", str(self))
         return real(self, *a, **k)
 
     monkeypatch.setattr(Path, "is_file", refuse)
     result = AuditTrail.verify(db)
-    assert not result.valid and result.anchor_trusted
+    assert seen and not result.valid and result.anchor_trusted
     assert result.error.startswith("Unreadable audit file m.audit.2026-W01.jsonl.gz"), result.error
 
 
@@ -146,12 +156,12 @@ def test_retention_keeps_the_gz_of_a_copy_it_cannot_delete(tmp_path, monkeypatch
     db = tmp_path / "m.db"
     trail = AuditTrail(db)
     _log_in_week(monkeypatch, trail, "2026-W01")
-    _undeletable(monkeypatch, "2026-W01.jsonl")
+    seen = _undeletable(monkeypatch, "2026-W01.jsonl")
     trail._retention_days = 1
     monkeypatch.setattr(audit, "retention_cutoff", lambda *a: "9999-01-01T00:00:00Z")
     _log_in_week(monkeypatch, trail, "2026-W02")
     result = AuditTrail.verify(db)
-    assert result.valid and result.total_entries == 2, result.error
+    assert seen and result.valid and result.total_entries == 2, result.error
     monkeypatch.undo()  # the reader lets go
     monkeypatch.setattr(audit, "retention_cutoff", lambda *a: "9999-01-01T00:00:00Z")
     with trail._operation_span():

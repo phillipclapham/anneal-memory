@@ -81,9 +81,10 @@ def test_a_keyed_retry_checks_the_identity_version_of_its_own_wrap(store, monkey
     store.record("two", EpisodeType.OBSERVATION)
     token = prepare_wrap(store, idempotency_key="k")["wrap_token"]
     store.save_meta(store.load_meta())
-    real = store.load_continuity
+    real, replaced = store.load_continuity, []
 
     def replace_the_wrap():
+        replaced.append(1)
         monkeypatch.setattr(store, "load_continuity", real)
         store.wrap_cancelled(expect_token=token)
         prepare_wrap(store)
@@ -92,6 +93,7 @@ def test_a_keyed_retry_checks_the_identity_version_of_its_own_wrap(store, monkey
     monkeypatch.setattr(store, "load_continuity", replace_the_wrap)
     with pytest.raises(IdempotencyConflictError):
         prepare_wrap(store, idempotency_key="k")
+    assert replaced
 
 
 def test_pydantic_ai_response_parts(store):

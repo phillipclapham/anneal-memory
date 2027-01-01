@@ -977,7 +977,9 @@ class TestTheAppendIsAllOrNothingForTerminalExceptionsToo:
         # active file is a staged temp renamed into place) are module-level
         # calls on paths; neither can reach ``self``.
         allowed = {"open", "f.write", "f.flush", "os.fsync", "f.fileno",
-                   "os.replace", "_fsync_dir"}
+                   "os.replace", "_fsync_dir",
+                   # a module function: tries the rename again, no ``self``
+                   "_past_readers"}
         for node in ast.walk(try_node):
             if not isinstance(node, ast.Call):
                 continue
@@ -6381,7 +6383,8 @@ class TestFixDiffRound6WriterReaderConsistency:
         result = AuditTrail.verify(db)  # must NOT raise
 
         assert result.valid is False
-        assert result.error is not None and "Corrupt manifest" in result.error
+        # anneal-memory#80: a file it may not read is not called damaged.
+        assert result.error is not None and "Unreadable manifest" in result.error
 
     def test_manifest_filename_must_match_the_sealed_pattern(self, tmp_path):
         """HIGH, codex. The filename blacklist (empty, path separators,

@@ -201,6 +201,9 @@ _CORRUPT_MANIFEST: tuple[type[Exception], ...] = _UNPARSEABLE_JSON + (KeyError, 
 # while a rotation is visibly compressing, up to the cap. See ``verify()``.
 _ROTATION_POLL_SECONDS = 0.1
 _ROTATION_SETTLE_MAX_SECONDS = 5.0
+# The waits between tries of a rename that a reader's open handle refuses on
+# Windows (anneal-memory#80): about 1.6 s in all.
+_HELD_FILE_WAITS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.4, 0.8)
 # Appended to the verdicts a concurrent rotation or retention cleanup can
 # produce on a healthy trail, so the operator knows a re-run may clear it.
 _RERUN_HINT = (
@@ -1218,7 +1221,7 @@ class AuditTrail:
             )
         try:
             if first_tmp is not None:
-                os.replace(first_tmp, active)
+                _past_readers(lambda: os.replace(first_tmp, active))
                 _fsync_dir(active.parent)
             else:
                 # ``newline=""``: the bytes written are the payload's own, so the
@@ -1970,6 +1973,14 @@ class AuditTrail:
                     valid=False, total_entries=0, files_verified=0,
                     anchor_trusted=False,
                     error=f"Manifest unavailable: {e}",
+                )
+            except PermissionError as e:
+                # A sharing violation, or no read permission: nothing was read,
+                # so nothing says the manifest is damaged (anneal-memory#80).
+                return AuditVerifyResult(
+                    valid=False, total_entries=0, files_verified=0,
+                    anchor_trusted=False,
+                    error=f"Unreadable manifest: {e}",
                 )
             except _CORRUPT_MANIFEST as e:
                 # OSError added round 6 (complement): the twin of cmd_audit's
@@ -3617,7 +3628,7 @@ class AuditTrail:
         if not os.path.lexists(tmp):
             return None
         if self._staged_entry_commits(manifest):
-            os.replace(tmp, self._active_path)
+            _past_readers(lambda: os.replace(tmp, self._active_path))
             _fsync_dir(self._active_path.parent)
             return f"finished: {tmp.name} renamed into place as {self._active_path.name}"
         kept = _set_aside(tmp, _DISCARDED_REASON)
@@ -4267,7 +4278,7 @@ class AuditTrail:
         try:
             with open(tmp_gz_path, "wb") as raw:
                 with gzip.GzipFile(fileobj=raw, mode="wb") as f_out:
-                    active.rename(sealed_path)
+                    _past_readers(lambda: active.rename(sealed_path))
                     # From here this instance's tip is in the sealed file, not
                     # the active one, whatever happens next (L3 r3, codex MED).
                     self._tip = None
@@ -4338,7 +4349,7 @@ class AuditTrail:
         last_ts: str, file_hash: Any,
     ) -> None:
         """Steps 3-5 of :meth:`_rotate_locked`, after the rename."""
-        tmp_gz_path.replace(sealed_gz_path)
+        _past_readers(lambda: tmp_gz_path.replace(sealed_gz_path))
         _fsync_dir(sealed_gz_path.parent)
 
         # Update the manifest loaded before the rename (hybrid); the .jsonl is
@@ -4602,7 +4613,7 @@ class AuditTrail:
                 f.write("\n")
                 f.flush()
                 os.fsync(f.fileno())
-            tmp_path.replace(path)
+            _past_readers(lambda: tmp_path.replace(path))
             _fsync_dir(path.parent)
         except BaseException:
             try:
@@ -4767,6 +4778,22 @@ def _open_regular(path: Path):
     # it itself if the reader cannot be built, so closing it again here raised
     # EBADF over the real error (glm MED, re-pass 191bdcdd254b37be, reproduced).
     return os.fdopen(fd, "rb")
+
+
+def _past_readers(rename: Callable[[], object]) -> None:
+    """Run ``rename``, trying again while it raises ``PermissionError``.
+
+    On Windows a rename of, or onto, a file another handle holds open is
+    refused, and ``verify()`` in another process holds the manifest and the
+    active file while it reads them. Refused once, an append lost its event.
+    A refusal that outlasts the waits is raised."""
+    for wait in _HELD_FILE_WAITS:
+        try:
+            rename()
+            return
+        except PermissionError:
+            time.sleep(wait)
+    rename()
 
 
 def _read_regular_bytes(path: Path) -> bytes:

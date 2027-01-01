@@ -3,6 +3,7 @@ holds open raises ``PermissionError``, and so can a read during a rename.
 SIMULATED here by raising it; not run on Windows."""
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -76,3 +77,63 @@ def test_verify_and_a_file_it_cannot_read(tmp_path, monkeypatch, suffix):
     result = AuditTrail.verify(db)
     assert not result.valid and result.chain_break_at is None
     assert result.error.startswith("Unreadable"), result.error
+
+
+def _undeletable(monkeypatch, suffix):
+    real = Path.unlink
+
+    def refuse(self, *a, **k):
+        if self.name.endswith(suffix):
+            raise PermissionError(13, "held by a reader", str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    monkeypatch.setattr(audit.time, "sleep", lambda s: None)
+
+
+def _log_in_week(monkeypatch, trail, week):
+    monkeypatch.setattr(audit, "_iso_week_now", lambda: week)
+    trail.log("record", {"week": week})
+
+
+def test_rotation_keeps_the_event_when_the_plain_copy_cannot_be_deleted(tmp_path, monkeypatch):
+    db = tmp_path / "m.db"
+    trail = AuditTrail(db)
+    _log_in_week(monkeypatch, trail, "2026-W01")
+    _undeletable(monkeypatch, "2026-W01.jsonl")
+    _log_in_week(monkeypatch, trail, "2026-W02")
+    result = AuditTrail.verify(db)
+    assert result.valid and result.total_entries == 2, result.error
+
+
+def test_retention_stops_at_a_week_it_cannot_delete(tmp_path, monkeypatch):
+    """It deleted the week after it and moved the anchor past the kept one."""
+    db = tmp_path / "m.db"
+    trail = AuditTrail(db, retention_days=None)
+    for week in ("2026-W01", "2026-W02", "2026-W03"):
+        _log_in_week(monkeypatch, trail, week)
+    _undeletable(monkeypatch, "2026-W01.jsonl.gz")
+    trail._retention_days = 1
+    monkeypatch.setattr(audit, "retention_cutoff", lambda *a: "9999-01-01T00:00:00Z")
+    with trail._operation_span():
+        assert trail._cleanup() == 0
+    result = AuditTrail.verify(db)
+    assert result.valid and result.total_entries == 3, result.error
+
+
+def test_a_sealed_file_it_may_not_stat_is_named_itself(tmp_path, monkeypatch):
+    db = tmp_path / "m.db"
+    trail = AuditTrail(db)
+    _log_in_week(monkeypatch, trail, "2026-W01")
+    _log_in_week(monkeypatch, trail, "2026-W02")
+    real = Path.is_file
+
+    def refuse(self, *a, **k):
+        if self.name.endswith(".gz"):
+            raise PermissionError(13, "denied", str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "is_file", refuse)
+    result = AuditTrail.verify(db)
+    assert not result.valid and result.anchor_trusted
+    assert result.error.startswith("Unreadable audit file m.audit.2026-W01.jsonl.gz"), result.error

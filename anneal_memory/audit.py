@@ -1964,7 +1964,16 @@ class AuditTrail:
                     # manifest-validation boundary; this closes the general
                     # one (any non-regular-file target) at the point it's
                     # actually used.
-                    if fpath.is_file():
+                    try:
+                        is_file = fpath.is_file()
+                    except PermissionError as e:
+                        # The manifest was read: its anchor stands.
+                        return AuditVerifyResult(
+                            valid=False, total_entries=0, files_verified=0,
+                            anchor_trusted=anchor_trusted,
+                            error=f"Unreadable audit file {f['filename']}: {e}",
+                        )
+                    if is_file:
                         files_to_verify.append(fpath)
                     else:
                         missing_files.append(f["filename"])
@@ -4376,7 +4385,12 @@ class AuditTrail:
 
         # Only now does the manifest name the .gz; until this line the .jsonl
         # was the copy recovery would fall back to.
-        sealed_path.unlink()
+        try:
+            _past_readers(sealed_path.unlink)
+        except PermissionError as exc:
+            # The .gz is published and named. An identical copy left beside it
+            # is pending cleanup to verify(), and no reason to refuse the append.
+            _log(logging.WARNING, "Could not delete the rotated copy %s: %s", sealed_path.name, exc)
 
         self._last_week = current_week
         self._rotation_refusal_logged = False
@@ -4415,6 +4429,7 @@ class AuditTrail:
         removed = 0
         removed_last_hash = ""
         remaining_files = []
+        blocked = False  # an older file could not be deleted
         for f in manifest.get("files", []):
             last_ts = f.get("last_ts", "")
             if not last_ts:
@@ -4423,13 +4438,16 @@ class AuditTrail:
                 # file with zero valid JSON entries.
                 remaining_files.append(f)
                 continue
-            if last_ts < cutoff_str:
+            # Nothing after a file that stays is deleted: the anchor would
+            # move past it and break the chain (anneal-memory#80).
+            if last_ts < cutoff_str and not blocked:
                 fpath = self._db_path.parent / f["filename"]
                 try:
-                    fpath.unlink(missing_ok=True)
+                    _past_readers(lambda: fpath.unlink(missing_ok=True))
                     removed_last_hash = f.get("last_hash", "")
                     removed += 1
                 except OSError:
+                    blocked = True
                     remaining_files.append(f)
             else:
                 remaining_files.append(f)

@@ -3,6 +3,8 @@ holds open raises ``PermissionError``, and so can a read during a rename.
 SIMULATED here by raising it; not run on Windows."""
 
 import os
+import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -157,3 +159,21 @@ def test_retention_keeps_the_gz_of_a_copy_it_cannot_delete(tmp_path, monkeypatch
     result = AuditTrail.verify(db)
     assert result.valid and result.total_entries == 1, result.error
     assert not list(tmp_path.glob("*W01*"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses a rename of an open file")
+def test_an_append_and_a_rotation_outlast_real_read_handles(tmp_path, monkeypatch):
+    """The real refusal, not a simulated one: verify()'s handles, held open."""
+    db = tmp_path / "m.db"
+    trail = AuditTrail(db)
+    _log_in_week(monkeypatch, trail, "2026-W01")
+    held = [audit._open_regular(tmp_path / n)
+            for n in ("m.audit.jsonl", "m.audit.manifest.json")]
+    release = threading.Timer(0.3, lambda: [f.close() for f in held])
+    release.start()
+    try:
+        _log_in_week(monkeypatch, trail, "2026-W02")
+    finally:
+        release.join()
+    result = AuditTrail.verify(db)
+    assert result.valid and result.total_entries == 2, result.error

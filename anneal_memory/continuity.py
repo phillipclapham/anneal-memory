@@ -331,6 +331,10 @@ def _replay_prepare(
         snapshot = store.load_wrap_snapshot()
         prepare_record = store._wrap_prepare_record()
         open_prepare_id = prepare_record.get("id")
+        # Read with the token: a wrap cancelled and prepared again later in this
+        # retry must not answer for this one.
+        prepared = store._wrap_lease_prepared()
+        head_version = store._latest_identity_version()
     if (snapshot is None or wrap_token is None or snapshot["token"] != wrap_token
             or (prepare_id is not None and open_prepare_id != prepare_id)):
         raise IdempotencyConflictError(
@@ -369,15 +373,13 @@ def _replay_prepare(
     prunes = store._prunes_episodes()
     # A save_meta since the prepare keeps the text, so the prompt still matches,
     # but the save refuses a reply prepared on an older identity version.
-    with store._db_boundary("load_wrap_snapshot"), store._read_snapshot():
-        prepared = store._wrap_lease_prepared()
-        if prepared is not None and prepared.get("identity_version") != store._latest_identity_version():
-            raise IdempotencyConflictError(
-                "prepare_wrap: this idempotency key's step can no longer be saved: the "
-                f"memory's version changed since wrap {wrap_token!r} was opened, so no "
-                "prompt is returned. Nothing was written; the wrap stays open. Cancel it "
-                "and prepare again with a new key. " + _open_wrap_advice(store),
-                operation="wrap_started", path=str(store.path), reason="sources_moved")
+    if prepared is not None and prepared.get("identity_version") != head_version:
+        raise IdempotencyConflictError(
+            "prepare_wrap: this idempotency key's step can no longer be saved: the "
+            f"memory's version changed since wrap {wrap_token!r} was opened, so no "
+            "prompt is returned. Nothing was written; the wrap stays open. Cancel it "
+            "and prepare again with a new key. " + _open_wrap_advice(store),
+            operation="wrap_started", path=str(store.path), reason="sources_moved")
     steps = rolling.plan_steps(_rows(step_eps), tz=tz, labels=labels)
     step = _inherit(store, steps[0], memory) if len(steps) == 1 else None
     if step is None or _fingerprint(

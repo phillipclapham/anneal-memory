@@ -1,0 +1,117 @@
+"""Day-close review of 2026-12-31."""
+
+import ast
+import asyncio
+import contextlib
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from anneal_memory import (EpisodeType, IdempotencyConflictError, Store, prepare_wrap,
+                           validated_save_continuity)
+
+DOCS = Path(__file__).resolve().parent.parent / "docs" / "integrations"
+MEMORY = "# memory\n\n## State\nfine.\n"
+
+
+def _hook(guide, cls, method, **env):
+    """The guide's own method, run without its framework."""
+    for block in re.findall(r"^```python\n(.*?)^```", (DOCS / guide).read_text("utf-8"), re.S | re.M):
+        for node in ast.parse(block).body:
+            if isinstance(node, ast.ClassDef) and node.name == cls:
+                fn = next(f for f in node.body if getattr(f, "name", "") == method)
+                holder = ast.ClassDef(name="Holder", bases=[ast.Name("Base", ast.Load())],
+                                      keywords=[], body=[fn], decorator_list=[], type_params=[])
+                holder = ast.fix_missing_locations(ast.Module([holder], []))
+                ns = {"EpisodeType": EpisodeType, **env}
+                exec("from __future__ import annotations\n" + ast.unparse(holder), ns)
+                return ns["Holder"]
+    raise AssertionError(f"{cls}.{method} is not in {guide}")
+
+
+@pytest.fixture
+def store(tmp_path):
+    with Store(str(tmp_path / "m.db")) as s:
+        yield s
+
+
+def test_camel_step_with_a_blank_reply(store):
+    reply = SimpleNamespace(msgs=[SimpleNamespace(content="  \n")])
+
+    class Base:
+        def step(self, message, response_format=None):
+            return reply
+
+    agent = _hook("camel-ai.md", "MemoryAgent", "step", Base=Base, BaseMessage=type("BaseMessage", (), {}))()
+    agent.memory_store = store
+    assert agent.step("hello") is reply
+
+
+def test_llamaindex_span_with_a_blank_tool_output(store):
+    class ToolOutput:
+        content = "\n"
+
+    handler = _hook("llamaindex.md", "AnnealMemorySpanHandler", "prepare_to_exit_span",
+                    Base=object, ToolOutput=ToolOutput, LLM=type("LLM", (), {}), store=store)()
+    handler.prepare_to_exit_span("id", None, result=ToolOutput())
+
+
+def test_dspy_callback_with_a_blank_output(store):
+    callback = _hook("dspy.md", "AnnealMemoryCallback", "on_module_end", Base=object,
+                     open_store=lambda: contextlib.nullcontext(store),
+                     output_trust=lambda outputs: "agent")()
+    callback.on_module_end("id", "")
+
+
+def test_langgraph_callback_with_a_blank_tool_result(store):
+    callback = _hook("langgraph.md", "AnnealMemoryCallback", "on_tool_end", Base=object,
+                     Store=lambda *a, **k: contextlib.nullcontext(store))()
+    callback.db_path = callback.project_name = "x"
+    callback.on_tool_end(SimpleNamespace(content=""), run_id=1)
+
+
+def test_a_keyed_retry_checks_the_identity_version_of_its_own_wrap(store, monkeypatch):
+    """Cancelled and prepared again under the retry, the new wrap's version answered
+    for the old one, and the retry returned a step whose save was refused."""
+    store.record("one", EpisodeType.OBSERVATION)
+    first = prepare_wrap(store)
+    validated_save_continuity(store, MEMORY, wrap_token=first["wrap_token"])
+    store.record("two", EpisodeType.OBSERVATION)
+    token = prepare_wrap(store, idempotency_key="k")["wrap_token"]
+    store.save_meta(store.load_meta())
+    real = store.load_continuity
+
+    def replace_the_wrap():
+        monkeypatch.setattr(store, "load_continuity", real)
+        store.wrap_cancelled(expect_token=token)
+        prepare_wrap(store)
+        return real()
+
+    monkeypatch.setattr(store, "load_continuity", replace_the_wrap)
+    with pytest.raises(IdempotencyConflictError):
+        prepare_wrap(store, idempotency_key="k")
+
+
+def test_pydantic_ai_response_parts(store):
+    """Only text is the agent's own; a native tool's return is relayed, and
+    may be a dict or a list (pydantic-ai's ``part_kind`` names)."""
+    source = (DOCS / "pydantic-ai.md").read_text("utf-8")
+    block = next(b for b in re.findall(r"^```python\n(.*?)^```", source, re.S | re.M)
+                 if "def record_response" in b)
+    fn = next(n for n in ast.parse(block).body
+              if getattr(n, "name", "") == "record_response")
+    fn.decorator_list = []
+    ns = {"EpisodeType": EpisodeType}
+    exec("from __future__ import annotations\n" + ast.unparse(fn), ns)
+    parts = [SimpleNamespace(part_kind=kind, content=content) for kind, content in (
+        ("thinking", "hmm"), ("builtin-tool-return", {"hits": 1}),
+        ("text", " \n"), ("text", "the answer"))]
+    ctx = SimpleNamespace(deps=SimpleNamespace(memory=store))
+    asyncio.run(ns["record_response"](ctx, request_context=None,
+                                      response=SimpleNamespace(parts=parts)))
+    episodes = store.recall().episodes
+    trust = store.effective_trust_map([e.id for e in episodes])
+    got = sorted((e.content, trust.get(e.id, "agent")) for e in episodes)
+    assert got == [("the answer", "agent"), ("{'hits': 1}", "tool")]

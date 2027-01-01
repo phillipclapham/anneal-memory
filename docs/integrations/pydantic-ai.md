@@ -89,12 +89,18 @@ async def record_response(
     kwargs are keyword-only.
     """
     for part in response.parts:
-        # Non-text parts (ToolCallPart, ThinkingPart, etc.) don't expose
-        # .content — guard with hasattr so we only pick up TextPart etc.
-        if hasattr(part, "content") and str(part.content or "").strip():
+        # Only a TextPart is the agent's own words. A native tool's return
+        # is relayed content; other parts are not recorded.
+        if part.part_kind == "text" and part.content.strip():
             ctx.deps.memory.record(
                 part.content[:500],
                 EpisodeType.OBSERVATION,
+            )
+        elif part.part_kind == "builtin-tool-return":
+            ctx.deps.memory.record(
+                str(part.content)[:500],
+                EpisodeType.OUTCOME,
+                trust="tool",
             )
     return response
 

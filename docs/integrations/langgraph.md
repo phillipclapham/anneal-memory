@@ -177,7 +177,8 @@ class AnnealMemoryCallback(BaseCallbackHandler):
         with Store(self.db_path, project_name=self.project_name) as store:
             # output is usually a ToolMessage: record its content, not its repr.
             text = getattr(output, "content", output)
-            store.record(str(text)[:500], EpisodeType.OUTCOME, trust="tool")
+            if str(text).strip():  # record() refuses a blank
+                store.record(str(text)[:500], EpisodeType.OUTCOME, trust="tool")
 
     def on_chain_end(self, outputs, *, run_id, parent_run_id, **kwargs):
         """Record graph node outputs."""

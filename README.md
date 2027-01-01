@@ -61,8 +61,8 @@ An old file loads unchanged. Its first rewrite gets `unknown` if the library
 cannot account for its origin; so does a save for a prepare without a source
 record. On a successful retry of such an old prepare, the original prompt can
 still give the full cap: follow `prose_max_chars` for what fits now. With a
-memory file on disk the retry is refused instead: save the first reply with
-its token and prepare id.
+memory file on disk, or relayed episodes in the open step, the retry is refused
+instead: save the first reply with its token and prepare id.
 `unknown` stays through subsequent rewrites, alongside any newly
 identified classes. There is no expiry or review that clears it.
 A JSON import marks an episode of `operator` origin as `operator-claim` in

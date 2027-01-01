@@ -170,7 +170,7 @@ class MemoryAgent(ChatAgent):
         response = super().step(input_message, response_format)
 
         # Record the output
-        if response.msgs and response.msgs[0].content:
+        if response.msgs and response.msgs[0].content.strip():
             self.memory_store.record(
                 response.msgs[0].content[:500],
                 EpisodeType.OBSERVATION,

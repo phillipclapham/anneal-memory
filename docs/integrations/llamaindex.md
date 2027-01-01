@@ -165,7 +165,7 @@ class AnnealMemorySpanHandler(BaseSpanHandler):
 
     def prepare_to_exit_span(self, id_, bound_args, instance=None, result=None):
         """Record episodes when spans complete."""
-        if isinstance(result, ToolOutput) and result.content:
+        if isinstance(result, ToolOutput) and result.content.strip():
             # A tool's reply (FunctionTool.call/acall) is relayed content,
             # not the agent's own claim.
             store.record(result.content[:500], EpisodeType.OUTCOME, trust="tool")

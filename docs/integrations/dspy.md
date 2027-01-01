@@ -68,7 +68,7 @@ class AnnealMemoryCallback(BaseCallback):
                 )
             return
 
-        if outputs is not None:
+        if outputs is not None and str(outputs).strip():
             # DSPy outputs are Prediction objects or dicts
             content = str(outputs)[:500]
             with open_store() as store:

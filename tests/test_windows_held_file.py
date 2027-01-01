@@ -137,3 +137,23 @@ def test_a_sealed_file_it_may_not_stat_is_named_itself(tmp_path, monkeypatch):
     result = AuditTrail.verify(db)
     assert not result.valid and result.anchor_trusted
     assert result.error.startswith("Unreadable audit file m.audit.2026-W01.jsonl.gz"), result.error
+
+
+def test_retention_keeps_the_gz_of_a_copy_it_cannot_delete(tmp_path, monkeypatch):
+    """Deleted, the leftover copy was an unmanifested sealed file for good."""
+    db = tmp_path / "m.db"
+    trail = AuditTrail(db)
+    _log_in_week(monkeypatch, trail, "2026-W01")
+    _undeletable(monkeypatch, "2026-W01.jsonl")
+    trail._retention_days = 1
+    monkeypatch.setattr(audit, "retention_cutoff", lambda *a: "9999-01-01T00:00:00Z")
+    _log_in_week(monkeypatch, trail, "2026-W02")
+    result = AuditTrail.verify(db)
+    assert result.valid and result.total_entries == 2, result.error
+    monkeypatch.undo()  # the reader lets go
+    monkeypatch.setattr(audit, "retention_cutoff", lambda *a: "9999-01-01T00:00:00Z")
+    with trail._operation_span():
+        assert trail._cleanup() == 1
+    result = AuditTrail.verify(db)
+    assert result.valid and result.total_entries == 1, result.error
+    assert not list(tmp_path.glob("*W01*"))

@@ -1983,24 +1983,20 @@ class AuditTrail:
                     anchor_trusted=False,
                     error=f"Manifest unavailable: {e}",
                 )
-            except PermissionError as e:
-                # A sharing violation, or no read permission: nothing was read,
-                # so nothing says the manifest is damaged (anneal-memory#80).
-                return AuditVerifyResult(
-                    valid=False, total_entries=0, files_verified=0,
-                    anchor_trusted=False,
-                    error=f"Unreadable manifest: {e}",
-                )
             except _CORRUPT_MANIFEST as e:
                 # OSError added round 6 (complement): the twin of cmd_audit's
                 # round-4 fix — a real read failure (permission, I/O) on
                 # this manifest still tracebacked out of the CLASSMETHOD
                 # every "is this trail intact" check (`verify()`,
                 # `--verify-audit`) depends on, instead of reporting it.
+                # A sharing violation, no permission or a failed disk read:
+                # nothing was read, so nothing says it is damaged (#80).
+                unread = isinstance(e, OSError) and e.errno in (
+                    errno.EACCES, errno.EPERM, errno.EIO)
                 return AuditVerifyResult(
                     valid=False, total_entries=0, files_verified=0,
                     anchor_trusted=False,
-                    error=f"Corrupt manifest: {e}",
+                    error=f"{'Unreadable' if unread else 'Corrupt'} manifest: {e}",
                 )
 
         # ⛔ A SEALED FILE THE MANIFEST DOES NOT COVER IS A GAP, NOT NOISE
@@ -4438,11 +4434,20 @@ class AuditTrail:
                 # file with zero valid JSON entries.
                 remaining_files.append(f)
                 continue
-            # Nothing after a file that stays is deleted: the anchor would
-            # move past it and break the chain (anneal-memory#80).
+            # Nothing after a file that could not be deleted is deleted: the
+            # anchor would move past it and break the chain (anneal-memory#80).
             if last_ts < cutoff_str and not blocked:
                 fpath = self._db_path.parent / f["filename"]
                 try:
+                    # A rotated plain copy rotation could not delete goes
+                    # first: without its .gz, verify() reads it as uncovered.
+                    plain = fpath.with_name(fpath.name.removesuffix(".gz"))
+                    if (
+                        plain != fpath
+                        and _regular_or_gone(plain)
+                        and _same_uncompressed_bytes(plain, fpath)
+                    ):
+                        _past_readers(plain.unlink)
                     _past_readers(lambda: fpath.unlink(missing_ok=True))
                     removed_last_hash = f.get("last_hash", "")
                     removed += 1

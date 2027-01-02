@@ -161,10 +161,11 @@ class MemoryAgent(ChatAgent):
             content = input_message.content
         else:
             content = str(input_message)
-        self.memory_store.record(
-            f"Input: {content.strip()[:300]}", EpisodeType.CONTEXT,
-            trust="tool",  # someone else's words, or a tool's text
-        )
+        if content.strip():  # "Input: " alone would be kept
+            self.memory_store.record(
+                f"Input: {content.strip()[:300]}", EpisodeType.CONTEXT,
+                trust="tool",  # someone else's words, or a tool's text
+            )
 
         # Run the step
         response = super().step(input_message, response_format)

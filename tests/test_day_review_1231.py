@@ -50,6 +50,20 @@ def test_camel_step_with_a_blank_reply(store):
     assert agent.step("hello") is reply
 
 
+def test_camel_step_with_a_blank_message(store):
+    """The prefix made it non-blank, so ``record`` kept a bare ``Input:``."""
+    reply = SimpleNamespace(msgs=[SimpleNamespace(content="answer")])
+
+    class Base:
+        def step(self, message, response_format=None):
+            return reply
+
+    agent = _hook("camel-ai.md", "MemoryAgent", "step", Base=Base, BaseMessage=type("BaseMessage", (), {}))()
+    agent.memory_store = store
+    assert agent.step(" \n") is reply
+    assert [e.content for e in store.recall().episodes] == ["answer"]
+
+
 def test_llamaindex_span_with_a_blank_tool_output(store):
     class ToolOutput:
         content = "\n"

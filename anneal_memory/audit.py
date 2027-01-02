@@ -4457,7 +4457,12 @@ class AuditTrail:
                 return 0
 
         cutoff_str = retention_cutoff(retention_days, "audit retention_days")
-        self._remove_expired_leftovers(manifest, cutoff_str)
+        if not self._remove_expired_leftovers(manifest):
+            # One stays: moving the anchor past it would leave it ending on
+            # nothing, an unmanifested file for good. Nothing more goes out until
+            # it is deleted, as a week that could not be deleted held back every
+            # week after it.
+            return 0
 
         files = manifest.get("files", [])
         expired: list[tuple[dict[str, Any], list[Path]]] = []
@@ -4519,28 +4524,30 @@ class AuditTrail:
 
         return len(removed)
 
-    def _remove_expired_leftovers(self, manifest: dict[str, Any], cutoff_str: str) -> None:
+    def _remove_expired_leftovers(self, manifest: dict[str, Any]) -> bool:
         """Delete what an earlier cleanup took out of the manifest and then did
-        not delete (``_expired_leftovers``), when its newest entry is past the
-        cutoff. A file that stays is tried again next time; readers skip it."""
+        not delete (``_expired_leftovers``), oldest first. Each was expired when
+        it was taken out. Returns False when one stays on disk (readers skip it;
+        the next cleanup tries again)."""
         anchor = manifest.get("chain_anchor") or ""
         if not anchor:
-            return
+            return True
         audit_dir = self._db_path.parent
         try:
             names = {p.name for p in audit_dir.iterdir()}
-        except OSError:
-            return
+        except OSError as e:
+            _log(logging.WARNING, "Skipping audit retention cleanup: %s", e)
+            return False
         known = {f["filename"] for f in manifest.get("files", [])}
         stem = self._db_path.stem
         loose = [n for n in sorted(names) if _is_sealed_filename(n, stem) and n not in known]
         for n in sorted(_expired_leftovers(audit_dir, loose, anchor)):
             try:
-                rec = _sealed_record(audit_dir / n)
-                if rec is not None and rec["last_ts"] and rec["last_ts"] < cutoff_str:
-                    _past_readers(lambda: (audit_dir / n).unlink(missing_ok=True))
+                _past_readers(lambda: (audit_dir / n).unlink(missing_ok=True))
             except OSError as e:
                 _log(logging.WARNING, "Audit retention left %s on disk: %s", n, e)
+                return False
+        return True
 
     def _week_files(self, filename: str) -> list[Path]:
         """Every file holding the week recorded as ``filename``, in the order to

@@ -132,7 +132,7 @@ def test_a_fresh_week_is_not_deleted_under_an_old_weeks_record(tmp_path, monkeyp
     assert not {r["period"] for r in _records(tmp_path)} & {"2026-W01", "2026-W02"}
 
 
-@pytest.mark.parametrize("fault", ["save fails", "a delete fails", "cut off"])
+@pytest.mark.parametrize("fault", ["save fails", "a delete fails", "cut off", "held past a rotation"])
 def test_a_cleanup_that_fails_halfway_leaves_the_trail_valid(tmp_path, monkeypatch, fault):
     """anneal-memory#83: it deleted the weeks, then saved, so a failed or
     interrupted cleanup left a manifest naming files that were gone, and
@@ -157,13 +157,19 @@ def test_a_cleanup_that_fails_halfway_leaves_the_trail_valid(tmp_path, monkeypat
             _failing_saves(m, lambda: True)
         else:
             m.setattr(type(w01), "unlink", unlink)
-        with pytest.raises((OSError, KeyboardInterrupt)) if fault != "a delete fails" else contextlib.nullcontext():
+        raises = fault in ("save fails", "cut off")
+        with pytest.raises((OSError, KeyboardInterrupt)) if raises else contextlib.nullcontext():
             _cleanup(trail)
+        if fault == "held past a rotation":
+            # Its anchor must not move past the file that stays (review of #83).
+            _log_in_week(monkeypatch, trail, "2026-W05")
+            assert (tmp_path / "m.audit.2026-W04.jsonl.gz").exists()
+            assert AuditTrail.verify(db).valid
     if fault != "save fails":
         assert not w01.exists() and w02.exists()
     result = AuditTrail.verify(db)
     assert result.valid, result.error
-    left = 3 if fault == "save fails" else 0
+    left = {"save fails": 3, "held past a rotation": 1}.get(fault, 0)
     assert result.total_entries == left + 1
     assert trail.stats()["entry_count"] == left + 1
 
@@ -171,6 +177,7 @@ def test_a_cleanup_that_fails_halfway_leaves_the_trail_valid(tmp_path, monkeypat
     assert not w02.exists()
     result = AuditTrail.verify(db)
     assert result.valid and result.total_entries == 1, result.error
+    assert [p.name for p in tmp_path.glob("m.audit.2026-*")] == []
 
 
 def test_retention_keeps_a_file_that_is_not_the_week_its_record_dates(tmp_path, monkeypatch):

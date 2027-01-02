@@ -1,7 +1,10 @@
 """anneal-memory#83, #84, #86 and #87: what audit retention deletes, and when."""
 
+import contextlib
+import errno
 import gzip
 import json
+import os
 from datetime import datetime, timezone
 
 import pytest
@@ -58,7 +61,80 @@ def test_a_clock_set_back_does_not_shorten_a_weeks_retention(tmp_path, monkeypat
     assert _records(tmp_path)[0]["last_ts"] == newest  # repair
 
 
-@pytest.mark.parametrize("then", ["cleanup", "clock set back", "an old empty record"])
+def _failing_saves(monkeypatch, when):
+    real = AuditTrail._save_manifest
+
+    def save(self, manifest):
+        if when():
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(self, manifest)
+
+    monkeypatch.setattr(AuditTrail, "_save_manifest", save)
+
+
+def _failing_lstat(monkeypatch, matches, *, once=False):
+    real = os.lstat
+    left = [1]
+
+    def lstat(path, *args, **kwargs):
+        if matches(str(path)) and left[0]:
+            left[0] -= int(once)
+            raise OSError(errno.EIO, "Input/output error")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+
+
+@pytest.mark.parametrize("fault", ["save after publishing", "save before publishing", "unknown status"])
+def test_a_deleted_weeks_name_is_not_reused_under_its_mark(tmp_path, monkeypatch, fault):
+    """The clock goes back into a week retention deleted but could not forget:
+    the next cleanup deleted the new file by the old week's timestamp."""
+    db = tmp_path / "m.db"
+    trail = AuditTrail(db, retention_days=None)
+
+    class LongAgo(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 1, 5, 12, tzinfo=timezone.utc)
+
+    with monkeypatch.context() as m:
+        m.setattr(audit, "datetime", LongAgo)
+        for week in ("2026-W01", "2026-W02"):
+            _log_in_week(monkeypatch, trail, week)
+    trail._retention_days = 10
+    name = tmp_path / "m.audit.2026-W01.jsonl.gz"
+    with monkeypatch.context() as m:
+        _failing_saves(m, lambda: not name.exists())
+        with contextlib.suppress(OSError):  # cleanup's last save
+            _log_in_week(monkeypatch, trail, "2026-W01")
+    assert not name.exists()
+    monkeypatch.setattr(audit, "_iso_week_now", lambda: "2026-W01")
+    trail.log("fresh", {})
+
+    with monkeypatch.context() as m:
+        if fault == "save after publishing":
+            _failing_saves(m, name.exists)
+        elif fault == "save before publishing":
+            _failing_saves(m, lambda: not name.exists())
+        else:
+            _failing_lstat(m, lambda p: p == str(name), once=True)
+        with contextlib.suppress(OSError):
+            _log_in_week(monkeypatch, trail, "2026-W04")
+    assert name.exists() is (fault == "save after publishing")
+
+    trail = AuditTrail(db, retention_days=10)
+    trail.log("record", {})
+    _cleanup(trail)
+    result = AuditTrail.verify(db)
+    assert result.valid, result.error
+    text = "".join(
+        gzip.decompress(p.read_bytes()).decode() if p.name.endswith(".gz") else p.read_text()
+        for p in tmp_path.glob("m.audit*jsonl*")
+    )
+    assert '"fresh"' in text
+
+
+@pytest.mark.parametrize("then", ["cleanup", "an old empty record"])
 def test_a_cleanup_whose_last_save_fails_leaves_the_trail_valid(tmp_path, monkeypatch, then):
     """It deleted the weeks first, so a failed save left a manifest naming files
     that were gone, until the next week's rotation."""
@@ -91,13 +167,15 @@ def test_a_cleanup_whose_last_save_fails_leaves_the_trail_valid(tmp_path, monkey
     result = AuditTrail.verify(db)
     assert result.valid and result.total_entries == 1, result.error
     assert trail.stats()["entry_count"] == 1  # the marked weeks are gone
-    if then == "clock set back":  # rotation takes a deleted week's name again
-        trail._retention_days = None
-        _log_in_week(monkeypatch, trail, "2026-W01")
-        _log_in_week(monkeypatch, trail, "2026-W04")
-        assert oldest.exists()
+    if then == "an old empty record":  # and the next rotation is interrupted
+        orphan = tmp_path / "m.audit.2026-W03.jsonl.gz"
+        with monkeypatch.context() as m:
+            _failing_saves(m, orphan.exists)
+            with contextlib.suppress(OSError):
+                _log_in_week(monkeypatch, trail, "2026-W04")
+        AuditTrail(db, retention_days=None).log("record", {})
         result = AuditTrail.verify(db)
-        assert result.valid and result.total_entries == 3, result.error
+        assert result.valid and result.total_entries == 2, result.error
         return
     assert _cleanup(trail) == 2
     assert AuditTrail.verify(db).valid
@@ -129,6 +207,9 @@ def test_retention_removes_the_set_aside_copies_of_an_expired_week(tmp_path, mon
 
     with monkeypatch.context() as m:
         m.setattr(audit, "_open_regular", failing_disk)
+        assert _cleanup(trail) == 0 and gz.exists()
+    with monkeypatch.context() as m:
+        _failing_lstat(m, lambda p: p.endswith("-1"))
         assert _cleanup(trail) == 0 and gz.exists()
     assert _cleanup(trail)  # the reopen sealed a second week
     assert list(tmp_path.glob("m.audit.2026-W01.*")) == [different]

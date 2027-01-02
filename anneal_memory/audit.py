@@ -3941,9 +3941,10 @@ class AuditTrail:
         files = manifest["files"]
         known_files = {f["filename"] for f in files}
         listed_by_week = {_week_of(n, prefix): audit_dir / n for n in known_files}
-        tip = files[-1].get("last_hash", "") if files else (
-            manifest.get("chain_anchor") or GENESIS_HASH
-        )
+        # An empty record (older adoption made them) is no link in the chain.
+        tip = next(
+            (f["last_hash"] for f in reversed(files) if f.get("last_hash")), ""
+        ) or manifest.get("chain_anchor") or GENESIS_HASH
         last_week = _week_of(files[-1]["filename"], prefix) if files else ""
 
         # Grouped by week and walked in sorted order, so manifest entries are
@@ -4236,7 +4237,18 @@ class AuditTrail:
                 self._rotation_refusal_logged = True
                 _log(logging.WARNING, "Not rotating the audit trail: %s", exc)
             return
+        # Saved BEFORE a deleted week's name can be published again: a mark
+        # left on that name excuses, and later deletes, the new file.
+        records = len(manifest.get("files", []))
         _drop_retired(manifest, self._db_path.parent)
+        if len(manifest["files"]) != records:
+            try:
+                self._save_manifest(manifest)
+            except OSError as exc:
+                if not self._rotation_refusal_logged:
+                    self._rotation_refusal_logged = True
+                    _log(logging.WARNING, "Not rotating the audit trail: %s", exc)
+                return
 
         # Seal the active file with the old week label
         sealed_name = _sealed_filename(self._db_path.stem, self._last_week)
@@ -4255,15 +4267,20 @@ class AuditTrail:
         # that is not on disk. Leaving it made one refusal permanent for the
         # process: every later call re-derived the same sealed name, and
         # neither rotation nor retention ran again (codex + complement, L3 of
-        # round 10b, reproduced).
-        if sealed_path.exists() or sealed_gz_path.exists() or tmp_gz_path.exists():
+        # round 10b, reproduced). A name the manifest still records is taken
+        # too, whether or not its file can be seen.
+        claimed = {f["filename"] for f in manifest["files"]}
+        if (
+            claimed & {sealed_name, sealed_gz_path.name}
+            or sealed_path.exists() or sealed_gz_path.exists() or tmp_gz_path.exists()
+        ):
             refused_week = self._last_week
             self._last_week = current_week
             if not self._rotation_refusal_logged:
                 self._rotation_refusal_logged = True
                 _log(logging.WARNING,
                     "Not rotating the audit trail: sealed week %s is already on "
-                    "disk; appending to the active file instead",
+                    "disk or in the manifest; appending to the active file instead",
                     refused_week,
                 )
             return
@@ -4512,13 +4529,22 @@ class AuditTrail:
         duplicate = re.compile(re.escape(plain) + r"(\.gz)?" + _DUP_SUFFIX.pattern)
         dups = []
         for p in sorted(recorded.parent.iterdir()):
-            if not (duplicate.fullmatch(p.name) and _regular_or_gone(p)):
+            if not duplicate.fullmatch(p.name):
+                continue
+            try:  # any other stat failure keeps the week, to be tried again
+                if not stat.S_ISREG(os.lstat(p).st_mode):
+                    continue
+            except FileNotFoundError:
                 continue
             failed: list[OSError] = []
             if _same_uncompressed_bytes(p, recorded, failed):
                 dups.append(p)
             elif failed and not isinstance(failed[0], (_CorruptAuditFile, FileNotFoundError)):
                 raise failed[0]  # not compared: the week stays, to be tried again
+            else:
+                _log(logging.WARNING,
+                    "Audit retention leaves %s on disk: it is not a readable copy of %s",
+                    p.name, filename)
         return dups + paths
 
     def _load_manifest(self) -> dict[str, Any]:

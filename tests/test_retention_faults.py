@@ -1,4 +1,4 @@
-"""anneal-memory#83, #84, #86, #87 and #90: what audit retention deletes, and when."""
+"""anneal-memory#83, #84, #86, #87, #90 and #91: what audit retention deletes, and when."""
 
 import contextlib
 import errno
@@ -246,3 +246,54 @@ def test_retention_of_a_plain_week_looks_at_the_gz_beside_it(tmp_path, monkeypat
     if same:
         result = AuditTrail.verify(db)
         assert result.valid, result.error
+
+
+def _crash_rotation(monkeypatch, trail, week, sealed):
+    """Rotate into ``week``; the save after ``sealed`` is published fails."""
+    with monkeypatch.context() as m:
+        _failing_saves(m, sealed.exists)
+        with pytest.raises(OSError):
+            _log_in_week(monkeypatch, trail, week)
+
+
+def test_a_week_sealed_under_a_set_aside_name_keeps_the_gap(tmp_path, monkeypatch):
+    """anneal-memory#91: adoption dropped a gap record by its filename alone. A
+    crash-left week under the set-aside week's name erased the only evidence of
+    the gap, with the set-aside copy still on disk."""
+    db = tmp_path / "m.db"
+    trail = AuditTrail(db, retention_days=None)
+    _log_in_week(monkeypatch, trail, "2026-W01")
+    _log_in_week(monkeypatch, trail, "2026-W02")
+    w02 = tmp_path / "m.audit.2026-W02.jsonl.gz"
+    (tmp_path / "m.audit.jsonl").unlink()  # a rotation that left a corrupt week
+    w02.write_bytes(b"\x1f\x8bnot gzip")
+    assert AuditTrail.repair_manifest(db, set_aside_unreadable=True).repaired
+    trail = AuditTrail(db, retention_days=None)
+    _log_in_week(monkeypatch, trail, "2026-W03")
+    _log_in_week(monkeypatch, trail, "2026-W02")  # the clock set back
+    _crash_rotation(monkeypatch, trail, "2026-W04", w02)
+    _log_in_week(monkeypatch, AuditTrail(db, retention_days=None), "2026-W04")
+    result = AuditTrail.verify(db)
+    assert result.valid, result.error
+    assert [r["filename"] for r in result.set_aside] == [w02.name]
+
+
+def test_an_entry_less_last_record_does_not_block_an_orphan_week(tmp_path, monkeypatch):
+    """anneal-memory#91: releases up to 0.8.5 adopted entry-less files as
+    records. One last in the manifest was taken as the chain's tip, so a
+    crash-left rotation was never adopted and every write was refused."""
+    db = tmp_path / "m.db"
+    # As 0.8.5 writes it (run on 0.8.5: a torn orphan week, adopted)
+    (tmp_path / "m.audit.2026-W03.jsonl").write_bytes(b"{torn\n")
+    (tmp_path / "m.audit.manifest.json").write_text(json.dumps({
+        "active_file": "m.audit.jsonl", "active_last_hash": "sha256:GENESIS",
+        "active_last_seq": 0, "db_path": "m.db", "version": 1,
+        "files": [{"entries": 0, "filename": "m.audit.2026-W03.jsonl", "first_ts": "",
+                   "last_hash": "", "last_ts": "", "period": "2026-W03", "sha256_file": ""}],
+    }))
+    trail = AuditTrail(db, retention_days=None)
+    _log_in_week(monkeypatch, trail, "2026-W04")
+    _crash_rotation(monkeypatch, trail, "2026-W05", tmp_path / "m.audit.2026-W04.jsonl.gz")
+    _log_in_week(monkeypatch, AuditTrail(db, retention_days=None), "2026-W05")
+    result = AuditTrail.verify(db)
+    assert result.valid and result.total_entries == 2, result.error

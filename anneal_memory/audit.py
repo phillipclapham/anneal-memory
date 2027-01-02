@@ -3942,9 +3942,12 @@ class AuditTrail:
         files = manifest["files"]
         known_files = {f["filename"] for f in files}
         listed_by_week = {_week_of(n, prefix): audit_dir / n for n in known_files}
-        tip = files[-1].get("last_hash", "") if files else (
-            manifest.get("chain_anchor") or GENESIS_HASH
-        )
+        # A record with no entries (releases up to 0.8.5 adopted entry-less
+        # files) is no link in the chain: taken as the tip, it refused every
+        # orphan week, a crash-left rotation's included (anneal-memory#91).
+        tip = next(
+            (f["last_hash"] for f in reversed(files) if f.get("last_hash")), ""
+        ) or manifest.get("chain_anchor") or GENESIS_HASH
         last_week = _week_of(files[-1]["filename"], prefix) if files else ""
 
         # Grouped by week and walked in sorted order, so manifest entries are
@@ -4098,11 +4101,16 @@ class AuditTrail:
 
         if chain:
             # A week renamed back and adopted is no longer set aside: its record
-            # would print a stale line forever (L3 r1 10-03, codex + glm).
+            # would print a stale line forever (L3 r1 10-03, codex + glm). Only
+            # when its set-aside copy is gone from that name: a new week sealed
+            # under the same name (a clock set back, a rotation that crashed)
+            # erased the record of the gap, the only evidence of it, and the
+            # set-aside copy stayed on disk unreported (anneal-memory#91).
             adopted_names = {keep.name for _, keep, _, _ in chain}
             if manifest.get("set_aside"):
                 manifest["set_aside"] = [
-                    r for r in manifest["set_aside"] if r["filename"] not in adopted_names
+                    r for r in manifest["set_aside"]
+                    if r["filename"] not in adopted_names or r["set_aside_as"] in names
                 ]
             self._save_manifest(manifest)
         return True

@@ -155,3 +155,20 @@ def test_pydantic_ai_blank_native_return(store, returned):
                                       response=SimpleNamespace(parts=parts)))
     got = sorted(e.content for e in store.recall().episodes)
     assert got == sorted(["answer"] + (["late"] if returned and returned.strip() else []))
+
+
+def test_a_keyed_retry_says_closed_when_the_wrap_ends_during_it(store, monkeypatch):
+    """It said the wrap stayed open and advised cancelling."""
+    store.record("one", EpisodeType.OBSERVATION)
+    token = prepare_wrap(store, idempotency_key="k")["wrap_token"]
+    real = store.load_continuity
+
+    def end_the_wrap():
+        monkeypatch.setattr(store, "load_continuity", real)
+        validated_save_continuity(store, MEMORY, wrap_token=token)
+        return real()
+
+    monkeypatch.setattr(store, "load_continuity", end_the_wrap)
+    with pytest.raises(IdempotencyConflictError) as caught:
+        prepare_wrap(store, idempotency_key="k")
+    assert caught.value.reason == "wrap_closed"

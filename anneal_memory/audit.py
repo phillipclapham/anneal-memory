@@ -4431,7 +4431,9 @@ class AuditTrail:
             if not last_ts:
                 # No timestamp — preserve file (can't determine age).
                 # Empty last_ts occurs when orphan adoption processes a
-                # file with zero valid JSON entries.
+                # file with zero valid JSON entries. One that has entries is
+                # a kept file like any other: nothing after it is deleted.
+                blocked = blocked or bool(f.get("last_hash"))
                 remaining_files.append(f)
                 continue
             # Nothing after a file that stays is deleted (unexpired, after a

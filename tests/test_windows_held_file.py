@@ -224,3 +224,20 @@ def test_retention_stops_at_an_unexpired_week(tmp_path, monkeypatch):
         assert trail._cleanup() == 0
     result = AuditTrail.verify(db)
     assert result.valid and result.total_entries == 3, result.error
+
+
+def test_retention_stops_at_a_kept_week_with_no_timestamp(tmp_path, monkeypatch):
+    db = tmp_path / "m.db"
+    trail = AuditTrail(db)
+    for week in ("2026-W01", "2026-W02", "2026-W03"):
+        _log_in_week(monkeypatch, trail, week)
+    path = tmp_path / "m.audit.manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["files"][0]["last_ts"] = ""
+    path.write_text(json.dumps(manifest))
+    trail._retention_days = 1
+    monkeypatch.setattr(audit, "retention_cutoff", lambda *a: "9999-01-01T00:00:00Z")
+    with trail._operation_span():
+        assert trail._cleanup() == 0
+    result = AuditTrail.verify(db)
+    assert result.valid and result.total_entries == 3, result.error

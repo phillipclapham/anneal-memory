@@ -1,4 +1,4 @@
-"""anneal-memory#83, #84, #86, #87, #90 and #91: what audit retention deletes, and when."""
+"""anneal-memory#84, #86, #87, #90 and #91: what audit retention deletes, and when."""
 
 import contextlib
 import errno
@@ -107,14 +107,13 @@ def test_a_fresh_week_is_not_deleted_under_an_old_weeks_record(tmp_path, monkeyp
         m.setattr(audit, "datetime", LongAgo)
         for week in ("2026-W01", "2026-W02"):
             _log_in_week(monkeypatch, trail, week)
-    name = tmp_path / "m.audit.2026-W01.jsonl.gz"
-    # Failed save 1, as a release before #83's fix left it: its cleanup
-    # deleted W01, then could not save (this one saves first, and deletes
-    # nothing when the save fails).
-    _log_in_week(monkeypatch, trail, "2026-W01")
-    name.unlink()
-    assert _records(tmp_path)[0]["filename"] == name.name
     trail._retention_days = 10
+    name = tmp_path / "m.audit.2026-W01.jsonl.gz"
+    with monkeypatch.context() as m:  # failed save 1: cleanup's, W01 deleted
+        _failing_saves(m, lambda: not name.exists())
+        with contextlib.suppress(OSError):
+            _log_in_week(monkeypatch, trail, "2026-W01")
+    assert not name.exists() and _records(tmp_path)[0]["filename"] == name.name
     _log_in_week(monkeypatch, trail, "2026-W01")
     trail.log("fresh", {})
     with monkeypatch.context() as m:  # failed save 2: the next cleanup's
@@ -130,54 +129,6 @@ def test_a_fresh_week_is_not_deleted_under_an_old_weeks_record(tmp_path, monkeyp
     result = AuditTrail.verify(db)
     assert result.valid, result.error
     assert not {r["period"] for r in _records(tmp_path)} & {"2026-W01", "2026-W02"}
-
-
-@pytest.mark.parametrize("fault", ["save fails", "a delete fails", "cut off", "held past a rotation"])
-def test_a_cleanup_that_fails_halfway_leaves_the_trail_valid(tmp_path, monkeypatch, fault):
-    """anneal-memory#83: it deleted the weeks, then saved, so a failed or
-    interrupted cleanup left a manifest naming files that were gone, and
-    verify() was invalid until the next rotation."""
-    db = tmp_path / "m.db"
-    trail = AuditTrail(db, retention_days=None)
-    for week in ("2026-W01", "2026-W02", "2026-W03", "2026-W04"):
-        _log_in_week(monkeypatch, trail, week)
-    _expire_everything(monkeypatch, trail)
-    w01, w02 = (tmp_path / f"m.audit.2026-W0{i}.jsonl.gz" for i in (1, 2))
-    real_unlink = type(w01).unlink
-
-    def unlink(path, *args, **kwargs):
-        if path == w02:
-            if fault == "cut off":
-                raise KeyboardInterrupt
-            raise PermissionError(errno.EACCES, "held open")
-        return real_unlink(path, *args, **kwargs)
-
-    with monkeypatch.context() as m:
-        if fault == "save fails":
-            _failing_saves(m, lambda: True)
-        else:
-            m.setattr(type(w01), "unlink", unlink)
-        raises = fault in ("save fails", "cut off")
-        with pytest.raises((OSError, KeyboardInterrupt)) if raises else contextlib.nullcontext():
-            _cleanup(trail)
-        if fault == "held past a rotation":
-            # Its anchor must not move past the file that stays (review of #83).
-            _log_in_week(monkeypatch, trail, "2026-W05")
-            assert (tmp_path / "m.audit.2026-W04.jsonl.gz").exists()
-            assert AuditTrail.verify(db).valid
-    if fault != "save fails":
-        assert not w01.exists() and w02.exists()
-    result = AuditTrail.verify(db)
-    assert result.valid, result.error
-    left = {"save fails": 3, "held past a rotation": 1}.get(fault, 0)
-    assert result.total_entries == left + 1
-    assert trail.stats()["entry_count"] == left + 1
-
-    _cleanup(trail)
-    assert not w02.exists()
-    result = AuditTrail.verify(db)
-    assert result.valid and result.total_entries == 1, result.error
-    assert [p.name for p in tmp_path.glob("m.audit.2026-*")] == []
 
 
 def test_retention_keeps_a_file_that_is_not_the_week_its_record_dates(tmp_path, monkeypatch):

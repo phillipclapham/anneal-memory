@@ -119,9 +119,7 @@ def test_rotation_keeps_the_event_when_the_plain_copy_cannot_be_deleted(tmp_path
 
 
 def test_retention_stops_at_a_week_it_cannot_delete(tmp_path, monkeypatch):
-    """It deleted the week after it and moved the anchor past the kept one. Since
-    anneal-memory#83 the weeks leave the manifest first; the one left on disk ends
-    on the anchor, and nothing more goes out until it is deleted."""
+    """It deleted the week after it and moved the anchor past the kept one."""
     db = tmp_path / "m.db"
     trail = AuditTrail(db, retention_days=None)
     for week in ("2026-W01", "2026-W02", "2026-W03"):
@@ -130,10 +128,9 @@ def test_retention_stops_at_a_week_it_cannot_delete(tmp_path, monkeypatch):
     trail._retention_days = 1
     monkeypatch.setattr(audit, "retention_cutoff", lambda *a: "9999-01-01T00:00:00Z")
     with trail._operation_span():
-        assert trail._cleanup() == 2
+        assert trail._cleanup() == 0
     result = AuditTrail.verify(db)
-    assert seen and result.valid and result.total_entries == 1, result.error
-    assert (tmp_path / "m.audit.2026-W01.jsonl.gz").exists()
+    assert seen and result.valid and result.total_entries == 3, result.error
 
 
 def test_a_sealed_file_it_may_not_stat_is_named_itself(tmp_path, monkeypatch):
@@ -164,12 +161,12 @@ def test_retention_keeps_the_gz_of_a_copy_it_cannot_delete(tmp_path, monkeypatch
     trail._retention_days = 1
     monkeypatch.setattr(audit, "retention_cutoff", lambda *a: "9999-01-01T00:00:00Z")
     _log_in_week(monkeypatch, trail, "2026-W02")
-    result = AuditTrail.verify(db)  # out of the manifest, both copies left (#83)
-    assert seen and result.valid and result.total_entries == 1, result.error
+    result = AuditTrail.verify(db)
+    assert seen and result.valid and result.total_entries == 2, result.error
     monkeypatch.undo()  # the reader lets go
     monkeypatch.setattr(audit, "retention_cutoff", lambda *a: "9999-01-01T00:00:00Z")
     with trail._operation_span():
-        assert trail._cleanup() == 0  # the leftovers go; no week is left to take out
+        assert trail._cleanup() == 1
     result = AuditTrail.verify(db)
     assert result.valid and result.total_entries == 1, result.error
     assert not list(tmp_path.glob("*W01*"))

@@ -2947,7 +2947,6 @@ def _read_audit_entries(
     # repair can save it and then fail to release the marker, and reading it
     # contradicted the warning above (codex, re-pass 598cd40ffcfcbc18). With
     # no listing, the read itself is the probe, under the guard below.
-    leftover_anchor = ""  # retention's leftovers end on it (anneal-memory#83)
     if not markers and (names is None or manifest_path.name in names):
         try:
             # A FOURTH manifest reader, missed by all three prior fix
@@ -2957,7 +2956,6 @@ def _read_audit_entries(
             # of this command instead of degrading to "no files."
             manifest = _parse_audit_manifest_bytes(_read_audit_bytes(manifest_path), stem)
             manifest_names = {f["filename"] for f in manifest.get("files", [])}
-            leftover_anchor = manifest.get("chain_anchor") or ""
             anchor_trusted = anchor_trusted and manifest.get("chain_anchor_recovered") is not True
             for f in manifest.get("files", []):
                 fpath = audit_dir / f["filename"]
@@ -3035,10 +3033,7 @@ def _read_audit_entries(
         if manifest_path.name not in names:
             manifest_names = set()
         if manifest_names is not None:
-            unmanifested = _unmanifested_audit_names(
-                names, stem, manifest_names, audit_dir,
-                leftover_anchor,
-            )
+            unmanifested = _unmanifested_audit_names(names, stem, manifest_names, audit_dir)
             if unmanifested:
                 anchor_trusted = False
                 consistent = False

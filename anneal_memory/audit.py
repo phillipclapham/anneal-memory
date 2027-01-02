@@ -223,6 +223,10 @@ class _CorruptAuditFile(OSError):
     than treat as permanent."""
 
 
+# What ``_set_aside(path, "dup")`` adds to a name.
+_DUP_SUFFIX = re.compile(r"\.dup-\d{8}T\d{12}Z(?:-\d+)?$")
+
+
 def _sealed_filename(stem: str, week: str) -> str:
     """The uncompressed sealed-file name rotation writes (``.gz`` is appended)."""
     return f"{stem}.audit.{week}.jsonl"
@@ -1721,6 +1725,7 @@ class AuditTrail:
         except FileNotFoundError:
             names = set()
         files = manifest.get("files", []) if manifest else []
+        files = _past_retired(files, audit_dir)[0]
         known = {f["filename"] for f in files}
         if known - names or _unmanifested_sealed_names(names, stem, known, audit_dir):
             return None
@@ -1954,7 +1959,9 @@ class AuditTrail:
                 anchor_trusted = manifest.get("chain_anchor_recovered") is not True
                 set_aside.extend(dict(r) for r in manifest.get("set_aside", []))
                 begun = vanished_active_week(manifest)
-                for f in manifest.get("files", []):
+                records, retired = _past_retired(manifest.get("files", []), audit_dir)
+                chain_anchor = retired or chain_anchor
+                for f in records:
                     fpath = audit_dir / f["filename"]
                     # is_file(), not exists() (codex, round 6): a filename
                     # that resolves to a subdirectory (or a FIFO/device)
@@ -3852,7 +3859,8 @@ class AuditTrail:
         renamed aside to ``<name>.dup-<UTC stamp>``, a stale gzip temp file
         to ``<name>.stale-<UTC stamp>``. Neither name is in the sealed-file
         language, so neither is adopted again or reported by ``verify()``,
-        and the bytes stay on disk for an operator.
+        and the bytes stay on disk for an operator (retention removes a
+        ``.dup`` identical to a week it expires, anneal-memory#84).
 
         Per week:
         - the manifest already names a copy → another copy holding the same
@@ -4126,7 +4134,7 @@ class AuditTrail:
                 ts = e.get("ts", "")
                 if not scan.first_ts:
                     scan.first_ts = ts
-                scan.last_ts = ts
+                scan.last_ts = max(scan.last_ts, ts)  # newest
                 scan.entries += 1
                 # Hash the line from disk, not a re-serialization
                 scan.last_hash = self._compute_hash(text)
@@ -4308,7 +4316,9 @@ class AuditTrail:
                                     ts = e.get("ts", "")
                                     if not first_ts:
                                         first_ts = ts
-                                    last_ts = ts
+                                    # The newest, not the last line's: retention
+                                    # counts from it, and a clock can be set back.
+                                    last_ts = max(last_ts, ts)
                                 except _UNPARSEABLE_JSON:
                                     pass
                 # ⛔ FSYNC THROUGH THE HANDLE THAT WROTE THE TEMP (complement, L3 of
@@ -4422,11 +4432,10 @@ class AuditTrail:
 
         cutoff_str = retention_cutoff(retention_days, "audit retention_days")
 
-        removed = 0
-        removed_last_hash = ""
-        remaining_files = []
-        blocked = False  # an older file could not be deleted
-        for f in manifest.get("files", []):
+        files = manifest.get("files", [])
+        expired: list[tuple[dict[str, Any], list[Path]]] = []
+        blocked = False  # an older file stays
+        for f in files:
             last_ts = f.get("last_ts", "")
             if not last_ts:
                 # No timestamp — preserve file (can't determine age).
@@ -4434,44 +4443,76 @@ class AuditTrail:
                 # file with zero valid JSON entries. One that has entries is
                 # a kept file like any other: nothing after it is deleted.
                 blocked = blocked or bool(f.get("last_hash"))
-                remaining_files.append(f)
                 continue
             # Nothing after a file that stays is deleted (unexpired, after a
             # clock moved back, or undeletable): the anchor would move past it
             # and break the chain (anneal-memory#80, #82).
-            if last_ts < cutoff_str and not blocked:
-                fpath = self._db_path.parent / f["filename"]
-                try:
-                    # A rotated plain copy rotation could not delete goes
-                    # first: without its .gz, verify() reads it as uncovered.
-                    # One not shown identical (unread, or different) keeps both.
-                    plain = fpath.with_name(fpath.name.removesuffix(".gz"))
-                    kind = None if plain == fpath else _regular_or_gone(plain)
-                    if kind is not None:
-                        if not (kind and _same_uncompressed_bytes(plain, fpath)):
-                            raise OSError(f"{plain.name} is not a readable copy of {fpath.name}")
-                        _past_readers(plain.unlink)
-                    _past_readers(lambda: fpath.unlink(missing_ok=True))
-                    removed_last_hash = f.get("last_hash", "")
-                    removed += 1
-                except OSError:
-                    blocked = True
-                    remaining_files.append(f)
-            else:
+            if last_ts >= cutoff_str or blocked:
                 blocked = True
-                remaining_files.append(f)
+                continue
+            try:
+                expired.append((f, self._week_files(f["filename"])))
+            except OSError:
+                blocked = True
+        if not expired:
+            return 0
 
-        if removed > 0:
+        # Marked and saved BEFORE anything is deleted (anneal-memory#83): the
+        # files went first, and a failed save left a manifest naming files that
+        # were gone. ``_past_retired`` is how readers take a marked, gone week.
+        for f, _ in expired:
+            f["retiring"] = True
+        self._save_manifest(manifest)
+
+        removed: list[dict[str, Any]] = []
+        for f, paths in expired:
+            try:
+                for path in paths:
+                    _past_readers(lambda: path.unlink(missing_ok=True))
+            except OSError:
+                break  # oldest first: nothing after a week that stays
+            removed.append(f)
+
+        for f, _ in expired:
+            f.pop("retiring")
+        if removed:
             # Record chain anchor — the last_hash of the most recently
             # removed file becomes the trust anchor for verification.
             # Without this, verify() can't validate chains that start
             # after cleanup has removed earlier files.
-            if removed_last_hash:
-                manifest["chain_anchor"] = removed_last_hash
-            manifest["files"] = remaining_files
-            self._save_manifest(manifest)
+            if removed[-1].get("last_hash"):
+                manifest["chain_anchor"] = removed[-1]["last_hash"]
+            manifest["files"] = [f for f in files if f not in removed]
+        self._save_manifest(manifest)
 
-        return removed
+        return len(removed)
+
+    def _week_files(self, filename: str) -> list[Path]:
+        """Every file holding the week recorded as ``filename``, in the order to
+        delete them: set-aside duplicates, the other name (``.jsonl`` or
+        ``.jsonl.gz``), then the recorded file. Raises ``OSError`` when the other
+        name is not shown to hold the same bytes, so both stay."""
+        recorded = self._db_path.parent / filename
+        plain = filename.removesuffix(".gz")
+        other = recorded.with_name(plain if filename != plain else plain + ".gz")
+        paths = [recorded]
+        kind = _regular_or_gone(other)
+        if kind is not None:
+            # A leftover of rotation. Deleted first: without the recorded file
+            # verify() reads it as uncovered.
+            if not (kind and _same_uncompressed_bytes(other, recorded)):
+                raise OSError(f"{other.name} is not a readable copy of {filename}")
+            paths.insert(0, other)
+        # A copy adoption set aside goes with its week only when it is shown to
+        # be the same bytes (anneal-memory#84); any other stays.
+        duplicate = re.compile(re.escape(plain) + r"(\.gz)?" + _DUP_SUFFIX.pattern)
+        dups = [
+            p for p in sorted(recorded.parent.iterdir())
+            if duplicate.fullmatch(p.name)
+            and _regular_or_gone(p)
+            and _same_uncompressed_bytes(p, recorded)
+        ]
+        return dups + paths
 
     def _load_manifest(self) -> dict[str, Any]:
         """Load the manifest, or a fresh one ONLY when none exists.
@@ -4848,7 +4889,7 @@ def _iter_lines(path: Path):
     with ``bytes.decode("utf-8")`` (strict) BEFORE calling ``json.loads``
     on the resulting text, inside the same try.
     """
-    if path.name.endswith(".gz"):
+    if _DUP_SUFFIX.sub("", path.name).endswith(".gz"):
         # A truncated or corrupt gzip stream raises ``EOFError`` or
         # ``zlib.error``, neither an ``OSError`` (codex, round 7: both
         # escaped ``verify()`` and ``cmd_audit``'s OSError handler).
@@ -4958,6 +4999,21 @@ def _signatures_match(
     and accepted a manifest that may have changed in between (codex MED +
     complement MED, re-pass 745129a900596363)."""
     return a == b and a != _STAT_ERROR
+
+
+def _past_retired(
+    records: list[dict[str, Any]], audit_dir: Path
+) -> tuple[list[dict[str, Any]], str]:
+    """``records`` without the leading ones retention marked ``retiring`` and
+    has already deleted, and the last ``last_hash`` dropped ("" for none): the
+    anchor the rest chains from. Retention saves the mark before it deletes, so
+    a failed or interrupted cleanup leaves the manifest readable this way."""
+    anchor = ""
+    for i, f in enumerate(records):
+        if f.get("retiring") is not True or _regular_or_gone(audit_dir / f["filename"]) is not None:
+            return records[i:], anchor
+        anchor = f.get("last_hash") or anchor
+    return [], anchor
 
 
 def _unmanifested_sealed_names(
@@ -5090,7 +5146,7 @@ def _sealed_record(path: Path) -> dict[str, Any] | None:
             last_seq = seq
         ts = entry.get("ts", "")
         first_ts = first_ts or ts
-        last_ts = ts
+        last_ts = max(last_ts, ts)  # newest
         entries += 1
         last_hash = AuditTrail._compute_hash(text)
     if errors:

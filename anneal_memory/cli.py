@@ -67,6 +67,7 @@ from .audit import (
     _iter_lines as _iter_audit_lines,
     _markers_in as _markers_in_audit,
     _parse_manifest_bytes as _parse_audit_manifest_bytes,
+    _past_retired as _past_retired_audit,
     _read_regular_bytes as _read_audit_bytes,
     _require_entry_dict as _require_audit_entry_dict,
     _signatures_match as _audit_signatures_match,
@@ -2957,7 +2958,7 @@ def _read_audit_entries(
             manifest = _parse_audit_manifest_bytes(_read_audit_bytes(manifest_path), stem)
             manifest_names = {f["filename"] for f in manifest.get("files", [])}
             anchor_trusted = anchor_trusted and manifest.get("chain_anchor_recovered") is not True
-            for f in manifest.get("files", []):
+            for f in _past_retired_audit(manifest.get("files", []), audit_dir)[0]:
                 fpath = audit_dir / f["filename"]
                 # is_file(), not exists() (codex, round 6): a filename
                 # resolving to a subdirectory passes exists() and then

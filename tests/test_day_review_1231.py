@@ -269,3 +269,24 @@ def test_dspy_and_langgraph_record_the_text_of_an_output_once(store):
     assert len(got) == 2, got
     assert got[0].startswith("answer: forty-two\nreasoning: rrr"), got
     assert got[1] == "from a block"
+
+
+def test_a_keyed_retry_refuses_when_an_episodes_trust_is_lowered_during_it(store, monkeypatch):
+    """anneal-memory#89: the last look compared the episodes' origin keys only, so
+    a trust lowered from another connection while the retry rebuilt its prompt
+    left it ready, the episode unmarked as a tool's words."""
+    lowered = store.record("the build passed", EpisodeType.OBSERVATION)
+    store.record("keep me", EpisodeType.OBSERVATION)
+    prepare_wrap(store, idempotency_key="k")
+    real = store.load_continuity
+
+    def lower_first():
+        monkeypatch.setattr(store, "load_continuity", real)
+        with Store(str(store.path)) as other:
+            other.set_trust(lowered.id, "tool")
+        return real()
+
+    monkeypatch.setattr(store, "load_continuity", lower_first)
+    with pytest.raises(IdempotencyConflictError) as caught:
+        prepare_wrap(store, idempotency_key="k")
+    assert caught.value.reason == "sources_moved"

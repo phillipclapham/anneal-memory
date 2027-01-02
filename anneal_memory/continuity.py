@@ -196,10 +196,16 @@ def _window(store: Store) -> tuple[list[Episode], dict[str, tuple[str, ...]]]:
     a downgrade or a low-rated derivation counts independently too."""
     with store._db_boundary("episodes_since_wrap"), store._read_snapshot():
         episodes = store.episodes_since_wrap()
-        ids = [ep.id for ep in episodes]
-        origins = store.origin_map(ids)
-        claims = store._operator_claims_locked(ids)
-        trust = store.effective_trust_map(ids)
+        labels = _labels_locked(store, [ep.id for ep in episodes])
+    return episodes, labels
+
+
+def _labels_locked(store: Store, ids: list[str]) -> dict[str, tuple[str, ...]]:
+    """The prompt's mark for each of ``ids`` that gets one (origin, operator claim,
+    low effective trust), read inside the caller's snapshot."""
+    origins = store.origin_map(ids)
+    claims = store._operator_claims_locked(ids)
+    trust = store.effective_trust_map(ids)
     labels = {}
     for eid in ids:
         names = {origins.get(eid, "unknown")} - {"agent"}
@@ -209,7 +215,7 @@ def _window(store: Store) -> tuple[list[Episode], dict[str, tuple[str, ...]]]:
             names.add(trust[eid])
         if names:
             labels[eid] = tuple(sorted(names))
-    return episodes, labels
+    return labels
 
 
 def _inherit(store: Store, step: rolling.Step, memory: str | None) -> rolling.Step:
@@ -416,6 +422,12 @@ def _replay_prepare(
         now_prepare_id = store._wrap_prepare_record().get("id")
         head_version = store._latest_identity_version()
         same_rows = store._wrap_episodes_match_locked(frozen, prepare_record)
+        # The marks too (anneal-memory#89): a trust lowered, or an origin or
+        # claim changed, while the answer was built leaves the same rows
+        # under a prompt that no longer marks them as it must.
+        step_ids = sorted(frozen)
+        same_rows = same_rows and _labels_locked(store, step_ids) == {
+            eid: labels[eid] for eid in step_ids if eid in labels}
     if (now is None or now["token"] != wrap_token
             or (prepare_id is not None and now_prepare_id != prepare_id)):
         raise closed

@@ -214,10 +214,15 @@ def _crash_rotation(monkeypatch, trail, week, sealed):
             _log_in_week(monkeypatch, trail, week)
 
 
-def test_a_week_sealed_under_a_set_aside_name_keeps_the_gap(tmp_path, monkeypatch):
+@pytest.mark.parametrize("copy, clock", [
+    ("on disk", "set back"), ("archived elsewhere", "set back"),
+    ("archived elsewhere", "not set back"),
+])
+def test_a_week_sealed_under_a_set_aside_name_keeps_the_gap(tmp_path, monkeypatch, copy, clock):
     """anneal-memory#91: adoption dropped a gap record by its filename alone. A
     crash-left week under the set-aside week's name erased the only evidence of
-    the gap, with the set-aside copy still on disk."""
+    the gap, with the set-aside copy on disk, or moved away (review of #91: a
+    missing set-aside name proves nothing)."""
     db = tmp_path / "m.db"
     trail = AuditTrail(db, retention_days=None)
     _log_in_week(monkeypatch, trail, "2026-W01")
@@ -225,10 +230,17 @@ def test_a_week_sealed_under_a_set_aside_name_keeps_the_gap(tmp_path, monkeypatc
     w02 = tmp_path / "m.audit.2026-W02.jsonl.gz"
     (tmp_path / "m.audit.jsonl").unlink()  # a rotation that left a corrupt week
     w02.write_bytes(b"\x1f\x8bnot gzip")
-    assert AuditTrail.repair_manifest(db, set_aside_unreadable=True).repaired
+    repair = AuditTrail.repair_manifest(db, set_aside_unreadable=True)
+    assert repair.repaired
+    if copy == "archived elsewhere":
+        archive = tmp_path / "archive"
+        archive.mkdir()
+        [record] = repair.set_aside
+        (tmp_path / record["set_aside_as"]).rename(archive / record["set_aside_as"])
     trail = AuditTrail(db, retention_days=None)
-    _log_in_week(monkeypatch, trail, "2026-W03")
-    _log_in_week(monkeypatch, trail, "2026-W02")  # the clock set back
+    if clock == "set back":
+        _log_in_week(monkeypatch, trail, "2026-W03")
+    _log_in_week(monkeypatch, trail, "2026-W02")  # set back, or still that week
     _crash_rotation(monkeypatch, trail, "2026-W04", w02)
     _log_in_week(monkeypatch, AuditTrail(db, retention_days=None), "2026-W04")
     result = AuditTrail.verify(db)

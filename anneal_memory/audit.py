@@ -3944,6 +3944,10 @@ class AuditTrail:
             (f["last_hash"] for f in reversed(files) if f.get("last_hash")), ""
         ) or manifest.get("chain_anchor") or GENESIS_HASH
         last_week = _week_of(files[-1]["filename"], prefix) if files else ""
+        # Read before the loop below clears it: what a gap record's week is
+        # compared with (anneal-memory#91).
+        begun_before = manifest.get("active_begun")
+        weeks_before = {_week_of(n, prefix) for n in known_files}
 
         # Grouped by week and walked in sorted order, so manifest entries are
         # chronological whatever mix of .gz and .jsonl orphans there is.
@@ -4092,11 +4096,25 @@ class AuditTrail:
             # under the same name (a clock set back, a rotation that crashed)
             # erased the record of the gap, the only evidence of it, and the
             # set-aside copy stayed on disk unreported (anneal-memory#91).
-            adopted_names = {keep.name for _, keep, _, _ in chain}
+            # A missing set-aside name proves nothing either (the copy may be
+            # archived elsewhere): the record goes only when the adopted file
+            # is shown to be the week that was set aside. Repair sets a week
+            # aside only while no active file holds entries, and writes then go
+            # on from the manifest's tip; so that week, renamed back before
+            # anything else is written, is the first week adopted here (on the
+            # tip as it stood), is later than every week the manifest names, and
+            # is not the active file a crashed rotation sealed (recorded as
+            # begun, so written after the set-aside). Anything else keeps it.
+            shown: set[str] = set()
+            week0, keep0, scan0, _ = chain[0]
+            if all(week0 > w for w in weeks_before) and not (
+                begun_before and scan0.first_hash == begun_before["first_hash"]
+            ):
+                shown.add(keep0.name)
             if manifest.get("set_aside"):
                 manifest["set_aside"] = [
                     r for r in manifest["set_aside"]
-                    if r["filename"] not in adopted_names or r["set_aside_as"] in names
+                    if r["filename"] not in shown or r["set_aside_as"] in names
                 ]
             self._save_manifest(manifest)
         return True

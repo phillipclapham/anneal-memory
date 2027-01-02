@@ -1725,7 +1725,6 @@ class AuditTrail:
         except FileNotFoundError:
             names = set()
         files = manifest.get("files", []) if manifest else []
-        files = _past_retired(files, audit_dir)[0]
         known = {f["filename"] for f in files}
         if known - names or _unmanifested_sealed_names(names, stem, known, audit_dir):
             return None
@@ -1959,9 +1958,7 @@ class AuditTrail:
                 anchor_trusted = manifest.get("chain_anchor_recovered") is not True
                 set_aside.extend(dict(r) for r in manifest.get("set_aside", []))
                 begun = vanished_active_week(manifest)
-                records, retired = _past_retired(manifest.get("files", []), audit_dir)
-                chain_anchor = retired or chain_anchor
-                for f in records:
+                for f in manifest.get("files", []):
                     fpath = audit_dir / f["filename"]
                     # is_file(), not exists() (codex, round 6): a filename
                     # that resolves to a subdirectory (or a FIFO/device)
@@ -3937,14 +3934,12 @@ class AuditTrail:
             ):
                 _set_aside(audit_dir / name, "stale")
 
-        _drop_retired(manifest, audit_dir)
         files = manifest["files"]
         known_files = {f["filename"] for f in files}
         listed_by_week = {_week_of(n, prefix): audit_dir / n for n in known_files}
-        # An empty record (older adoption made them) is no link in the chain.
-        tip = next(
-            (f["last_hash"] for f in reversed(files) if f.get("last_hash")), ""
-        ) or manifest.get("chain_anchor") or GENESIS_HASH
+        tip = files[-1].get("last_hash", "") if files else (
+            manifest.get("chain_anchor") or GENESIS_HASH
+        )
         last_week = _week_of(files[-1]["filename"], prefix) if files else ""
 
         # Grouped by week and walked in sorted order, so manifest entries are
@@ -4237,18 +4232,6 @@ class AuditTrail:
                 self._rotation_refusal_logged = True
                 _log(logging.WARNING, "Not rotating the audit trail: %s", exc)
             return
-        # Saved BEFORE a deleted week's name can be published again: a mark
-        # left on that name excuses, and later deletes, the new file.
-        records = len(manifest.get("files", []))
-        _drop_retired(manifest, self._db_path.parent)
-        if len(manifest["files"]) != records:
-            try:
-                self._save_manifest(manifest)
-            except OSError as exc:
-                if not self._rotation_refusal_logged:
-                    self._rotation_refusal_logged = True
-                    _log(logging.WARNING, "Not rotating the audit trail: %s", exc)
-                return
 
         # Seal the active file with the old week label
         sealed_name = _sealed_filename(self._db_path.stem, self._last_week)
@@ -4267,20 +4250,15 @@ class AuditTrail:
         # that is not on disk. Leaving it made one refusal permanent for the
         # process: every later call re-derived the same sealed name, and
         # neither rotation nor retention ran again (codex + complement, L3 of
-        # round 10b, reproduced). A name the manifest still records is taken
-        # too, whether or not its file can be seen.
-        claimed = {f["filename"] for f in manifest["files"]}
-        if (
-            claimed & {sealed_name, sealed_gz_path.name}
-            or sealed_path.exists() or sealed_gz_path.exists() or tmp_gz_path.exists()
-        ):
+        # round 10b, reproduced).
+        if sealed_path.exists() or sealed_gz_path.exists() or tmp_gz_path.exists():
             refused_week = self._last_week
             self._last_week = current_week
             if not self._rotation_refusal_logged:
                 self._rotation_refusal_logged = True
                 _log(logging.WARNING,
                     "Not rotating the audit trail: sealed week %s is already on "
-                    "disk or in the manifest; appending to the active file instead",
+                    "disk; appending to the active file instead",
                     refused_week,
                 )
             return
@@ -4475,15 +4453,6 @@ class AuditTrail:
                 _log(logging.WARNING, "Audit retention keeps %s and every week after it: %s",
                      f["filename"], e)
                 blocked = True
-        if not expired:
-            return 0
-
-        # Marked and saved BEFORE anything is deleted (anneal-memory#83): the
-        # files went first, and a failed save left a manifest naming files that
-        # were gone. ``_past_retired`` is how readers take a marked, gone week.
-        for f, _ in expired:
-            f["retiring"] = True
-        self._save_manifest(manifest)
 
         removed: list[dict[str, Any]] = []
         for f, paths in expired:
@@ -4494,8 +4463,6 @@ class AuditTrail:
                 break  # oldest first: nothing after a week that stays
             removed.append(f)
 
-        for f, _ in expired:
-            f.pop("retiring")
         if removed:
             # Record chain anchor — the last_hash of the most recently
             # removed file becomes the trust anchor for verification.
@@ -4504,7 +4471,7 @@ class AuditTrail:
             if removed[-1].get("last_hash"):
                 manifest["chain_anchor"] = removed[-1]["last_hash"]
             manifest["files"] = [f for f in files if f not in removed]
-        self._save_manifest(manifest)
+            self._save_manifest(manifest)
 
         return len(removed)
 
@@ -4543,7 +4510,8 @@ class AuditTrail:
                 raise failed[0]  # not compared: the week stays, to be tried again
             else:
                 _log(logging.WARNING,
-                    "Audit retention leaves %s on disk: it is not a readable copy of %s",
+                    "Audit retention leaves %s on disk: it could not be matched against %s "
+                    "(one is damaged, or they differ)",
                     p.name, filename)
         return dups + paths
 
@@ -5032,34 +5000,6 @@ def _signatures_match(
     and accepted a manifest that may have changed in between (codex MED +
     complement MED, re-pass 745129a900596363)."""
     return a == b and a != _STAT_ERROR
-
-
-def _past_retired(
-    records: list[dict[str, Any]], audit_dir: Path
-) -> tuple[list[dict[str, Any]], str]:
-    """``records`` without the leading ones retention marked ``retiring`` and
-    has already deleted, and the last ``last_hash`` dropped ("" for none): the
-    anchor the rest chains from. Retention saves the mark before it deletes, so
-    a failed or interrupted cleanup leaves the manifest readable this way."""
-    kept: list[dict[str, Any]] = []
-    anchor = ""
-    for i, f in enumerate(records):
-        if f.get("retiring") is True and _regular_or_gone(audit_dir / f["filename"]) is None:
-            anchor = f.get("last_hash") or anchor
-        elif f.get("last_hash"):
-            return kept + records[i:], anchor
-        else:
-            kept.append(f)  # no entries, so no link in the chain
-    return kept, anchor
-
-
-def _drop_retired(manifest: dict[str, Any], audit_dir: Path) -> None:
-    """:func:`_past_retired` applied to a manifest about to gain a record. A
-    deleted week's name is free again (a clock set back can seal it twice), and a
-    stale mark on it would excuse, and later delete, the new file."""
-    manifest["files"], anchor = _past_retired(manifest.get("files", []), audit_dir)
-    if anchor:
-        manifest["chain_anchor"] = anchor
 
 
 def _unmanifested_sealed_names(

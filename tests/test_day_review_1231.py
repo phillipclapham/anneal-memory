@@ -207,21 +207,23 @@ def test_a_keyed_retry_says_closed_when_saved_before_its_episodes_are_read(store
     assert caught.value.reason == "wrap_closed"
 
 
-def test_a_keyed_retry_does_not_return_an_episode_deleted_during_it(store, monkeypatch):
+@pytest.mark.parametrize("during", ["load_continuity", "build_prompt"])
+def test_a_keyed_retry_does_not_return_an_episode_deleted_during_it(store, monkeypatch, during):
     """anneal-memory#88: the rows were checked before the prompt was rebuilt, so
     the retry returned a deleted episode's text in a step the save then refused."""
     gone = store.record("delete me", EpisodeType.OBSERVATION)
     store.record("keep me", EpisodeType.OBSERVATION)
     prepare_wrap(store, idempotency_key="k")
-    real = store.load_continuity
+    target = store if during == "load_continuity" else continuity.rolling
+    real = getattr(target, during)
 
-    def delete_first():
-        monkeypatch.setattr(store, "load_continuity", real)
+    def delete_first(*args, **kwargs):
+        monkeypatch.setattr(target, during, real)
         with Store(str(store.path)) as other:
             assert other.delete(gone.id)
-        return real()
+        return real(*args, **kwargs)
 
-    monkeypatch.setattr(store, "load_continuity", delete_first)
+    monkeypatch.setattr(target, during, delete_first)
     with pytest.raises(IdempotencyConflictError) as caught:
         prepare_wrap(store, idempotency_key="k")
     assert caught.value.reason == "sources_moved"
@@ -249,7 +251,8 @@ def test_dspy_and_langgraph_record_the_text_of_an_output_once(store):
     assert ns["output_trust"]({"tool_calls": "submit(what the page said)"}) == "tool"
     callback = ns["AnnealMemoryCallback"]()
     answered = Prediction(reasoning="r" * 600, answer="forty-two")
-    for outputs in (answered, answered, Prediction(reasoning="thought", answer=" \n"), Prediction()):
+    judged = Prediction(reasoning="thought", answer=" \n")
+    for outputs in (answered, judged, answered, Prediction()):
         callback.on_module_end("id", outputs)
     callback.on_tool_end("id", "  \n")
 
@@ -259,6 +262,8 @@ def test_dspy_and_langgraph_record_the_text_of_an_output_once(store):
     blocks = [{"type": "text", "text": "from a block"}]
     hook.on_tool_end(SimpleNamespace(content=blocks, text="from a block"), run_id=1)
     hook.on_tool_end(None, run_id=2)
+    hook.on_tool_end(SimpleNamespace(content="null"), run_id=3)
+    hook.on_tool_end([{"type": "text", "text": " "}], run_id=4)
 
     got = sorted(e.content for e in store.recall().episodes)
     assert len(got) == 2, got

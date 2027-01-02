@@ -24,8 +24,6 @@ DSPy's callback system provides hooks at every execution layer:
 ## Complete Example
 
 ```python
-import threading
-
 import dspy
 from dspy.utils.callback import BaseCallback
 from anneal_memory import (
@@ -70,7 +68,6 @@ class AnnealMemoryCallback(BaseCallback):
     """Callback that records DSPy module execution as episodes."""
 
     def __init__(self):
-        self._recorded = threading.local()
         self._read_tools = set()  # call ids of modules given a trajectory
 
     def on_module_start(self, call_id: str, instance, inputs: dict):
@@ -95,11 +92,12 @@ class AnnealMemoryCallback(BaseCallback):
             return
 
         # ChainOfThought, and a module that returns its result, hand back the
-        # inner Predict's own Prediction: record that object once.
+        # inner Predict's own Prediction, perhaps after other modules have run:
+        # record each object once.
         if isinstance(outputs, dspy.Example):
-            if outputs is getattr(self._recorded, "last", None):
+            if getattr(outputs, "_anneal_recorded", False):
                 return
-            self._recorded.last = outputs
+            outputs._anneal_recorded = True  # an attribute, not a field
 
         content = output_text(outputs)[:500]
         if content:
@@ -267,10 +265,12 @@ class WithMemory(dspy.Module):
         # Run inner module
         result = self.inner(**kwargs)
 
-        # Record output (output_text and output_trust from the main example)
-        with open_store() as store:
-            if output_text(result):
-                store.record(output_text(result)[:500], EpisodeType.OBSERVATION, trust=output_trust(result))
+        # Record output (output_text and output_trust from the main example),
+        # unless the main example's callback already has.
+        text = output_text(result)
+        if text and not getattr(result, "_anneal_recorded", False):
+            with open_store() as store:
+                store.record(text[:500], EpisodeType.OBSERVATION, trust=output_trust(result))
 
         return result
 

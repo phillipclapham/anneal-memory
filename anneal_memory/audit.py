@@ -3937,6 +3937,7 @@ class AuditTrail:
             ):
                 _set_aside(audit_dir / name, "stale")
 
+        _drop_retired(manifest, audit_dir)
         files = manifest["files"]
         known_files = {f["filename"] for f in files}
         listed_by_week = {_week_of(n, prefix): audit_dir / n for n in known_files}
@@ -4235,6 +4236,7 @@ class AuditTrail:
                 self._rotation_refusal_logged = True
                 _log(logging.WARNING, "Not rotating the audit trail: %s", exc)
             return
+        _drop_retired(manifest, self._db_path.parent)
 
         # Seal the active file with the old week label
         sealed_name = _sealed_filename(self._db_path.stem, self._last_week)
@@ -4452,7 +4454,9 @@ class AuditTrail:
                 continue
             try:
                 expired.append((f, self._week_files(f["filename"])))
-            except OSError:
+            except OSError as e:
+                _log(logging.WARNING, "Audit retention keeps %s and every week after it: %s",
+                     f["filename"], e)
                 blocked = True
         if not expired:
             return 0
@@ -4506,12 +4510,15 @@ class AuditTrail:
         # A copy adoption set aside goes with its week only when it is shown to
         # be the same bytes (anneal-memory#84); any other stays.
         duplicate = re.compile(re.escape(plain) + r"(\.gz)?" + _DUP_SUFFIX.pattern)
-        dups = [
-            p for p in sorted(recorded.parent.iterdir())
-            if duplicate.fullmatch(p.name)
-            and _regular_or_gone(p)
-            and _same_uncompressed_bytes(p, recorded)
-        ]
+        dups = []
+        for p in sorted(recorded.parent.iterdir()):
+            if not (duplicate.fullmatch(p.name) and _regular_or_gone(p)):
+                continue
+            failed: list[OSError] = []
+            if _same_uncompressed_bytes(p, recorded, failed):
+                dups.append(p)
+            elif failed and not isinstance(failed[0], (_CorruptAuditFile, FileNotFoundError)):
+                raise failed[0]  # not compared: the week stays, to be tried again
         return dups + paths
 
     def _load_manifest(self) -> dict[str, Any]:
@@ -5008,12 +5015,25 @@ def _past_retired(
     has already deleted, and the last ``last_hash`` dropped ("" for none): the
     anchor the rest chains from. Retention saves the mark before it deletes, so
     a failed or interrupted cleanup leaves the manifest readable this way."""
+    kept: list[dict[str, Any]] = []
     anchor = ""
     for i, f in enumerate(records):
-        if f.get("retiring") is not True or _regular_or_gone(audit_dir / f["filename"]) is not None:
-            return records[i:], anchor
-        anchor = f.get("last_hash") or anchor
-    return [], anchor
+        if f.get("retiring") is True and _regular_or_gone(audit_dir / f["filename"]) is None:
+            anchor = f.get("last_hash") or anchor
+        elif f.get("last_hash"):
+            return kept + records[i:], anchor
+        else:
+            kept.append(f)  # no entries, so no link in the chain
+    return kept, anchor
+
+
+def _drop_retired(manifest: dict[str, Any], audit_dir: Path) -> None:
+    """:func:`_past_retired` applied to a manifest about to gain a record. A
+    deleted week's name is free again (a clock set back can seal it twice), and a
+    stale mark on it would excuse, and later delete, the new file."""
+    manifest["files"], anchor = _past_retired(manifest.get("files", []), audit_dir)
+    if anchor:
+        manifest["chain_anchor"] = anchor
 
 
 def _unmanifested_sealed_names(
@@ -5074,8 +5094,11 @@ def _stat_signature(path: Path) -> tuple[int, int, int] | None:
     return (st.st_ino, st.st_size, st.st_mtime_ns)
 
 
-def _same_uncompressed_bytes(a: Path, b: Path) -> bool:
-    """True iff both files read to the end and yield identical bytes."""
+def _same_uncompressed_bytes(
+    a: Path, b: Path, failed: list[OSError] | None = None
+) -> bool:
+    """True iff both files read to the end and yield identical bytes. A read
+    error is appended to ``failed``, for a caller that must tell it apart."""
     digests = []
     for path in (a, b):
         errors: list[OSError] = []
@@ -5083,6 +5106,8 @@ def _same_uncompressed_bytes(a: Path, b: Path) -> bool:
         for line in _guarded_lines(path, errors):
             digest.update(line)
         if errors:
+            if failed is not None:
+                failed.extend(errors)
             return False
         digests.append(digest.digest())
     return digests[0] == digests[1]

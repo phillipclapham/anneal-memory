@@ -217,7 +217,10 @@ with Store(DB, project_name=PROJECT) as store:
         if msg.is_from("assistant") and (msg.text or "").strip():
             store.record(msg.text.strip()[:500], EpisodeType.OBSERVATION)
         elif msg.is_from("tool"):
-            result_text = str(msg.tool_call_result.result).strip()
+            result = msg.tool_call_result.result
+            if not isinstance(result, str):  # content parts: keep their text
+                result = "\n".join(part.text for part in result if hasattr(part, "text"))
+            result_text = result.strip()
             if result_text:  # "Tool result: " alone would be kept
                 store.record(f"Tool result: {result_text[:400]}", EpisodeType.OUTCOME, trust="tool")
 ```

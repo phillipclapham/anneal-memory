@@ -380,12 +380,37 @@ def _replay_prepare(
         raise rows_gone()
     memory = store.load_continuity()
     prunes = store._prunes_episodes()
-    # A save_meta since the prepare keeps the text, so the prompt still matches,
-    # but the save refuses a reply prepared on an older identity version.
+    # The whole answer is built before the last look at the store, so a save,
+    # cancel, save_meta or delete made while it was being built counts. One made
+    # after that look is left to the save, which refuses the reply.
     steps = rolling.plan_steps(_rows(step_eps), tz=tz, labels=labels)
     step = _inherit(store, steps[0], memory) if len(steps) == 1 else None
-    # Read last, so a save, cancel, save_meta or delete made during this retry
-    # counts. One made after this read is left to the save, which refuses the reply.
+    if step is not None and _fingerprint(
+            step, memory, max_chars, prunes) != stored.get("package_sha256"):
+        step = None
+    result: PrepareWrapResult | None = None
+    if step is not None:
+        rest = rolling.plan_steps(
+            _rows([ep for ep in window if ep.id not in frozen]), tz=tz, labels=labels)
+        # The slice numbers are those the first call returned, kept in the key row:
+        # planned from the frozen episodes alone, a slice of a long day would read as a
+        # whole day. A row from before they were kept holds neither, and keeps the
+        # re-planned numbers.
+        chunk, chunks = step.chunk, step.chunks
+        if "chunk" in stored or "chunks" in stored:
+            chunk, chunks = stored.get("chunk"), stored.get("chunks")
+        if (
+            isinstance(chunk, int) and isinstance(chunks, int)
+            and not isinstance(chunk, bool) and not isinstance(chunks, bool)
+            and 0 <= chunk < chunks
+        ):
+            # Preserve the replayed prompt. A pre-notice open wrap can reproduce its
+            # agent-only prompt yet lack a source record: save reserves for unknown.
+            result = _ready(
+                replace(step, chunk=chunk, chunks=chunks), len(rest), len(window), memory,
+                max_chars, wrap_token, episode_sources=steps[0].sources,
+                save_sources=rolling._frozen_sources(prepare_record.get("sources")),
+                prunes=prunes, prepare_id=prepare_id)
     with store._db_boundary("load_wrap_snapshot"), store._read_snapshot():
         now = store.load_wrap_snapshot()
         now_prepare_id = store._wrap_prepare_record().get("id")
@@ -403,8 +428,7 @@ def _replay_prepare(
             "prompt is returned. Nothing was written; the wrap stays open. Cancel it "
             "and prepare again with a new key. " + _open_wrap_advice(store),
             operation="wrap_started", path=str(store.path), reason="sources_moved")
-    if step is None or _fingerprint(
-            step, memory, max_chars, prunes) != stored.get("package_sha256"):
+    if step is None:
         raise IdempotencyConflictError(
             "prepare_wrap: this idempotency key's prompt can no longer be rebuilt "
             f"as it was returned (its sources moved since wrap {wrap_token!r} was "
@@ -421,28 +445,12 @@ def _replay_prepare(
                 "Do not save from the first prompt. Once the open wrap has ended, prepare "
                 "again with a new key. ") + _open_wrap_advice(store),
             operation="wrap_started", path=str(store.path), reason="sources_moved")
-    rest = rolling.plan_steps(_rows([ep for ep in window if ep.id not in frozen]), tz=tz, labels=labels)
-    # The slice numbers are those the first call returned, kept in the key row: planned
-    # from the frozen episodes alone, a slice of a long day would read as a whole day.
-    # A row from before they were kept holds neither, and keeps the re-planned numbers.
-    if "chunk" in stored or "chunks" in stored:
-        chunk, chunks = stored.get("chunk"), stored.get("chunks")
-        if not (
-            isinstance(chunk, int) and isinstance(chunks, int)
-            and not isinstance(chunk, bool) and not isinstance(chunks, bool)
-            and 0 <= chunk < chunks
-        ):
-            raise IdempotencyConflictError(
-                "prepare_wrap: this idempotency key's stored step is malformed, so the "
-                "first call's step cannot be returned. Nothing was written.",
-                operation="wrap_started", path=str(store.path), reason="malformed_row")
-        step = replace(step, chunk=chunk, chunks=chunks)
-    # Preserve the replayed prompt. A pre-notice open wrap can reproduce its
-    # agent-only prompt yet lack a source record: save reserves for unknown.
-    return _ready(step, len(rest), len(window), memory, max_chars, wrap_token,
-                  episode_sources=steps[0].sources,
-                  save_sources=rolling._frozen_sources(prepare_record.get("sources")),
-                  prunes=prunes, prepare_id=prepare_id)
+    if result is None:
+        raise IdempotencyConflictError(
+            "prepare_wrap: this idempotency key's stored step is malformed, so the "
+            "first call's step cannot be returned. Nothing was written.",
+            operation="wrap_started", path=str(store.path), reason="malformed_row")
+    return result
 
 
 def prepare_wrap(

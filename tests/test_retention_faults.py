@@ -58,13 +58,22 @@ def test_a_clock_set_back_does_not_shorten_a_weeks_retention(tmp_path, monkeypat
     assert _records(tmp_path)[0]["last_ts"] == newest  # repair
 
 
-def test_a_cleanup_whose_last_save_fails_leaves_the_trail_valid(tmp_path, monkeypatch):
+@pytest.mark.parametrize("then", ["cleanup", "clock set back", "an old empty record"])
+def test_a_cleanup_whose_last_save_fails_leaves_the_trail_valid(tmp_path, monkeypatch, then):
     """It deleted the weeks first, so a failed save left a manifest naming files
     that were gone, until the next week's rotation."""
     db = tmp_path / "m.db"
     trail = AuditTrail(db, retention_days=None)
     for week in ("2026-W01", "2026-W02", "2026-W03"):
         _log_in_week(monkeypatch, trail, week)
+    if then == "an old empty record":  # older adoption manifested an empty file
+        empty = tmp_path / "m.audit.2025-W50.jsonl.gz"
+        empty.write_bytes(gzip.compress(b""))
+        mpath = tmp_path / "m.audit.manifest.json"
+        manifest = json.loads(mpath.read_text())
+        manifest["files"].insert(0, {"filename": empty.name, "period": "2025-W50", "entries": 0,
+                                     "first_ts": "", "last_ts": "", "last_hash": ""})
+        mpath.write_text(json.dumps(manifest))
     _expire_everything(monkeypatch, trail)
     oldest = tmp_path / "m.audit.2026-W01.jsonl.gz"
     real = AuditTrail._save_manifest
@@ -82,8 +91,17 @@ def test_a_cleanup_whose_last_save_fails_leaves_the_trail_valid(tmp_path, monkey
     result = AuditTrail.verify(db)
     assert result.valid and result.total_entries == 1, result.error
     assert trail.stats()["entry_count"] == 1  # the marked weeks are gone
+    if then == "clock set back":  # rotation takes a deleted week's name again
+        trail._retention_days = None
+        _log_in_week(monkeypatch, trail, "2026-W01")
+        _log_in_week(monkeypatch, trail, "2026-W04")
+        assert oldest.exists()
+        result = AuditTrail.verify(db)
+        assert result.valid and result.total_entries == 3, result.error
+        return
     assert _cleanup(trail) == 2
-    assert _records(tmp_path) == [] and AuditTrail.verify(db).valid
+    assert AuditTrail.verify(db).valid
+    assert [r["period"] for r in _records(tmp_path) if r["last_hash"]] == []
 
 
 def test_retention_removes_the_set_aside_copies_of_an_expired_week(tmp_path, monkeypatch):
@@ -102,6 +120,16 @@ def test_retention_removes_the_set_aside_copies_of_an_expired_week(tmp_path, mon
     different = tmp_path / "m.audit.2026-W01.jsonl.dup-20260101T000000000000Z"
     different.write_text("not that week\n")
     _expire_everything(monkeypatch, trail)
+    real = audit._open_regular
+
+    def failing_disk(path):
+        if path.name.endswith("-1"):
+            raise OSError(5, "Input/output error")
+        return real(path)
+
+    with monkeypatch.context() as m:
+        m.setattr(audit, "_open_regular", failing_disk)
+        assert _cleanup(trail) == 0 and gz.exists()
     assert _cleanup(trail)  # the reopen sealed a second week
     assert list(tmp_path.glob("m.audit.2026-W01.*")) == [different]
     assert AuditTrail.verify(db).valid

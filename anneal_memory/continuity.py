@@ -361,6 +361,11 @@ def _replay_prepare(
         same_rows = store._wrap_episodes_match_locked(frozen, prepare_record)
     step_eps = [ep for ep in window if ep.id in frozen]
     if not same_rows or len(step_eps) != len(frozen):
+        # A save since the token was read takes its episodes out of the window.
+        with store._db_boundary("load_wrap_snapshot"), store._read_snapshot():
+            now = store.load_wrap_snapshot()
+        if now is None or now["token"] != wrap_token:
+            raise closed
         raise IdempotencyConflictError(
             "prepare_wrap: this idempotency key's step can no longer be rebuilt: "
             f"wrap {wrap_token!r}'s episodes changed or may have changed. An episode "

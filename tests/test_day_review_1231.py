@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from anneal_memory import continuity
 
 from anneal_memory import (EpisodeType, IdempotencyConflictError, Store, prepare_wrap,
                            validated_save_continuity)
@@ -169,6 +170,23 @@ def test_a_keyed_retry_says_closed_when_the_wrap_ends_during_it(store, monkeypat
         return real()
 
     monkeypatch.setattr(store, "load_continuity", end_the_wrap)
+    with pytest.raises(IdempotencyConflictError) as caught:
+        prepare_wrap(store, idempotency_key="k")
+    assert caught.value.reason == "wrap_closed"
+
+
+def test_a_keyed_retry_says_closed_when_saved_before_its_episodes_are_read(store, monkeypatch):
+    store.record("one", EpisodeType.OBSERVATION)
+    token = prepare_wrap(store, idempotency_key="k")["wrap_token"]
+    real = continuity._window
+
+    def save_first(s):
+        monkeypatch.setattr(continuity, "_window", real)
+        with Store(str(s.path)) as other:  # the saver is another connection
+            validated_save_continuity(other, MEMORY, wrap_token=token)
+        return real(s)
+
+    monkeypatch.setattr(continuity, "_window", save_first)
     with pytest.raises(IdempotencyConflictError) as caught:
         prepare_wrap(store, idempotency_key="k")
     assert caught.value.reason == "wrap_closed"

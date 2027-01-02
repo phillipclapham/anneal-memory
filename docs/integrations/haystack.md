@@ -215,7 +215,7 @@ with Store(DB, project_name=PROJECT) as store:
     for msg in result.get("messages", []):
         # A reply that only calls tools, and a tool result, have no text (None).
         if msg.is_from("assistant") and (msg.text or "").strip():
-            store.record(msg.text[:500], EpisodeType.OBSERVATION)
+            store.record(msg.text.strip()[:500], EpisodeType.OBSERVATION)
         elif msg.is_from("tool"):
             result_text = str(msg.tool_call_result.result)
             store.record(f"Tool result: {result_text[:400]}", EpisodeType.OUTCOME, trust="tool")

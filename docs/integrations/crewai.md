@@ -131,7 +131,7 @@ class AnnealMemoryListener(BaseEventListener):
             if text:
                 with self.open_store() as store:
                     store.record(
-                        text[:500],
+                        text.strip()[:500],
                         EpisodeType.OUTCOME,
                         source=event.output.agent or "crew",
                         trust=task_trust(source),  # source here is the Task
@@ -145,7 +145,7 @@ class AnnealMemoryListener(BaseEventListener):
             if text:
                 with self.open_store() as store:
                     store.record(
-                        text[:300], EpisodeType.OBSERVATION, source="crew-tool", trust="tool",
+                        text.strip()[:300], EpisodeType.OBSERVATION, source="crew-tool", trust="tool",
                     )
 
         @crewai_event_bus.on(CrewKickoffCompletedEvent)
@@ -262,7 +262,7 @@ def on_task_complete(output):
         task = next((t for t in crew.tasks if t.output is output), None)
         with open_store() as store:
             store.record(
-                text[:500], EpisodeType.OUTCOME,
+                text.strip()[:500], EpisodeType.OUTCOME,
                 source=output.agent or "crew", trust=task_trust(task),
             )
 

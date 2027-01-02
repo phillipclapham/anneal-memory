@@ -176,7 +176,7 @@ class AnnealMemoryService(BaseMemoryService):
                 if text and text.strip():  # record() refuses a blank
                     # What the caller typed is not the agent's own claim.
                     store.record(
-                        text[:500], EpisodeType.OBSERVATION, source=event.author,
+                        text.strip()[:500], EpisodeType.OBSERVATION, source=event.author,
                         trust="tool" if event.author == "user" else "agent",
                     )
                 for response in event.get_function_responses():

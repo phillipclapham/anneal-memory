@@ -58,7 +58,7 @@ class AnnealMemoryHandler(BaseEventHandler):
             response = event.response
             if hasattr(response, "message") and (response.message.content or "").strip():
                 store.record(
-                    response.message.content[:500],
+                    response.message.content.strip()[:500],
                     EpisodeType.OBSERVATION,
                 )
 
@@ -168,14 +168,14 @@ class AnnealMemorySpanHandler(BaseSpanHandler):
         if isinstance(result, ToolOutput) and result.content.strip():
             # A tool's reply (FunctionTool.call/acall) is relayed content,
             # not the agent's own claim.
-            store.record(result.content[:500], EpisodeType.OUTCOME, trust="tool")
+            store.record(result.content.strip()[:500], EpisodeType.OUTCOME, trust="tool")
         elif isinstance(result, str) and result.strip() and isinstance(instance, LLM):
             # Model text (LLM.predict, apredict). It may repeat a tool's or a
             # document's text, which this handler cannot see: see "What the
             # span handler cannot label" below. A string from any other span
             # (a retrieval function under @dispatcher.span, say) may be a
             # document's own text: not recorded.
-            store.record(result[:500], EpisodeType.OBSERVATION)
+            store.record(result.strip()[:500], EpisodeType.OBSERVATION)
 
     def prepare_to_drop_span(self, id_, bound_args, instance=None, err=None):
         """Record errors as tension episodes."""
@@ -248,7 +248,7 @@ class AnnealMemoryBlock(BaseMemoryBlock):
                                or "tool_call_id" in message.additional_kwargs)
                     trust = "tool" if relayed else "agent"
                     store.record(
-                        message.content[:500], EpisodeType.OBSERVATION, trust=trust,
+                        message.content.strip()[:500], EpisodeType.OBSERVATION, trust=trust,
                     )
         finally:
             store.close()

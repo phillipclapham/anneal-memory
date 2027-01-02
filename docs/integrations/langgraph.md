@@ -117,7 +117,7 @@ class AnnealMemoryMiddleware(AgentMiddleware):
                 turn = messages[users[-1] + 1:] if users else messages
                 floor = "tool" if any(isinstance(m, ToolMessage) for m in turn) else None
                 with self.store.runtime_context(floor=floor):
-                    self.store.record(content[:500], EpisodeType.OBSERVATION)
+                    self.store.record(content.strip()[:500], EpisodeType.OBSERVATION)
         return None
 
     def after_agent(self, state: AgentState, runtime: Runtime) -> dict | None:
@@ -178,7 +178,7 @@ class AnnealMemoryCallback(BaseCallbackHandler):
             # output is usually a ToolMessage: record its content, not its repr.
             text = getattr(output, "content", output)
             if str(text).strip():  # record() refuses a blank
-                store.record(str(text)[:500], EpisodeType.OUTCOME, trust="tool")
+                store.record(str(text).strip()[:500], EpisodeType.OUTCOME, trust="tool")
 
     def on_chain_end(self, outputs, *, run_id, parent_run_id, **kwargs):
         """Record graph node outputs."""

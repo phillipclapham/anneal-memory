@@ -334,7 +334,6 @@ def _replay_prepare(
         # Read with the token: a wrap cancelled and prepared again later in this
         # retry must not answer for this one.
         prepared = store._wrap_lease_prepared()
-        head_version = store._latest_identity_version()
     if (snapshot is None or wrap_token is None or snapshot["token"] != wrap_token
             or (prepare_id is not None and open_prepare_id != prepare_id)):
         raise IdempotencyConflictError(
@@ -373,7 +372,8 @@ def _replay_prepare(
     prunes = store._prunes_episodes()
     # A save_meta since the prepare keeps the text, so the prompt still matches,
     # but the save refuses a reply prepared on an older identity version.
-    if prepared is not None and prepared.get("identity_version") != head_version:
+    # The version itself is read now, so a save_meta during this retry counts.
+    if prepared is not None and prepared.get("identity_version") != store._latest_identity_version():
         raise IdempotencyConflictError(
             "prepare_wrap: this idempotency key's step can no longer be saved: the "
             f"memory's version changed since wrap {wrap_token!r} was opened, so no "

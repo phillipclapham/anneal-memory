@@ -117,3 +117,41 @@ def test_pydantic_ai_response_parts(store):
     trust = store.effective_trust_map([e.id for e in episodes])
     got = sorted((e.content, trust.get(e.id, "agent")) for e in episodes)
     assert got == [("the answer", "agent"), ("{'hits': 1}", "tool")]
+
+
+def test_a_keyed_retry_sees_a_save_meta_made_during_it(store, monkeypatch):
+    """The version read with the token missed it, and the retry returned a step
+    whose save was refused."""
+    store.record("one", EpisodeType.OBSERVATION)
+    validated_save_continuity(store, MEMORY, wrap_token=prepare_wrap(store)["wrap_token"])
+    store.record("two", EpisodeType.OBSERVATION)
+    prepare_wrap(store, idempotency_key="k")
+    real = store.load_continuity
+
+    def save_meta_first():
+        monkeypatch.setattr(store, "load_continuity", real)
+        store.save_meta(store.load_meta())
+        return real()
+
+    monkeypatch.setattr(store, "load_continuity", save_meta_first)
+    with pytest.raises(IdempotencyConflictError):
+        prepare_wrap(store, idempotency_key="k")
+
+
+@pytest.mark.parametrize("returned", ["", " \n", None, "\n" * 600 + "late"])
+def test_pydantic_ai_blank_native_return(store, returned):
+    source = (DOCS / "pydantic-ai.md").read_text("utf-8")
+    block = next(b for b in re.findall(r"^```python\n(.*?)^```", source, re.S | re.M)
+                 if "def record_response" in b)
+    fn = next(n for n in ast.parse(block).body
+              if getattr(n, "name", "") == "record_response")
+    fn.decorator_list = []
+    ns = {"EpisodeType": EpisodeType}
+    exec("from __future__ import annotations\n" + ast.unparse(fn), ns)
+    parts = [SimpleNamespace(part_kind="builtin-tool-return", content=returned),
+             SimpleNamespace(part_kind="text", content="\n" * 600 + "answer")]
+    ctx = SimpleNamespace(deps=SimpleNamespace(memory=store))
+    asyncio.run(ns["record_response"](ctx, request_context=None,
+                                      response=SimpleNamespace(parts=parts)))
+    got = sorted(e.content for e in store.recall().episodes)
+    assert got == sorted(["answer"] + (["late"] if returned and returned.strip() else []))

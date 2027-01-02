@@ -4434,19 +4434,20 @@ class AuditTrail:
                 # file with zero valid JSON entries.
                 remaining_files.append(f)
                 continue
-            # Nothing after a file that could not be deleted is deleted: the
-            # anchor would move past it and break the chain (anneal-memory#80).
+            # Nothing after a file that stays is deleted (unexpired, after a
+            # clock moved back, or undeletable): the anchor would move past it
+            # and break the chain (anneal-memory#80, #82).
             if last_ts < cutoff_str and not blocked:
                 fpath = self._db_path.parent / f["filename"]
                 try:
                     # A rotated plain copy rotation could not delete goes
                     # first: without its .gz, verify() reads it as uncovered.
+                    # One not shown identical (unread, or different) keeps both.
                     plain = fpath.with_name(fpath.name.removesuffix(".gz"))
-                    if (
-                        plain != fpath
-                        and _regular_or_gone(plain)
-                        and _same_uncompressed_bytes(plain, fpath)
-                    ):
+                    kind = None if plain == fpath else _regular_or_gone(plain)
+                    if kind is not None:
+                        if not (kind and _same_uncompressed_bytes(plain, fpath)):
+                            raise OSError(f"{plain.name} is not a readable copy of {fpath.name}")
                         _past_readers(plain.unlink)
                     _past_readers(lambda: fpath.unlink(missing_ok=True))
                     removed_last_hash = f.get("last_hash", "")
@@ -4455,6 +4456,7 @@ class AuditTrail:
                     blocked = True
                     remaining_files.append(f)
             else:
+                blocked = True
                 remaining_files.append(f)
 
         if removed > 0:

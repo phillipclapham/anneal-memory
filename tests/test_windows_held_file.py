@@ -2,6 +2,7 @@
 holds open raises ``PermissionError``, and so can a read during a rename.
 SIMULATED here by raising it; not run on Windows."""
 
+import json
 import os
 import pathlib
 import sys
@@ -187,3 +188,39 @@ def test_an_append_and_a_rotation_outlast_real_read_handles(tmp_path, monkeypatc
         release.join()
     result = AuditTrail.verify(db)
     assert result.valid and result.total_entries == 2, result.error
+
+
+def test_retention_keeps_the_gz_of_a_copy_it_cannot_read(tmp_path, monkeypatch):
+    """Unread, the copy could not be shown identical, and the .gz went: an
+    unmanifested sealed file that ``audit-repair`` cannot clear."""
+    db = tmp_path / "m.db"
+    trail = AuditTrail(db)
+    _log_in_week(monkeypatch, trail, "2026-W01")
+    saved = (tmp_path / "m.audit.jsonl").read_bytes()
+    _log_in_week(monkeypatch, trail, "2026-W02")
+    (tmp_path / "m.audit.2026-W01.jsonl").write_bytes(saved)
+    seen = _unreadable(monkeypatch, "2026-W01.jsonl", 10**6)
+    trail._retention_days = 1
+    monkeypatch.setattr(audit, "retention_cutoff", lambda *a: "9999-01-01T00:00:00Z")
+    with trail._operation_span():
+        assert trail._cleanup() == 0
+    assert seen and (tmp_path / "m.audit.2026-W01.jsonl.gz").is_file()
+
+
+def test_retention_stops_at_an_unexpired_week(tmp_path, monkeypatch):
+    """A clock moved back lists an unexpired week before an expired one
+    (anneal-memory#82): deleting the second broke the chain for good."""
+    db = tmp_path / "m.db"
+    trail = AuditTrail(db)
+    for week in ("2026-W01", "2026-W02", "2026-W03"):
+        _log_in_week(monkeypatch, trail, week)
+    path = tmp_path / "m.audit.manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["files"][0]["last_ts"] = "9999-06-01T00:00:00Z"
+    path.write_text(json.dumps(manifest))
+    trail._retention_days = 1
+    monkeypatch.setattr(audit, "retention_cutoff", lambda *a: "9999-01-01T00:00:00Z")
+    with trail._operation_span():
+        assert trail._cleanup() == 0
+    result = AuditTrail.verify(db)
+    assert result.valid and result.total_entries == 3, result.error

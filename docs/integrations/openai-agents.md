@@ -79,7 +79,7 @@ class AnnealMemoryHooks(RunHooks):
                 text = getattr(part, "text", None)
                 if text and text.strip():
                     store.record(
-                        text[:500],
+                        text.strip()[:500],
                         EpisodeType.OBSERVATION,
                         source=agent.name,
                     )

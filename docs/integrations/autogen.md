@@ -110,7 +110,7 @@ def record_outgoing(
     )
     if content and content.strip():
         store.record(
-            content[:500],
+            content.strip()[:500],
             EpisodeType.OBSERVATION,
             source=sender.name,
             trust="tool" if relayed else "agent",

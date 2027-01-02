@@ -70,7 +70,7 @@ class AnnealMemoryCallback(BaseCallback):
 
         if outputs is not None and str(outputs).strip():
             # DSPy outputs are Prediction objects or dicts
-            content = str(outputs)[:500]
+            content = str(outputs).strip()[:500]
             with open_store() as store:
                 store.record(content, EpisodeType.OBSERVATION, trust=output_trust(outputs))
 
@@ -237,7 +237,7 @@ class WithMemory(dspy.Module):
         # Record output
         with open_store() as store:
             if str(result).strip():
-                store.record(str(result)[:500], EpisodeType.OBSERVATION, trust=output_trust(result))
+                store.record(str(result).strip()[:500], EpisodeType.OBSERVATION, trust=output_trust(result))
 
         return result
 

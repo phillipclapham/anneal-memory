@@ -93,15 +93,15 @@ async def record_response(
         # is relayed content; other parts are not recorded.
         if part.part_kind == "text" and part.content.strip():
             ctx.deps.memory.record(
-                part.content[:500],
+                part.content.strip()[:500],
                 EpisodeType.OBSERVATION,
             )
-        elif part.part_kind == "builtin-tool-return":
-            ctx.deps.memory.record(
-                str(part.content)[:500],
-                EpisodeType.OUTCOME,
-                trust="tool",
-            )
+        elif part.part_kind == "builtin-tool-return" and part.content is not None:
+            text = str(part.content).strip()
+            if text:  # record() refuses a blank
+                ctx.deps.memory.record(
+                    text[:500], EpisodeType.OUTCOME, trust="tool",
+                )
     return response
 
 

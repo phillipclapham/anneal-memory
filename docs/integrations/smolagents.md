@@ -35,7 +35,7 @@ def record_action(memory_step: ActionStep, agent: CodeAgent) -> None:
     """Record each action step as an episode."""
     if (memory_step.observations or "").strip():
         store.record(
-            memory_step.observations[:500],
+            memory_step.observations.strip()[:500],
             EpisodeType.OUTCOME,
             source=agent.name or "agent",
             trust="tool",  # relayed content, not the agent's own claim
@@ -53,7 +53,7 @@ def record_plan(memory_step: PlanningStep, agent: CodeAgent) -> None:
     """Record planning steps as episodes."""
     if (memory_step.plan or "").strip():
         store.record(
-            memory_step.plan[:500],
+            memory_step.plan.strip()[:500],
             EpisodeType.DECISION,
             source=agent.name or "agent",
         )

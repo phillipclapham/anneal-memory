@@ -1726,7 +1726,8 @@ class AuditTrail:
             names = set()
         files = manifest.get("files", []) if manifest else []
         known = {f["filename"] for f in files}
-        if known - names or _unmanifested_sealed_names(names, stem, known, audit_dir):
+        anchor = manifest.get("chain_anchor", "") if manifest else ""
+        if known - names or _unmanifested_sealed_names(names, stem, known, audit_dir, anchor):
             return None
         total = 0
         for f in files:
@@ -1947,6 +1948,7 @@ class AuditTrail:
         # week it never walked. Rotation and retention replace the manifest,
         # so a changed signature means this pass was not a snapshot.
         begun: dict[str, str] | None = None
+        leftover_anchor = ""  # the manifest's own, for retention's leftovers
         if manifest_path.name in names:
             try:
                 manifest = _parse_manifest_bytes(_read_regular_bytes(manifest_path), stem)
@@ -1955,6 +1957,7 @@ class AuditTrail:
                 anchor = manifest.get("chain_anchor", "")
                 if anchor:
                     chain_anchor = anchor
+                    leftover_anchor = anchor
                 anchor_trusted = manifest.get("chain_anchor_recovered") is not True
                 set_aside.extend(dict(r) for r in manifest.get("set_aside", []))
                 begun = vanished_active_week(manifest)
@@ -2008,7 +2011,9 @@ class AuditTrail:
         # this method walked only the manifest, so it returned valid=True
         # over missing history, measured. The file on disk is the record.
         known = {p.name for p in files_to_verify} | set(missing_files)
-        unmanifested = _unmanifested_sealed_names(names, stem, known, audit_dir)
+        unmanifested = _unmanifested_sealed_names(
+            names, stem, known, audit_dir, leftover_anchor
+        )
         if unmanifested:
             return AuditVerifyResult(
                 valid=False, total_entries=0, files_verified=0,
@@ -3956,6 +3961,7 @@ class AuditTrail:
 
         chain: list[tuple[str, Path, _SealedScan, list[Path]]] = []
         all_scans: dict[Path, _SealedScan] = {}
+        leftovers: set[str] | None = None
         for week, paths in sorted(orphans_by_week.items()):
             if week in listed_by_week:
                 listed = self._scan_sealed(listed_by_week[week])
@@ -4015,6 +4021,14 @@ class AuditTrail:
                     )
             scan = scans[keep]
             if scan.first_prev_hash != tip:
+                if leftovers is None:
+                    leftovers = _expired_leftovers(
+                        audit_dir,
+                        [p.name for ps in orphans_by_week.values() for p in ps],
+                        manifest.get("chain_anchor") or "",
+                    ) if manifest.get("chain_anchor") else set()
+                if keep.name in leftovers:
+                    continue  # retention's, ended on the anchor (anneal-memory#83)
                 _log(logging.WARNING,
                     "Not adopting orphaned audit file %s: its first entry does "
                     "not continue the sealed chain (verify() reports it)",
@@ -4435,6 +4449,7 @@ class AuditTrail:
                 return 0
 
         cutoff_str = retention_cutoff(retention_days, "audit retention_days")
+        self._remove_expired_leftovers(manifest, cutoff_str)
 
         files = manifest.get("files", [])
         expired: list[tuple[dict[str, Any], list[Path]]] = []
@@ -4449,7 +4464,7 @@ class AuditTrail:
                 blocked = blocked or bool(f.get("last_hash"))
                 continue
             # Nothing after a file that stays is deleted (unexpired, after a
-            # clock moved back, or undeletable): the anchor would move past it
+            # clock moved back, or a copy not shown to match): the anchor would move past it
             # and break the chain (anneal-memory#80, #82).
             if last_ts >= cutoff_str or blocked:
                 blocked = True
@@ -4462,26 +4477,62 @@ class AuditTrail:
                      f["filename"], e)
                 blocked = True
 
-        removed: list[dict[str, Any]] = []
-        for f, paths in expired:
-            try:
-                for path in paths:
-                    _past_readers(lambda: path.unlink(missing_ok=True))
-            except OSError:
-                break  # oldest first: nothing after a week that stays
-            removed.append(f)
+        if not expired:
+            return 0
 
-        if removed:
+        # ⛔ SAVED BEFORE ANYTHING IS DELETED (anneal-memory#83). The files went
+        # first, and a save that failed left a manifest naming weeks that were
+        # gone: verify() was invalid until the next rotation. Now a failed save
+        # deletes nothing, and a delete that fails or is cut off leaves files
+        # that end on the new anchor, which readers take as expired leftovers
+        # (``_expired_leftovers``) and the next cleanup removes. No new field:
+        # the manifest reads as it always has.
+        removed = [f for f, _ in expired]
+        anchor = next((f["last_hash"] for f in reversed(removed) if f.get("last_hash")), "")
+        if anchor:
             # Record chain anchor — the last_hash of the most recently
             # removed file becomes the trust anchor for verification.
             # Without this, verify() can't validate chains that start
             # after cleanup has removed earlier files.
-            if removed[-1].get("last_hash"):
-                manifest["chain_anchor"] = removed[-1]["last_hash"]
-            manifest["files"] = [f for f in files if f not in removed]
-            self._save_manifest(manifest)
+            manifest["chain_anchor"] = anchor
+        manifest["files"] = [f for f in files if not any(f is r for r in removed)]
+        self._save_manifest(manifest)
+
+        for f, paths in expired:
+            try:
+                for path in paths:
+                    _past_readers(lambda: path.unlink(missing_ok=True))
+            except OSError as e:
+                # Oldest first, so what stays ends on the anchor or chains
+                # into what does.
+                _log(logging.WARNING, "Audit retention left %s on disk; the next "
+                     "cleanup deletes it: %s", f["filename"], e)
+                break
 
         return len(removed)
+
+    def _remove_expired_leftovers(self, manifest: dict[str, Any], cutoff_str: str) -> None:
+        """Delete what an earlier cleanup took out of the manifest and then did
+        not delete (``_expired_leftovers``), when its newest entry is past the
+        cutoff. A file that stays is tried again next time; readers skip it."""
+        anchor = manifest.get("chain_anchor") or ""
+        if not anchor:
+            return
+        audit_dir = self._db_path.parent
+        try:
+            names = {p.name for p in audit_dir.iterdir()}
+        except OSError:
+            return
+        known = {f["filename"] for f in manifest.get("files", [])}
+        stem = self._db_path.stem
+        loose = [n for n in sorted(names) if _is_sealed_filename(n, stem) and n not in known]
+        for n in sorted(_expired_leftovers(audit_dir, loose, anchor)):
+            try:
+                rec = _sealed_record(audit_dir / n)
+                if rec is not None and rec["last_ts"] and rec["last_ts"] < cutoff_str:
+                    _past_readers(lambda: (audit_dir / n).unlink(missing_ok=True))
+            except OSError as e:
+                _log(logging.WARNING, "Audit retention left %s on disk: %s", n, e)
 
     def _week_files(self, filename: str) -> list[Path]:
         """Every file holding the week recorded as ``filename``, in the order to
@@ -5011,7 +5062,7 @@ def _signatures_match(
 
 
 def _unmanifested_sealed_names(
-    names: set[str], stem: str, known: set[str], audit_dir: Path
+    names: set[str], stem: str, known: set[str], audit_dir: Path, anchor: str = ""
 ) -> list[str]:
     """Sealed filenames among ``names`` that ``known`` does not cover — the one
     predicate ``verify()`` and ``anneal-memory audit`` share.
@@ -5040,7 +5091,35 @@ def _unmanifested_sealed_names(
         ):
             continue
         out.append(n)
+    if out and anchor:
+        left = _expired_leftovers(audit_dir, out, anchor)
+        out = [n for n in out if n not in left]
     return out
+
+
+def _expired_leftovers(audit_dir: Path, names: list[str], anchor: str) -> set[str]:
+    """The sealed files among ``names`` (none of them in the manifest) that end
+    on the manifest's ``chain_anchor``, or on the first ``prev_hash`` of one
+    that does, each chaining end to end: weeks retention took out of the
+    manifest and then failed, or was cut off, deleting (anneal-memory#83). The
+    hash links them to the history before the anchor; they cover nothing after
+    it. A file that cannot be read is not one of them."""
+    scans: dict[str, dict[str, Any]] = {}
+    for n in names:
+        try:
+            rec = _sealed_record(audit_dir / n) if _regular_or_gone(audit_dir / n) else None
+        except OSError:
+            continue
+        if rec and rec["entries"] and rec["chain_break_seq"] is None:
+            scans[n] = rec
+    found: set[str] = set()
+    wanted = {anchor}
+    while True:
+        more = {n for n, rec in scans.items() if n not in found and rec["last_hash"] in wanted}
+        if not more:
+            return found
+        found |= more
+        wanted |= {scans[n]["first_prev_hash"] for n in more}
 
 
 def _regular_or_gone(path: Path) -> bool | None:

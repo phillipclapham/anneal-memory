@@ -4250,15 +4250,22 @@ class AuditTrail:
         # that is not on disk. Leaving it made one refusal permanent for the
         # process: every later call re-derived the same sealed name, and
         # neither rotation nor retention ran again (codex + complement, L3 of
-        # round 10b, reproduced).
-        if sealed_path.exists() or sealed_gz_path.exists() or tmp_gz_path.exists():
+        # round 10b, reproduced). A name the manifest still records is taken
+        # too, seen or not: a cleanup whose save failed leaves the record of a
+        # week it deleted, and a file sealed under that name made a duplicate
+        # record, or was deleted by the old week's time (anneal-memory#90).
+        claimed = {f["filename"] for f in manifest.get("files", [])}
+        if (
+            claimed & {sealed_name, sealed_gz_path.name}
+            or sealed_path.exists() or sealed_gz_path.exists() or tmp_gz_path.exists()
+        ):
             refused_week = self._last_week
             self._last_week = current_week
             if not self._rotation_refusal_logged:
                 self._rotation_refusal_logged = True
                 _log(logging.WARNING,
                     "Not rotating the audit trail: sealed week %s is already on "
-                    "disk; appending to the active file instead",
+                    "disk or in the manifest; appending to the active file instead",
                     refused_week,
                 )
             return
@@ -4448,6 +4455,7 @@ class AuditTrail:
                 blocked = True
                 continue
             try:
+                _require_recorded_tip(self._db_path.parent / f["filename"], f)
                 expired.append((f, self._week_files(f["filename"])))
             except OSError as e:
                 _log(logging.WARNING, "Audit retention keeps %s and every week after it: %s",
@@ -5099,6 +5107,20 @@ def _last_valid_sealed_line(path: Path) -> str | None:
             raise errors[0]
         return None
     return last
+
+
+def _require_recorded_tip(path: Path, record: dict[str, Any]) -> None:
+    """Raises ``OSError`` unless the file at ``path`` ends on the entry its
+    manifest ``record`` names, or is gone. A week's name can be sealed again
+    (a clock set back, after a cleanup whose save failed left the record of a
+    deleted week): the file under it is then not the week the record dates,
+    and retention deleted it by the old week's time (anneal-memory#90)."""
+    if _regular_or_gone(path) is None:
+        return
+    line = _last_valid_sealed_line(path)
+    tip = AuditTrail._compute_hash(line) if line is not None else ""
+    if tip != record.get("last_hash", ""):
+        raise OSError(f"{path.name} does not end on the entry its manifest record names")
 
 
 def _sealed_record(path: Path) -> dict[str, Any] | None:

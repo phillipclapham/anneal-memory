@@ -1386,8 +1386,9 @@ class TestRetentionCleanup:
 
         # Create a fake old rotated file + manifest
         old_gz = tmp_path / "test.audit.2025-W01.jsonl.gz"
+        line = '{"v":1,"seq":0,"ts":"2025-01-06T00:00:00Z","event":"record","prev_hash":"sha256:GENESIS"}'
         with gzip.open(old_gz, "wt", encoding="utf-8") as f:
-            f.write('{"v":1,"seq":0,"ts":"2025-01-06T00:00:00Z","event":"record","prev_hash":"sha256:GENESIS"}\n')
+            f.write(line + "\n")
 
         manifest = {
             "version": 1,
@@ -1401,7 +1402,7 @@ class TestRetentionCleanup:
                 "entries": 1,
                 "first_ts": "2025-01-06T00:00:00Z",
                 "last_ts": "2025-01-06T00:00:00Z",
-                "last_hash": "sha256:test",
+                "last_hash": AuditTrail._compute_hash(line),  # its tip (#90)
                 "sha256_file": "sha256:test",
             }],
         }

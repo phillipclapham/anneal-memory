@@ -1,5 +1,6 @@
-"""anneal-memory#84, #86 and #87: what audit retention deletes, and when."""
+"""anneal-memory#84, #86, #87 and #90: what audit retention deletes, and when."""
 
+import contextlib
 import errno
 import gzip
 import json
@@ -69,6 +70,82 @@ def _failing_lstat(monkeypatch, matches):
         return real(path, *args, **kwargs)
 
     monkeypatch.setattr(os, "lstat", lstat)
+
+
+def _failing_saves(monkeypatch, when):
+    real = AuditTrail._save_manifest
+
+    def save(self, manifest):
+        if when():
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(self, manifest)
+
+    monkeypatch.setattr(AuditTrail, "_save_manifest", save)
+
+
+def _audit_text(tmp_path):
+    return "".join(
+        gzip.decompress(p.read_bytes()).decode() if p.name.endswith(".gz") else p.read_text()
+        for p in tmp_path.glob("m.audit*jsonl*")
+    )
+
+
+@pytest.mark.parametrize("saves_failed", [1, 2])
+def test_a_fresh_week_is_not_deleted_under_an_old_weeks_record(tmp_path, monkeypatch, saves_failed):
+    """anneal-memory#90: a cleanup whose save failed left the record of a week
+    it deleted; the clock set back into that week sealed fresh entries under its
+    name, and the next cleanup deleted them by the old week's time."""
+    db = tmp_path / "m.db"
+    trail = AuditTrail(db, retention_days=None)
+
+    class LongAgo(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 1, 5, 12, tzinfo=timezone.utc)
+
+    with monkeypatch.context() as m:
+        m.setattr(audit, "datetime", LongAgo)
+        for week in ("2026-W01", "2026-W02"):
+            _log_in_week(monkeypatch, trail, week)
+    trail._retention_days = 10
+    name = tmp_path / "m.audit.2026-W01.jsonl.gz"
+    with monkeypatch.context() as m:  # failed save 1: cleanup's, W01 deleted
+        _failing_saves(m, lambda: not name.exists())
+        with contextlib.suppress(OSError):
+            _log_in_week(monkeypatch, trail, "2026-W01")
+    assert not name.exists() and _records(tmp_path)[0]["filename"] == name.name
+    _log_in_week(monkeypatch, trail, "2026-W01")
+    trail.log("fresh", {})
+    with monkeypatch.context() as m:  # failed save 2: the next cleanup's
+        if saves_failed == 2:
+            _failing_saves(m, lambda: not name.exists())
+        with contextlib.suppress(OSError):
+            _log_in_week(monkeypatch, trail, "2026-W04")
+    assert '"fresh"' in _audit_text(tmp_path)
+
+    trail = AuditTrail(db, retention_days=10)
+    _log_in_week(monkeypatch, trail, "2026-W05")
+    assert '"fresh"' in _audit_text(tmp_path)
+    result = AuditTrail.verify(db)
+    assert result.valid, result.error
+    assert not {r["period"] for r in _records(tmp_path)} & {"2026-W01", "2026-W02"}
+
+
+def test_retention_keeps_a_file_that_is_not_the_week_its_record_dates(tmp_path, monkeypatch):
+    """anneal-memory#90, a store an older release left: it sealed fresh entries
+    under a recorded name (the record's week deleted by a cleanup whose save
+    failed) and could not save. Retention read the old record's time only."""
+    db = tmp_path / "m.db"
+    trail = AuditTrail(db, retention_days=None)
+    for week in ("2026-W01", "2026-W02", "2026-W03"):
+        _log_in_week(monkeypatch, trail, week)
+    name = tmp_path / "m.audit.2026-W01.jsonl.gz"
+    fresh = json.dumps({"actor": "agent", "event": "fresh", "prev_hash": "sha256:" + "0" * 64,
+                        "seq": 0, "ts": "2027-01-01T00:00:00.000000Z", "v": 1})
+    name.write_bytes(gzip.compress(fresh.encode() + b"\n"))
+    _expire_everything(monkeypatch, trail)
+    assert _cleanup(trail) == 0
+    assert name.exists() and (tmp_path / "m.audit.2026-W02.jsonl.gz").exists()
 
 
 def test_retention_removes_the_set_aside_copies_of_an_expired_week(tmp_path, monkeypatch):

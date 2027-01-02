@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from anneal_memory import cli
+from anneal_memory import audit, cli
 from anneal_memory.audit import AuditTrail
 from anneal_memory.server import Server
 from anneal_memory.store import Store
@@ -119,7 +119,7 @@ def test_repair_names_a_missing_manifested_sealed_file(tmp_path):
     assert run.returncode == 1 and gz.name in run.stderr
 
 
-def test_repair_names_a_sealed_week_a_rewritten_manifest_does_not_cover(tmp_path):
+def test_repair_names_a_sealed_week_a_rewritten_manifest_does_not_cover(tmp_path, monkeypatch):
     db = tmp_path / "m.db"
     trail = AuditTrail(db, retention_days=1)
     trail.log("a", {})
@@ -129,7 +129,10 @@ def test_repair_names_a_sealed_week_a_rewritten_manifest_does_not_cover(tmp_path
     trail.log("c", {})
     mp = tmp_path / "m.audit.manifest.json"
     m = json.loads(mp.read_text())
-    m["files"][0]["last_ts"] = "2000-01-01T00:00:00Z"  # past retention
+    # The first week past retention, its entries too (review of anneal-memory#90:
+    # the newest entry counts); the second kept.
+    monkeypatch.setattr(audit, "retention_cutoff", lambda *a: "9999-01-01T00:00:00Z")
+    m["files"][1]["last_ts"] = "9999-12-31T00:00:00Z"
     mp.write_text(json.dumps(m))
     with trail._append_lock(), trail._manifest_lock():
         assert trail._cleanup_locked(None) == 1

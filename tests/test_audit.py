@@ -9159,11 +9159,11 @@ class TestManifestLockSpans:
 
     def test_retention_holds_the_lock_from_load_to_save(self, tmp_path, monkeypatch):
         db = self._two_sealed_weeks(tmp_path)
-        mpath = tmp_path / "m.audit.manifest.json"
-        manifest = json.loads(mpath.read_text())
-        for f in manifest["files"]:
-            f["last_ts"] = "2000-01-01T00:00:00.000000Z"  # older than any retention
-        mpath.write_text(json.dumps(manifest))
+        # Every week expired: its record and its entries (review of #90: the
+        # newest entry counts too, so aging the record alone keeps the week).
+        monkeypatch.setattr(
+            audit_module, "retention_cutoff", lambda *a: "9999-01-01T00:00:00.000000Z"
+        )
         trail = AuditTrail(db, retention_days=1)
         probes = self._probe_at_load(trail, monkeypatch)
         with trail._operation_span():

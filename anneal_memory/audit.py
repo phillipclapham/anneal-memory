@@ -4481,7 +4481,7 @@ class AuditTrail:
                 blocked = True
                 continue
             try:
-                _require_recorded_tip(self._db_path.parent / f["filename"], f)
+                _require_recorded_tip(self._db_path.parent / f["filename"], f, cutoff_str)
                 expired.append((f, self._week_files(f["filename"])))
             except OSError as e:
                 _log(logging.WARNING, "Audit retention keeps %s and every week after it: %s",
@@ -5116,37 +5116,52 @@ def _same_uncompressed_bytes(
 def _last_valid_sealed_line(path: Path) -> str | None:
     """The last line of ``path`` that is a valid entry, or None if the file is
     corrupt or holds none. A transient read failure is re-raised."""
+    return _last_line_and_newest_ts(path)[0]
+
+
+def _last_line_and_newest_ts(path: Path) -> tuple[str | None, str]:
+    """:func:`_last_valid_sealed_line`, and the newest ``ts`` of the valid
+    entries read on the way ("" if none, or the file is corrupt)."""
     errors: list[OSError] = []
     last: str | None = None
+    newest = ""
     for raw in _guarded_lines(path, errors):
         stripped = raw.strip()
         if not stripped:
             continue
         try:
             text = stripped.decode("utf-8")
-            _require_entry_dict(json.loads(text))
+            entry = _require_entry_dict(json.loads(text))
         except _UNPARSEABLE_JSON:
             continue
         last = text
+        ts = entry.get("ts", "")
+        if isinstance(ts, str):
+            newest = max(newest, ts)
     if errors:
         if not isinstance(errors[0], _CorruptAuditFile):
             raise errors[0]
-        return None
-    return last
+        return None, ""
+    return last, newest
 
 
-def _require_recorded_tip(path: Path, record: dict[str, Any]) -> None:
+def _require_recorded_tip(path: Path, record: dict[str, Any], cutoff: str) -> None:
     """Raises ``OSError`` unless the file at ``path`` ends on the entry its
-    manifest ``record`` names, or is gone. A week's name can be sealed again
-    (a clock set back, after a cleanup whose save failed left the record of a
-    deleted week): the file under it is then not the week the record dates,
-    and retention deleted it by the old week's time (anneal-memory#90)."""
+    manifest ``record`` names and its newest entry is older than ``cutoff``,
+    or is gone. A week's name can be sealed again (a clock set back, after a
+    cleanup whose save failed left the record of a deleted week): the file
+    under it is then not the week the record dates, and retention deleted it
+    by the old week's time (anneal-memory#90). And a week 4.3.2 sealed after
+    a clock set back inside it records its last line's time, older than its
+    newest entry's (review of #90)."""
     if _regular_or_gone(path) is None:
         return
-    line = _last_valid_sealed_line(path)
+    line, newest = _last_line_and_newest_ts(path)
     tip = AuditTrail._compute_hash(line) if line is not None else ""
     if tip != record.get("last_hash", ""):
         raise OSError(f"{path.name} does not end on the entry its manifest record names")
+    if newest >= cutoff:
+        raise OSError(f"{path.name} holds an entry newer than its manifest record says")
 
 
 def _sealed_record(path: Path) -> dict[str, Any] | None:

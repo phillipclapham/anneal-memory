@@ -61,6 +61,34 @@ def test_a_clock_set_back_does_not_shorten_a_weeks_retention(tmp_path, monkeypat
     assert _records(tmp_path)[0]["last_ts"] == newest  # repair
 
 
+def test_retention_counts_a_weeks_age_from_its_newest_entry(tmp_path, monkeypatch):
+    """anneal-memory#90, review: a week 4.3.2 sealed after a clock set back
+    inside it has the older last line's time in its record, and was deleted
+    early though its tip matched. Its newest entry must be past the cutoff."""
+    db = tmp_path / "m.db"
+    now = [datetime(2026, 10, 8, 12, tzinfo=timezone.utc)]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now[0]
+
+    monkeypatch.setattr(audit, "datetime", Clock)
+    trail = AuditTrail(db, retention_days=None)
+    _log_in_week(monkeypatch, trail, "2026-W41")
+    now[0] = datetime(2026, 10, 6, 12, tzinfo=timezone.utc)
+    _log_in_week(monkeypatch, trail, "2026-W41")
+    _log_in_week(monkeypatch, trail, "2026-W42")
+    mpath = tmp_path / "m.audit.manifest.json"
+    manifest = json.loads(mpath.read_text())
+    manifest["files"][0]["last_ts"] = "2026-10-06T12:00:00.000000Z"  # as 4.3.2 sealed it
+    mpath.write_text(json.dumps(manifest))
+    trail._retention_days = 1
+    monkeypatch.setattr(audit, "retention_cutoff", lambda *a: "2026-10-07T00:00:00.000000Z")
+    assert _cleanup(trail) == 0
+    assert (tmp_path / "m.audit.2026-W41.jsonl.gz").exists()
+
+
 def _failing_lstat(monkeypatch, matches):
     real = os.lstat
 

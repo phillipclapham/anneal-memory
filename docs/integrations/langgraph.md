@@ -175,9 +175,10 @@ class AnnealMemoryCallback(BaseCallbackHandler):
         # Fires on the tool's worker thread, and a Store works only on the
         # thread that opened it: open one here.
         with Store(self.db_path, project_name=self.project_name) as store:
-            # output is usually a ToolMessage: record its content, not its repr.
-            text = getattr(output, "content", output)
-            if str(text).strip():  # record() refuses a blank
+            # output is usually a ToolMessage: record its .text, not its repr,
+            # and not the repr of a list of content blocks.
+            text = output.text if hasattr(output, "content") else output
+            if text is not None and str(text).strip():  # record() refuses a blank
                 store.record(str(text).strip()[:500], EpisodeType.OUTCOME, trust="tool")
 
     def on_chain_end(self, outputs, *, run_id, parent_run_id, **kwargs):

@@ -4,6 +4,7 @@ import ast
 import asyncio
 import contextlib
 import re
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -74,17 +75,17 @@ def test_llamaindex_span_with_a_blank_tool_output(store):
 
 
 def test_dspy_callback_with_a_blank_output(store):
-    callback = _hook("dspy.md", "AnnealMemoryCallback", "on_module_end", Base=object,
-                     open_store=lambda: contextlib.nullcontext(store),
-                     output_trust=lambda outputs: "agent")()
-    callback.on_module_end("id", "")
+    ns = _defs("dspy.md", ("output_trust", "output_text", "AnnealMemoryCallback"), BaseCallback=object,
+               dspy=SimpleNamespace(Example=type("Example", (), {})),
+               open_store=lambda: contextlib.nullcontext(store))
+    ns["AnnealMemoryCallback"]().on_module_end("id", "")
 
 
 def test_langgraph_callback_with_a_blank_tool_result(store):
     callback = _hook("langgraph.md", "AnnealMemoryCallback", "on_tool_end", Base=object,
                      Store=lambda *a, **k: contextlib.nullcontext(store))()
     callback.db_path = callback.project_name = "x"
-    callback.on_tool_end(SimpleNamespace(content=""), run_id=1)
+    callback.on_tool_end(SimpleNamespace(content="", text=""), run_id=1)
 
 
 def test_a_keyed_retry_checks_the_identity_version_of_its_own_wrap(store, monkeypatch):
@@ -224,3 +225,42 @@ def test_a_keyed_retry_does_not_return_an_episode_deleted_during_it(store, monke
     with pytest.raises(IdempotencyConflictError) as caught:
         prepare_wrap(store, idempotency_key="k")
     assert caught.value.reason == "sources_moved"
+
+
+def _defs(guide, names, **env):
+    """The guide's own top-level definitions, run without its framework."""
+    found = [node for block in re.findall(r"^```python\n(.*?)^```", (DOCS / guide).read_text("utf-8"), re.S | re.M)
+             for node in ast.parse(block).body
+             if getattr(node, "name", "") in names]
+    ns = {"EpisodeType": EpisodeType, "threading": threading, **env}
+    exec("from __future__ import annotations\n" + ast.unparse(ast.Module(found, [])), ns)
+    return ns
+
+
+def test_dspy_and_langgraph_record_the_text_of_an_output_once(store):
+    """anneal-memory#85: DSPy stored a Prediction's repr, twice per
+    ChainOfThought, and LangGraph a block list's repr."""
+    class Prediction(dict):  # dspy.Prediction: an Example with .items()
+        pass
+
+    dspy = SimpleNamespace(Example=Prediction)
+    ns = _defs("dspy.md", ("output_trust", "output_text", "AnnealMemoryCallback"),
+               dspy=dspy, BaseCallback=object, open_store=lambda: contextlib.nullcontext(store))
+    assert ns["output_trust"]({"tool_calls": "submit(what the page said)"}) == "tool"
+    callback = ns["AnnealMemoryCallback"]()
+    answered = Prediction(reasoning="r" * 600, answer="forty-two")
+    for outputs in (answered, answered, Prediction(reasoning="thought", answer=" \n"), Prediction()):
+        callback.on_module_end("id", outputs)
+    callback.on_tool_end("id", "  \n")
+
+    ns = _defs("langgraph.md", ("AnnealMemoryCallback",), BaseCallbackHandler=object,
+               Store=lambda *a, **k: contextlib.nullcontext(store))
+    hook = ns["AnnealMemoryCallback"]("x", "x")
+    blocks = [{"type": "text", "text": "from a block"}]
+    hook.on_tool_end(SimpleNamespace(content=blocks, text="from a block"), run_id=1)
+    hook.on_tool_end(None, run_id=2)
+
+    got = sorted(e.content for e in store.recall().episodes)
+    assert len(got) == 2, got
+    assert got[0].startswith("answer: forty-two\nreasoning: rrr"), got
+    assert got[1] == "from a block"

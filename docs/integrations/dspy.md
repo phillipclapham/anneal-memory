@@ -24,6 +24,8 @@ DSPy's callback system provides hooks at every execution layer:
 ## Complete Example
 
 ```python
+import threading
+
 import dspy
 from dspy.utils.callback import BaseCallback
 from anneal_memory import (
@@ -41,24 +43,48 @@ def open_store():
 def output_trust(outputs) -> str:
     """A ReAct prediction carries the tool results it read: in its
     ``trajectory`` before DSPy 3.5, in its ``history`` from 3.5. Recorded
-    whole, it is relayed content, not the program's own claim."""
+    whole, it is relayed content, not the program's own claim. So is each
+    step inside ReAct (a tool choice), written after reading those results."""
     if isinstance(outputs, (dict, dspy.Example)) and (
         "trajectory" in outputs or "ToolCallResult(" in str(outputs.get("history", ""))
+        or "tool_calls" in outputs or "next_tool_name" in outputs
     ):
         return "tool"
     return "agent"
 
 
+def output_text(outputs) -> str:
+    """The text worth keeping from a module's output: its fields, not the
+    Prediction's repr. "" when there is nothing but reasoning, or nothing."""
+    if isinstance(outputs, (dict, dspy.Example)):
+        fields = {k: str(v).strip() for k, v in outputs.items() if v is not None}
+        if not any(v for k, v in fields.items() if k != "reasoning"):
+            return ""
+        # The working goes last, so the cut to 500 keeps the answer.
+        names = sorted(fields, key=lambda k: k in ("reasoning", "trajectory", "history"))
+        return "\n".join(f"{k}: {fields[k]}" for k in names if fields[k])
+    return "" if outputs is None else str(outputs).strip()
+
+
 class AnnealMemoryCallback(BaseCallback):
     """Callback that records DSPy module execution as episodes."""
 
+    def __init__(self):
+        self._recorded = threading.local()
+        self._read_tools = set()  # call ids of modules given a trajectory
+
     def on_module_start(self, call_id: str, instance, inputs: dict):
         """Before module execution — opportunity to inject memory."""
-        # Could modify inputs to include memory context
-        pass
+        # Could modify inputs to include memory context.
+        # Before DSPy 3.5, ReAct's last step reads the tool results as its
+        # ``trajectory`` input and its output shows no sign of it.
+        if "trajectory" in inputs.get("kwargs", inputs):
+            self._read_tools.add(call_id)
 
     def on_module_end(self, call_id: str, outputs, exception=None):
         """After module execution — record the output as an episode."""
+        read_tools = call_id in self._read_tools
+        self._read_tools.discard(call_id)
         if exception:
             with open_store() as store:
                 store.record(
@@ -68,11 +94,18 @@ class AnnealMemoryCallback(BaseCallback):
                 )
             return
 
-        if outputs is not None and str(outputs).strip():
-            # DSPy outputs are Prediction objects or dicts
-            content = str(outputs).strip()[:500]
+        # ChainOfThought, and a module that returns its result, hand back the
+        # inner Predict's own Prediction: record that object once.
+        if isinstance(outputs, dspy.Example):
+            if outputs is getattr(self._recorded, "last", None):
+                return
+            self._recorded.last = outputs
+
+        content = output_text(outputs)[:500]
+        if content:
             with open_store() as store:
-                store.record(content, EpisodeType.OBSERVATION, trust=output_trust(outputs))
+                trust = "tool" if read_tools else output_trust(outputs)
+                store.record(content, EpisodeType.OBSERVATION, trust=trust)
 
     def on_lm_end(self, call_id: str, outputs, exception=None):
         """After LLM call — record raw generation."""
@@ -85,10 +118,10 @@ class AnnealMemoryCallback(BaseCallback):
 
     def on_tool_end(self, call_id: str, outputs, exception=None):
         """After tool execution (ReAct agents) — record results."""
-        if outputs and not exception:
+        if outputs and not exception and str(outputs).strip():
             with open_store() as store:
                 store.record(
-                    f"Tool result: {str(outputs)[:400]}",
+                    f"Tool result: {str(outputs).strip()[:400]}",
                     EpisodeType.OUTCOME,
                     trust="tool",  # relayed content, not the agent's own claim
                 )
@@ -234,10 +267,10 @@ class WithMemory(dspy.Module):
         # Run inner module
         result = self.inner(**kwargs)
 
-        # Record output
+        # Record output (output_text and output_trust from the main example)
         with open_store() as store:
-            if str(result).strip():
-                store.record(str(result).strip()[:500], EpisodeType.OBSERVATION, trust=output_trust(result))
+            if output_text(result):
+                store.record(output_text(result)[:500], EpisodeType.OBSERVATION, trust=output_trust(result))
 
         return result
 

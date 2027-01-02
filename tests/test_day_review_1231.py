@@ -290,3 +290,30 @@ def test_a_keyed_retry_refuses_when_an_episodes_trust_is_lowered_during_it(store
     with pytest.raises(IdempotencyConflictError) as caught:
         prepare_wrap(store, idempotency_key="k")
     assert caught.value.reason == "sources_moved"
+
+
+def test_a_keyed_retry_refuses_when_the_store_starts_pruning_during_it(store, monkeypatch):
+    """anneal-memory#89, review: whether the store prunes feeds the answer (recall's
+    promise). Another connection pruning an older, wrapped episode while the retry
+    rebuilt its prompt left the answer saying nothing was pruned."""
+    old = store.record("long ago", EpisodeType.OBSERVATION)
+    validated_save_continuity(store, MEMORY, wrap_token=prepare_wrap(store)["wrap_token"])
+    with store._conn:
+        store._conn.execute(
+            "UPDATE episodes SET timestamp = '2020-01-01T00:00:00+00:00' WHERE id = ?",
+            (old.id,))
+    store.record("keep me", EpisodeType.OBSERVATION)
+    prepare_wrap(store, idempotency_key="k")
+    real = store._prunes_episodes
+
+    def prune_after():
+        monkeypatch.setattr(store, "_prunes_episodes", real)
+        answer = real()
+        with Store(str(store.path)) as other:
+            assert other.prune(older_than_days=1) == 1
+        return answer
+
+    monkeypatch.setattr(store, "_prunes_episodes", prune_after)
+    with pytest.raises(IdempotencyConflictError) as caught:
+        prepare_wrap(store, idempotency_key="k")
+    assert caught.value.reason == "sources_moved"

@@ -428,6 +428,10 @@ def _replay_prepare(
         step_ids = sorted(frozen)
         same_rows = same_rows and _labels_locked(store, step_ids) == {
             eid: labels[eid] for eid in step_ids if eid in labels}
+        # And whether the store prunes (review of #89): an older, wrapped
+        # episode pruned by another connection meanwhile leaves the answer
+        # promising that recall still finds everything.
+        same_rows = same_rows and store._prunes_episodes() == prunes
     if (now is None or now["token"] != wrap_token
             or (prepare_id is not None and now_prepare_id != prepare_id)):
         raise closed

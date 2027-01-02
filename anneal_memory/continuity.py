@@ -356,6 +356,17 @@ def _replay_prepare(
             "Once it has ended, prepare again with a new key. " + _open_wrap_advice(store),
             operation="wrap_started", path=str(store.path), reason="sources_moved")
     frozen = set(snapshot["episode_ids"])
+
+    def rows_gone() -> IdempotencyConflictError:
+        return IdempotencyConflictError(
+            "prepare_wrap: this idempotency key's step can no longer be rebuilt: "
+            f"wrap {wrap_token!r}'s episodes changed or may have changed. An episode "
+            "deleted or pruned after prepare cannot be replaced even by one with the same id. "
+            "No prompt is returned. Nothing was written; the wrap "
+            "stays open. Once it has ended, prepare again with a new key. "
+            + _open_wrap_advice(store),
+            operation="wrap_started", path=str(store.path), reason="sources_moved")
+
     with store._db_boundary("episodes_since_wrap"), store._read_snapshot():
         window, labels = _window(store)
         same_rows = store._wrap_episodes_match_locked(frozen, prepare_record)
@@ -366,29 +377,25 @@ def _replay_prepare(
             now = store.load_wrap_snapshot()
         if now is None or now["token"] != wrap_token:
             raise closed
-        raise IdempotencyConflictError(
-            "prepare_wrap: this idempotency key's step can no longer be rebuilt: "
-            f"wrap {wrap_token!r}'s episodes changed or may have changed. An episode "
-            "deleted or pruned after prepare cannot be replaced even by one with the same id. "
-            "No prompt is returned. Nothing was written; the wrap "
-            "stays open. Once it has ended, prepare again with a new key. "
-            + _open_wrap_advice(store),
-            operation="wrap_started", path=str(store.path), reason="sources_moved")
+        raise rows_gone()
     memory = store.load_continuity()
     prunes = store._prunes_episodes()
     # A save_meta since the prepare keeps the text, so the prompt still matches,
     # but the save refuses a reply prepared on an older identity version.
     steps = rolling.plan_steps(_rows(step_eps), tz=tz, labels=labels)
     step = _inherit(store, steps[0], memory) if len(steps) == 1 else None
-    # Read last, so a save, cancel or save_meta made during this retry counts.
-    # One made after this read is left to the save, which refuses the reply.
+    # Read last, so a save, cancel, save_meta or delete made during this retry
+    # counts. One made after this read is left to the save, which refuses the reply.
     with store._db_boundary("load_wrap_snapshot"), store._read_snapshot():
         now = store.load_wrap_snapshot()
         now_prepare_id = store._wrap_prepare_record().get("id")
         head_version = store._latest_identity_version()
+        same_rows = store._wrap_episodes_match_locked(frozen, prepare_record)
     if (now is None or now["token"] != wrap_token
             or (prepare_id is not None and now_prepare_id != prepare_id)):
         raise closed
+    if not same_rows:
+        raise rows_gone()
     if prepared is not None and prepared.get("identity_version") != head_version:
         raise IdempotencyConflictError(
             "prepare_wrap: this idempotency key's step can no longer be saved: the "

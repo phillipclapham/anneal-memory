@@ -204,3 +204,23 @@ def test_a_keyed_retry_says_closed_when_saved_before_its_episodes_are_read(store
     with pytest.raises(IdempotencyConflictError) as caught:
         prepare_wrap(store, idempotency_key="k")
     assert caught.value.reason == "wrap_closed"
+
+
+def test_a_keyed_retry_does_not_return_an_episode_deleted_during_it(store, monkeypatch):
+    """anneal-memory#88: the rows were checked before the prompt was rebuilt, so
+    the retry returned a deleted episode's text in a step the save then refused."""
+    gone = store.record("delete me", EpisodeType.OBSERVATION)
+    store.record("keep me", EpisodeType.OBSERVATION)
+    prepare_wrap(store, idempotency_key="k")
+    real = store.load_continuity
+
+    def delete_first():
+        monkeypatch.setattr(store, "load_continuity", real)
+        with Store(str(store.path)) as other:
+            assert other.delete(gone.id)
+        return real()
+
+    monkeypatch.setattr(store, "load_continuity", delete_first)
+    with pytest.raises(IdempotencyConflictError) as caught:
+        prepare_wrap(store, idempotency_key="k")
+    assert caught.value.reason == "sources_moved"
